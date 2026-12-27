@@ -14,7 +14,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
   - **Ban records persist**, including their retained PII copy, even after the source account is deleted. Un-banning is reversible; the ban record is not erased (§5).
   - **Legal documents (e.g. waivers) persist forever, unchanged** (§5).
 - **Notifications go to email.** Keep an abstraction seam so another service could be swapped in — it's an easy barrier to create — but no other implementation is expected.
-- **Players and staff are both people.** One person can be both (staff register for events, run NPCs, may play PCs). Player and staff are facets of a common "Person" concept.
+- **Players and staff are both people.** One person can be both (staff register for events, run NPCs, may play PCs). Player and staff are facets of a common "Person" concept. **A person is staff if they hold the `Staff` tag** (§15).
 
 
 ## Terminology
@@ -60,6 +60,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
 - **Season pass duration is configurable**: either a number of events or a fixed end date. **No grandfathering** — a change applies to outstanding passes; remediation is the existing manual refund/credit path (§22, risk R10).
 - **Missed-event credit**: manual by default (staff-applied per player). Automated/policy-driven credit is a **later-phase feature**.
 - **Refunds are policy-driven and entirely manual** — no automated refund flow.
+- **Recording a refund, credit or donation for a player needs `RefundRecorder`†**, and the player is emailed what was recorded. This includes choices recorded when an event is cancelled.
 - **Event cancellation**: if an entire event is canceled, staff need an easy way to record each player's choice, typically one of: full refund; partial or full donation of the money to the LARP (no refund, no future credit); credit transferred to the next event. (Illustrative, not locked: one admin screen with tickboxes covering all players in one go.)
 - **Staff discounts**: always free (100% comp), no partial-discount case. Free registration is denoted by a dedicated staff tag (e.g., `StaffFreeReg`). Audit trail = the registration record itself.
 - **Community fund**:
@@ -84,7 +85,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
 - **Content is identical across all issuances.** No per-recipient variation; no templating.
 - **Issuance targets a Character, not a Person.** A player whose character retires no longer has access to that character's documents through a new character. Retrieval is character-scoped.
 - **Recipients are not visible to each other.** A player cannot learn who else received the same document.
-- Issued at check-in (letters, rumors, other materials); retrievable by players at will after the fact.
+- Issued at check-in (letters, rumors, other materials) by staff with `DocumentIssuer`†; retrievable by players at will after the fact.
 - **A handout recorded offline carries the exact text handed out** (§18). If the document has changed online since then, staff are shown the mismatch and nothing is issued automatically.
 - **Documents aren't limited to check-in**: additional documents may be issued over the course of an event, and optionally between events as well.
 - **For all documents, regardless of when/how issued, retrieval by the player should be easy** — a single consistent place/mechanism, not split by delivery timing.
@@ -113,19 +114,24 @@ Architecture is out of scope. This document tracks discovered requirements as th
 - **Every registration asks the person to confirm or update their medical data**, including the severe-allergy flag and emergency contact. "None" is an answer.
 - **Each event has at least one named medical holder on site.** They hold the medical tag, and they carry an offline copy (§18) and a printed sheet of medical details and emergency contacts. **Printing the sheet needs the medical tag**, and it is destroyed after the event.
 - **Minors are allowed.** At registration, every player is checked for **valid waiver(s) on file; which waivers are required is configurable** — this covers the minor case.
+- **Minors are marked for staff.** Whoever checks the waiver sets the mark, and staff clear it when the person comes of age. All staff can see it; other players can't. A minor is hidden from the player list by default (§7).
+- **Reading a waiver needs `WaiverReader`†**, because waivers hold birth dates and guardian details. Other staff see only whether a valid waiver is on file.
 
 ### Deletion Model (resolved)
 
 - **Deletion is a "marked for deletion" bit, not removal.** It is fundamentally a **filter**, not a security control — deleted objects drop out of default views and out of reports.
-- **Account deletion** is invokable by the player ("delete my account") or by staff. A **deleted account cannot be logged into.**
+- **Account deletion** is invokable by the player ("delete my account") or by staff with `AccountDeleter`†. **If staff delete an account, its owner is emailed**, including the date their personal data will be removed. A **deleted account cannot be logged into.**
 - **PII is hard-deleted. Everything else is soft-deleted.** Character sheets and PELs persist with the delete bit set.
   - **PII is defined (resolved — blocker cleared): contact channels (email, phone), medical data (dietary needs, allergies, severe-allergy flags, meal selections incl. free text), third-party contact data (emergency contact, all fields), and credentials (password hash).**
   - **Not PII — survives deletion: name, participation record (attendance history, payment facts), waivers, and creative output** (sheets, PELs, comments, annotations — soft-deleted).
-  - **PII purge happens after a 7-day hold.** **Within the hold, undelete is a simple bit-flip** restoring everything, PII included.
+  - **PII purge happens after a 7-day hold.** **Within the hold, undelete is a simple bit-flip** restoring everything, PII included, except staff powers (below).
   - **Financial data splits.** *That a payment occurred* — amount, date, what for — **persists**. **Credit card info, including billing address, is collected during payment and deleted as soon as the transaction clears or fails.** CC info therefore exists only inside payment triggers — event registration, donations (§8), and meal plans (§21). Rationale: encryption at rest was considered and rejected, so minimizing the window in which sensitive financial data exists is the mitigation.
 - **Carve-out: the audit trail retains PII past account deletion.** Hard-delete does not sweep the audit log — otherwise the "who made this change" tracing the log exists for would be destroyed. This is a named exception to the deletion promise, alongside bans.
 - **Carve-out: waivers — like all legal documents — persist forever, unchanged.** The *document* persists even though it contains PII (signature, DOB for minors, guardian info); the corresponding profile *fields* still purge.
 - **Undelete after purge:** root, or a holder of the **`Can Undelete Account`** tag (§15), **re-adds an email address to the account, then starts the Forgot Password flow**, which emails the user to set a new password. This is also the returning-player path: staff undelete the old person record and attach the current email, restoring characters and history.
+  - **Staff first confirm who the person is**, in person or against a signed waiver, and record how they did it.
+- **A restored account comes back without staff powers**, within the 7-day hold or after it. No tags or Roles return; they must be granted again.
+- **Restoring an account always needs `Can Undelete Account`**, within the hold or after it.
 - **Cascade:** deleting a parent marks its children deleted. **Undeleting a parent undeletes its children.** Each object also carries its own independent bit, so an object deleted separately before its parent stays deleted when the parent is restored.
 - **Deleted characters do not occupy character-cap slots** (§6). Note the deliberate asymmetry with skill caps: **character caps gate creation only** ("can I make a new one?"), whereas **skill caps apply retroactively**.
 - **Deleted PELs** only arise when a player submits a PEL and then deletes their account; whether a deleted PEL satisfies other criteria is not germane.
@@ -139,6 +145,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
 
 ### Bans
 
+- **Banning and un-banning need `BanManager`†.**
 - **Bans survive account deletion.** The **Ban object holds its own copy of the PII** (**name and email**), so the source object's PII can be hard-deleted while the ban record persists.
 - **The system flags a probable match at registration; it does not block.** Evasion by changing name and email is a **known and accepted risk**.
 - **Ban PII is visible to anyone who can see bans** — no separate gating.
@@ -149,7 +156,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
 
 - Players start with **zero characters** (base case) — zero Active is valid at any time.
 - **Maximum of 1 Active PC per player** (kind = PC only; NPCs exempt — §13).
-- **PCs require staff approval** — a status axis parallel to Speculative/Active/Retired: **Awaiting Approval / Approved**. The axis applies to PCs only; NPCs are staff-created and ungated.
+- **PCs require staff approval** (`CharacterApprover`†) — a status axis parallel to Speculative/Active/Retired: **Awaiting Approval / Approved**. The axis applies to PCs only; NPCs are staff-created and ungated.
 - Skill cap: **starting value is configurable** (default 2, global), can be raised over time; individual characters can have a different cap than the global default.
 - **Global skill cap increases apply retroactively** to existing characters.
 - **Adding skills is player self-service**; a system for **character advancement** exists.
@@ -194,12 +201,12 @@ Architecture is out of scope. This document tracks discovered requirements as th
 - **Security-motivated**: unauthenticated users see nothing. Even among players, the list is gated to players Staff has marked as having *attended* (not merely registered) at least one event.
 - **No list at all is shown to players who haven't attended an event** — explicitly to prevent a malicious actor from registering just to check whether a specific person (e.g., a stalking target) is registered.
 - Default visible fields: first name, last name initial, Active PC name (unambiguous — max one Active PC, §6; NPCs never appear here).
-- Players can opt to hide name, character, or both.
+- Players can opt to hide name, character, or both. **Minors (§5) start with both hidden** and can choose to show them.
 - Hidden entries are omitted from the list, but a **discreet summary line** appears at the bottom (e.g., "+2 more players with hidden info").
 - Players can opt in to publish their email on this list.
 
 ### 7a. Related Staff Controls (surfaced by the above)
-- Ban a player — **blocks both login and registration**.
+- Ban a player — **blocks both login and registration** (`BanManager`†, §5).
 - Disallow registration from a specified IP list.
 - Global on/off switch for New Player Registration (default **Off** until the site is ready).
 - When registration is On, a policy toggle for whether new registrations require manual approval (to catch banned/malicious actors re-registering under a new email). **Approval is performed by a dedicated tag** (name TBD; tags are self-naming, e.g. `RegistrationApprover` — see §15).
@@ -210,7 +217,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
 
 ## 9. Check-In
 
-- Staff verifies payment and marks attendance at event start; system separately supports marking/unmarking attendance at any time.
+- Staff with `CheckIn`† verify payment and mark attendance at event start; system separately supports marking/unmarking attendance at any time.
 - **Attendance model (resolved)**: **one record per person per event** — a state mark (last-in-wins, §12), set at check-in whenever that occurs during the event, reversible per the rule below. **Per-day presence is not modeled**; the check-in **timestamp is recorded as metadata** with no semantics ("check in on Day 2" means only that the action stays available all event).
 - **The attendance record carries a capacity field: attended-as player / staff / both** — defaulted from the registration, editable at check-in and after. This is what drives dual-kind PEL availability (§10).
 - **Attendance implies registration**: no attendance record without a registration record, ever (at-the-door registration §11 covers walk-ons; staff register via `StaffFreeReg`). With no internet, anyone the main event laptop doesn't know is checked in on paper. Their registration, then their attendance, is entered after reconnecting (§11).
@@ -240,8 +247,8 @@ Architecture is out of scope. This document tracks discovered requirements as th
 
 ## 11. Staff & Roles
 
-- **Directors** are effectively root-level admins, but structurally are just one staff tag among many (not a hardcoded special case). See §15 for the root tag / sudo distinction.
-- Access model (see §15): granular permissions attach to **tags**; Directors assign people to tags. Effective permission is the **AND of all relevant tag permissions — a DENY anywhere wins**.
+- **Director is a Role, not a tag** (§15): a set of specific tags, including `TagAdmin` and `PolicyAdmin`. It is not a hardcoded special case. It does not include root; a Director who also holds root must switch into it (§15).
+- Access model (see §15): granular permissions attach to **tags**; holders of `TagAdmin` assign people to tags. Effective permission is the **AND of all relevant tag permissions — a DENY anywhere wins**.
 - Staff can register for events at no cost (`StaffFreeReg` tag, §3); can indicate availability for early setup, late strike, or partial-day-only presence — **both self-reported and staff-lead-assignable** (both mechanisms exist).
   - Availability conflicts between the two mechanisms resolve as **last-in wins** — an instance of the general state-transition rule (§12), not an exception. The use case is: "Hey, John — can you mark me as available for that? Thanks!"
 - **Staff member status** during an event: default value set is **NOT ARRIVED, OFF SITE, ON SITE, IN AN ENCOUNTER, IN A MODULE, RESTING, SLEEPING, HAS LEFT** — the set is configurable (more/fewer states). Surfaced on a staff-status dashboard (§16) that also works offline (§18).
@@ -303,16 +310,19 @@ Architecture is out of scope. This document tracks discovered requirements as th
 - **"Parent" is a valid security setting**: an element may declare that whoever can perform a CRUD operation on its parent can perform it on the element too.
 - **Authoring happens in three layers**: **type-level defaults** (a permission template shared by all objects of a type — where ~95% of configuration lives) → **per-object override** → **per-element override**. Each layer defaults to the one above; overrides are exceptional. Full per-element capability is retained, but it is the escape hatch, not the authoring surface.
 - **Tags are the access primitive.** Tags are deliberately low-level, purpose-scoped groups (Community Fund Managers exists solely for the community fund). Tags are **self-naming** (e.g., `RegistrationApprover`, `StaffFreeReg`) and **may not be strictly hierarchical** (no implied nesting/inheritance).
-- **Roles are adopted, as live objects**: a Role is a named set of tags. Granting a Role grants the set; **editing a Role changes every holder's effective tags** — this is what keeps "Director" meaningful as the org evolves. People may hold loose tags alongside Roles. **Roles do not nest.**
+- **The `Staff` tag answers one question: is this person staff?** Where this document says *staff-only*, *staff-visible* or *all staff*, it means holders of `Staff`. It gives no other permission, and it never counts in the AND rule below, so it can't reduce what another tag allows. Actions with their own tag in the registry need that tag, not just `Staff`.
+- **Roles are adopted, as live objects**: a Role is a named set of tags. Granting a Role grants the set; **editing a Role changes every holder's effective tags** — this is what keeps "Director" meaningful as the org evolves. People may hold loose tags alongside Roles. **Roles do not nest.** **Creating or editing a Role needs `TagAdmin`, and a Role can never include root.**
 - **Effective permission is the AND (intersection) of all relevant tags' permissions — a DENY anywhere results in DENY.** Consequence: holding an R-only tag alongside a CRUD tag leaves the person with R only; the R tag's missing grants deny C/U/D.
-  - Guardrail for that misconfiguration: **mutually exclusive tag groups** — a person may hold at most one tag from such a group.
+  - **A tag is relevant to something if that thing's permission settings name it.** Other tags have no effect on it.
+  - **No grant means no access.** If no tag the person holds allows an action, and no status or ownership rule does either, it is denied.
+  - Guardrail for that misconfiguration: **mutually exclusive tag groups** — a person may hold at most one tag from such a group. A Role edit that would break this for any holder is refused.
   - **AND is retained deliberately**, with two mitigations:
-    1. **Grant-time reduction warning**: when granting a tag would *reduce* the recipient's effective access anywhere, the system flags it to the granter.
+    1. **Access-change warning**: before any change to a person's tags, a Role, or permission settings is saved, the system shows who is affected and what access each person gains or loses. **Losses are highlighted**, because granting a tag can *reduce* access, and removing one can *widen* it.
     2. **Permission explainability**: any page can answer "what permissions are relevant here?" — a per-tag contribution breakdown (e.g. *Tag A grants CRU, Tag B grants R; intersection R, which is why you can't create*).
     3. **The Forbidden page explains itself**: on direct navigation to a page without R access, the person's held tags are listed. **If and only if the denial is a conflict** — some held tag would have granted R but another relevant tag denies it — **the in-conflict tags are called out**, highlighted; the person's remaining, irrelevant tags are listed separately, unhighlighted. (Self-inspection only: a person sees their own tags, never anyone else's.)
 - **One tag controls permission for exactly one thing — no re-use.**
-- **Granting and revoking tags is gated by a single `TagAdmin` tag** (all non-root tags). **The root tag is grantable only from root mode.** Per-tag granter lists are a future refinement (deferred). TagAdmin is knowingly the second-most-powerful tag — its holder can self-grant anything but root; the audit trail is the check.
-- **Root tag**: exactly one tag has CRUD on everything. This is distinct from what Directors hold: Directors (the highest-ranking people) might carry, e.g., universal CR, and must deliberately **switch personas into the root tag, sudo-style**, for anything beyond that.
+- **Granting and revoking tags is gated by a single `TagAdmin` tag** (all non-root tags). It also covers permission settings, since its holder could reach the same result by granting tags. **The root tag is grantable only from root mode.** Per-tag granter lists are a future refinement (deferred). TagAdmin is knowingly the second-most-powerful tag — its holder can self-grant anything but root; the audit trail is the check.
+- **Root tag**: exactly one tag has CRUD on everything. This is distinct from what Directors hold: Directors (the highest-ranking people) hold a Role made of specific tags (§11). If they also hold root, they must deliberately **switch personas into the root tag, sudo-style**, for anything beyond that.
 
 ### Tag Registry
 
@@ -322,11 +332,16 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 |---|---|---|
 | root | Everything (sudo-style mode switch) | §15 |
 | `RootLogReader`† | Reading the root action log | §15 |
-| `TagAdmin` | Granting/revoking all non-root tags | §15 |
+| `Staff` | Nothing by itself; marks the person as staff | §15 |
+| `TagAdmin` | Granting/revoking all non-root tags; creating and editing Roles; permission settings | §15 |
+| `AuditReader`† | Reading the audit trail | §15 |
 | `PolicyAdmin` | Changing all policy values | §22 |
 | `OpsAdmin`† | Editing the OpsParameters table | §22 |
 | `Read Deleted Content` | Revealing deleted content (per-page toggle) | §5 |
-| `Can Undelete Account` | Post-purge account undelete (re-attach email) | §5 |
+| `AccountManager`† | Creating accounts for other people; setting temporary passwords | §15 |
+| `AccountDeleter`† | Deleting another person's account | §5 |
+| `Can Undelete Account` | Restoring a deleted account, before or after the purge | §5 |
+| `WaiverReader`† | Reading waivers; setting and clearing the minor mark | §5 |
 | `DocumentDeleter`† | Deleting Documents and Issuances | §4 |
 | `CatalogEditor`† | Skill Catalog editing (incl. categories) | §6 |
 | `CustomSkillCreator`† | Creating custom skills | §6 |
@@ -334,13 +349,23 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 | `RegistrationApprover` | Approving registrations | §11 |
 | `StaffFreeReg` | Free staff registration | §11 |
 | `CommunityFundManager` | Community fund operations | §2 |
+| `RefundRecorder`† | Recording refunds, credits and donations for a player | §3 |
 | `BanViewer`† | Seeing bans (incl. retained PII) | §5 |
+| `BanManager`† | Seeing, setting and lifting bans, and the blocked-IP list. Held instead of `BanViewer`†, not with it | §5, §7 |
+| `CheckIn`† | Marking and unmarking attendance | §9 |
+| `DocumentIssuer`† | Issuing Documents to characters | §4 |
+| `CharacterApprover`† | Approving PCs | §6 |
 | `ItemCatalogEditor`† | Items catalog editing | §19 |
 | `InventoryEditor`† | Inventory entries, owners, storage designations | §19 |
 | `EventCreator`† | Creating Event objects | §24 |
 | Medical-data tag(s) | Seeing medical data and emergency contacts (except the severe-allergy flag); taking them offline; printing the medical sheet | §5, §18 |
 | `OfflineCopy`† | Making a personal offline copy | §18 |
 | `EventHost`† | Handing an event to the main laptop, switching to the spare, handing it back | §18 |
+
+### Accounts Set Up by Staff
+
+- **Creating an account for someone else, or setting a temporary password, needs `AccountManager`†.** The person must choose a new password when they first sign in with it.
+- **Only root can set a temporary password for someone who holds root or `TagAdmin`.** Otherwise this tag could be used to take over a more powerful account.
 
 ### Root Mode (resolved)
 
@@ -355,21 +380,25 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 ### Audit Trail
 
 - **All-actions logging is a system-wide binary setting, default ON.**
-- **Retention is configurable; default 6 months.** Short retention serves "oops, undo that"; retention set to forever serves "who made this change" provenance tracing back to campaign start.
+- **Some actions are always logged, whatever that setting says**: root actions; tag, Role and permission changes; policy changes; bans and un-bans; account deletions and restores; and who published each wiki page (§14).
+- **Retention is configurable (P13): default 3 years, minimum 1 year.** Setting it to forever serves "who made this change" provenance tracing back to campaign start.
 - **Volume is a real concern at long retention — compression is required thinking**, since access all the way back to campaign start is desirable.
-- **An entry records: actor, timestamp, object, before/after values.**
-- **Before/after values may contain tag-gated data** (e.g. medical fields). Root changing such values is highly unusual, and restorability is worth more than the leak — **accepted**.
+- **An entry records: actor, timestamp, object, before/after values.** Two exceptions:
+  - **Credentials are never logged**, not even as a hash. The entry says only that the password changed.
+  - **A PII purge logs the names of the fields removed, not their contents.** Otherwise the purge would save a fresh copy of what it deletes.
+- **Reading the audit trail needs `AuditReader`†.**
+- **Before/after values may contain medical data**, because restorability is worth more than the leak — **accepted**. **Only medical-tag holders see those values in the log**; other readers see that the field changed.
 - **The audit trail retains PII past account deletion** (named carve-out, §5).
 - **The root-action log never prunes** — it is exempt from the retention setting.
-- **Policy-change entries are retained for the greater of 1 year and the general retention setting** (§22).
-- **Root actions are always logged, regardless of the system setting.** Protection against a malicious root actor in the moment is a minimal concern; the protection is that their actions are logged and reviewable.
+- **No kind of entry is kept for less than the 1-year minimum** (§22).
+- **Why root actions are always logged**: protection against a malicious root actor in the moment is a minimal concern; the protection is that their actions are logged and reviewable.
 
 ### Root Tag Count & Bootstrap Lock
 
 - **The number of root-tag holders is configurable — both minimum and maximum.**
 - **The system enforces a floor of 2 on the minimum**, which **lives in code**, not configuration, and is not overridable. **A configured minimum below 2 is rejected with an explanation** — not silently coerced (§22 validation rule).
   - Example: `max 5, min 3` is honored as written. `max 5, min 1` is rejected: "minimum must be ≥ 2." The bootstrap wizard validates its file the same way.
-- **The system refuses to remove the root tag from the second-to-last holder**, and **blocks a root holder from deleting their own account.**
+- **The system refuses to remove the root tag from the second-to-last holder**, and **blocks a root holder from deleting their own account.** **Banning a root holder, or deleting their account, is refused in the same cases**, so neither can be used to get around the minimum.
 - **At install there are zero root holders.** Until the configured minimum is reached, a **Bootstrap Lock** is in effect:
   - A large banner appears on **every** page.
   - **Player registration is disabled.**
@@ -437,7 +466,7 @@ An event site may have no internet, but **local wifi is assumed**. Offline work 
 - **It covers everything staff need on site**: check-in (§9); the live-event and staff-status dashboards (§11, §16); reading, printing and editing plots and activities; comments and closeouts (§24); medical lookup for tag holders (§5); and the **full historical plot archive**, since staff may be asked about anything at any time.
 - **Accounts, tags, Roles and policies can be changed on the main laptop too**, by the same people who can change them online. The change takes effect on site at once, and on the online site at the next sync. This lets staff react on the day: give a volunteer a tag, or set up a new staff account.
 - **New registrations are the exception**: they need the online site, or paper (§11).
-- **Emails wait until the next sync**, because the laptop may have no internet. Staff can set a temporary password in person.
+- **Emails wait until the next sync**, because the laptop may have no internet. Staff with `AccountManager`† can set a temporary password in person (§15).
 - **A spare laptop gets regular copies over the wifi and can take over.** Only one machine is in charge at a time. If the first laptop returns, it is read-only, and any work the spare didn't have is merged by the §12 rules.
 - **Setting up the main laptop or the spare needs the medical tag as well as `EventHost`†**, because both hold medical data.
 
@@ -523,7 +552,7 @@ Later phase: syncing personal copies directly with each other, with no main lapt
 - **What uptime is actually required, and when?** Availability likely matters far more during an event than between events. Is there a single SLO, or a "game-day" tier and an "off-season" tier?
 - **Recovery objectives.** How much data loss is tolerable (RPO), and how fast must service return (RTO)? These plausibly differ by data class: a lost PEL is annoying, a lost payment record is not.
 - **Backup scope and restore rehearsal.** What's backed up, how often, retained how long, and has a restore ever been tested? (Still open.)
-- **Purge replay is required (resolves R8)**: after any restore from backup, **deletions and PII purges made since the snapshot must be re-applied before the system returns to service.** Consequence: **the ledger of post-snapshot deletions must survive the restore** — it cannot live solely inside the database being overwritten. Mechanism is design's problem; the requirement is stated here.
+- **Purge replay is required (resolves R8)**: after any restore from backup, **deletions, PII purges, bans, and removals of tags and Roles made since the snapshot must be re-applied before the system returns to service.** Otherwise a restore would let a banned person back in. Consequence: **the ledger of these changes must survive the restore** — it cannot live solely inside the database being overwritten. Mechanism is design's problem; the requirement is stated here.
 - **Cost ceiling and who pays.** A volunteer-run LARP has a real budget limit; that limit is a requirement and should be written down as a number.
 - **Third-party dependencies.** Payment processing (§8) and email notifications (cross-cutting principles) are external services with their own availability. What's the behavior when they're down mid-event?
 - **Who operates this?** Ongoing patching, monitoring, and incident response require a human. Identifying that role (and its bus factor) is a requirement, not an implementation detail.
@@ -582,7 +611,7 @@ Later phase: syncing personal copies directly with each other, with no main lapt
 
 ### Audit
 
-- Policy changes are recorded in the general audit trail and **retained for the greater of 1 year and the general retention setting** (§15).
+- Policy changes are always recorded in the audit trail, even when general logging is off, and are kept as long as other entries (§15).
 
 ### Policy Registry
 
@@ -601,8 +630,8 @@ One row per policy. Every future "configurable" or "policy-driven" statement in 
 | P9 | Registration approval required | boolean | off | Global | §11 |
 | P10 | Staff status value set | list | 8 named states | Global | §13 |
 | P11 | Working-knowledge section headings | list | as listed | Global | §13 |
-| P12 | Audit logging enabled | boolean | on | Global | §15 |
-| P13 | Audit retention | duration | 6 months | Global | Root log exempt; policy changes max(1yr, this). §15 |
+| P12 | Audit logging enabled | boolean | on | Global | Some actions are always logged. §15 |
+| P13 | Audit retention | duration | 3 years | Global | Minimum 1 year. Root log exempt. §15 |
 | P14 | Root tag count min/max | numbers | min 2 / max unstated | Global | Floor of 2 in code; invalid values rejected loudly. §15 |
 | P15 | Default on-deck alert list | list of (offset, label) | T-40 "reminder — eat something"; T-20 "head to the module building" | Global + per-activity override | Offsets relative to T=0; recipients default to all assigned. §16 |
 | P16 | Schedule phases | list of (name, time range) | setup, pre-breakfast, breakfast, post-breakfast, morning, pre-lunch, lunch, post-lunch, afternoon, pre-dinner, dinner, post-dinner, evening, late night, game off, anytime, strike | Global | Ranges tile the event (anytime excepted); day-prefixed except setup/strike in multi-day events. §16 |
@@ -685,7 +714,7 @@ Consolidated register of risks that have been surfaced and **deliberately accept
 
 | # | Risk | Context |
 |---|---|---|
-| R8 | ~~Backup retention may resurrect hard-deleted PII~~ **RESOLVED**: purge replay required after any restore; deletion ledger survives the restore (§20). | §5, §20 |
+| R8 | ~~Backup retention may resurrect hard-deleted PII~~ **RESOLVED**: purge replay required after any restore; the ledger of changes survives the restore (§20). | §5, §20 |
 | R11 | ~~Refusal emails carry edit content outside the permission system~~ **RESOLVED**: notice-plus-link only; diff viewed in-app (§12). | §12, §18 |
 | R9 | ~~Undelete after PII purge restores an identity-less stub~~ **RESOLVED**: post-purge undelete re-attaches an email and runs Forgot Password (§5). | §5 |
 
