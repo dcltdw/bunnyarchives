@@ -261,7 +261,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
 ## 14. Plots, Encounters, Modules
 
 - **Plots**: long-running threads spanning multiple events.
-- **Wikis are optional, and sit alongside bunnyarchives behind a seam.** bunnyarchives must work fully with no wiki. Where a campaign wants them, it can connect a **staff wiki** and a **player wiki**, both **DokuWiki**. Whether 1.0 ships with this is a separate question (see Open Items).
+- **bunnyarchives 1.0 ships with DokuWiki**: a **staff wiki** and a **player wiki**, alongside bunnyarchives behind a seam. A campaign can leave either one off, and bunnyarchives must work fully with no wiki.
 - **Encounters, Modules, and Tasks are one unified entity** — a scheduled **Activity** with a `kind` ∈ {encounter, module, task}. Encounter/module is **staff vocabulary, not behavior** (the terms are largely synonymous in practice). **Task** is an *operational* job — *cook breakfast*, *breakfast cleanup* — scheduled to a phase and staffed like anything else, but not a piece of play: no plot link, no priority. Shared machinery once: schedule, Gantt, dashboards, on-deck alerts, comments, summaries, staffing via Cast Groups (§16), item collections (§19), space occupancy. What actually differs at runtime is **the Space an activity runs in** (exclusive vs. shared — §16) and **its own prep time** (10 minutes for one, an hour for another). **Every activity lists what Items and what Inventory it needs** (§19 collections); inventory needs feed the contention flag (§19).
 - **Plot linkage is optional for both kinds.** Activities almost always belong to a plot, but need not. (§17 continuity sees only plot-linked activities — an unlinked one is invisible there by construction.)
 - **An Activity may run multiple times within an event** — definition vs. **Run**, the Document/Issuance shape. Typical intent: every player goes on a module at least once; twice is fine if numbers break that way; three times has in-fiction consequences.
@@ -646,7 +646,6 @@ Questions that still need a decision.
 - **How registration status is captured** (§3).
 - **Policy defaults still marked *unstated*** (§22): maximum root tag count (P14) and skill category vocabulary (P20).
 - **Tag names still marked †** (§15): suggested, to be finalized on creation.
-- **⬇ LOW PRIORITY — Shipping a wiki with bunnyarchives 1.0.** Leaning yes, not yet decided. The seam it would plug into is required either way (§14).
 
 ---
 
