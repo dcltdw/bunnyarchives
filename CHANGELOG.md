@@ -26,6 +26,12 @@ starts a fresh one.
   as item print formats, and made class and tier optional attributes. Its
   disaster-recovery header, which asked to be deleted once merged back
   into the running doc, has been removed.
+- `docs/requirements/incoming-requirements.md`: the combined open/deferred
+  list is now two sections, Open Items and Explicitly Deferred to Later
+  Phases. Open Items also gathers unresolved questions from §3, §15, and
+  §22. The wiki seam is now a stated requirement (§14), covering DokuWiki
+  and MediaWiki, and shipping a wiki with 1.0 moves from deferred to a
+  low-priority open item.
 
 ### Removed
 
