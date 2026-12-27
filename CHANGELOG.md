@@ -41,6 +41,12 @@ starts a fresh one.
   from one main event laptop that staff reach over local wifi, with
   personal copies limited to comments and closeouts (§18). For statuses
   and check-ins, the most recent action wins even if it syncs late.
+- `docs/requirements/incoming-requirements.md`: accounts, permissions
+  and the audit log. "Staff" and "Director" are now defined, powerful
+  actions such as banning and deleting accounts have their own tags, and
+  a restored account comes back without staff powers. The audit log is
+  kept for 3 years by default, never stores passwords, and always records
+  the most sensitive actions (§15).
 
 ### Removed
 
