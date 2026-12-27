@@ -47,6 +47,11 @@ starts a fresh one.
   a restored account comes back without staff powers. The audit log is
   kept for 3 years by default, never stores passwords, and always records
   the most sensitive actions (§15).
+- `docs/superpowers/specs/2026-12-27-wikis-design.md`: fixes from the
+  design review. Player notes open only after a person's first event,
+  groups work by invitation, moderators can permanently remove notes, and
+  publishers must view a preview before sending. Adds the DokuWiki
+  settings, restore steps and tests the design depends on.
 
 ### Removed
 
