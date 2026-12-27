@@ -17,6 +17,9 @@ starts a fresh one.
   doc, imported as captured and then updated with the first round of
   clarifications (tags-first access model, capacity/waitlists, refunds,
   character approval and advancement, data deletion, offline scope).
+- `docs/superpowers/specs/2026-12-27-wikis-design.md`: design for optional
+  staff and player wikis (DokuWiki), covering publishing between them,
+  player groups, and single sign-on.
 
 ### Changed
 
