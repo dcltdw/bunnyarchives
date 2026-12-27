@@ -15,6 +15,9 @@ Players need somewhere to write their own notes. Staff need somewhere to write
 freely, and a safe way to share selected parts of it with players. Existing wiki
 software does both, so bunnyarchives should connect to it rather than rebuild it.
 
+This is a requirement for bunnyarchives 1.0. "Optional" below means a campaign can
+leave the wikis switched off, not that 1.0 can ship without them.
+
 ## Goals
 
 - A **staff wiki** and a **player wiki**, clearly different to look at.
@@ -290,7 +293,3 @@ These still need to go into `incoming-requirements.md`:
 
 Page and folder names on the wikis, marker spelling, how bunnyarchives detects
 changed pages, colours, and the exact wording of messages.
-
-## Still open
-
-Whether any of this ships with 1.0 (low priority; leaning yes).
