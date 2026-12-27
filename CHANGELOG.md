@@ -61,6 +61,8 @@ starts a fresh one.
   status, statuses are Scheduled, Called, Started, Finished and Deferred,
   and card details never reach bunnyarchives. Adds a build order, and
   corrects wrong section references.
+- `docs/requirements/incoming-requirements.md`: nine default Roles ship
+  with bunnyarchives, and a campaign can change them (§15).
 
 ### Removed
 

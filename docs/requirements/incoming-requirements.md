@@ -155,7 +155,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
 
 ### Bans
 
-- **Banning and un-banning need `BanManager`†.**
+- **Seeing bans needs `BanViewer`†. Setting and lifting them needs `BanManager`†.** The two cover different things, so one person can hold both.
 - **Bans survive account deletion.** The **Ban object holds its own copy of the PII** (**name and email**), so the source object's PII can be hard-deleted while the ban record persists.
 - **The system flags a probable match at registration; it does not block.** Evasion by changing name and email is a **known and accepted risk**.
 - **Ban PII is visible to anyone who can see bans** — no separate gating.
@@ -375,8 +375,8 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 | `StaffFreeReg` | Free staff registration | §3, §11 |
 | `CommunityFundManager` | Community fund operations | §3 |
 | `RefundRecorder`† | Recording refunds, credits and donations for a player | §3 |
-| `BanViewer`† | Seeing bans (incl. retained PII) | §5 |
-| `BanManager`† | Seeing, setting and lifting bans, and the blocked-IP list. Held instead of `BanViewer`†, not with it | §5, §7 |
+| `BanViewer`† | Seeing bans (incl. retained PII) and the blocked-IP list | §5, §7 |
+| `BanManager`† | Setting and lifting bans, and changing the blocked-IP list | §5, §7 |
 | `CheckIn`† | Marking and unmarking attendance | §9 |
 | `DocumentIssuer`† | Issuing Documents to characters | §4 |
 | `CharacterApprover`† | Approving PCs | §6 |
@@ -389,6 +389,28 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 | `OfflineCopy`† | Making a personal offline copy | §18 |
 | `EventHost`† | Handing an event to the main laptop, switching to the spare, handing it back | §18 |
 
+### Default Roles
+
+**bunnyarchives ships with these Roles**, so a campaign doesn't have to build its own from single tags. Every one of them also includes `Staff`.
+
+| Role | For | Tags |
+|---|---|---|
+| **Staff member** | Everyone on staff | `StaffFreeReg`, `OfflineCopy`† |
+| **Check-in** | Running the door | `CheckIn`†, `PaymentRecorder`†, `WaiverReader`†, `DocumentIssuer`†, `BanViewer`† |
+| **Plot** | Writing and approving content | `Committer`†, `CharacterApprover`†, `CustomSkillCreator`†, `DocumentIssuer`†, `WikiPublisher`† |
+| **Rules and props** | The skill list, items and inventory | `CatalogEditor`†, `ItemCatalogEditor`†, `InventoryEditor`† |
+| **Event lead** | Planning and running an event | `EventCreator`†, `RegistrationManager`†, `Committer`†, `EventHost`†, medical-data tag(s), `BanViewer`† |
+| **Medical** | The named medical holder (§5) | medical-data tag(s) |
+| **Treasurer** | Money | `PaymentRecorder`†, `RefundRecorder`†, `RegistrationManager`†, `CommunityFundManager` |
+| **Community** | New accounts, bans and the player wiki | `RegistrationApprover`, `BanViewer`†, `BanManager`†, `WikiModerator`† |
+| **Director** | Running the campaign | Every tag above except `CommunityFundManager`, plus `TagAdmin`, `PolicyAdmin`, `AuditReader`†, `AccountManager`†, `AccountDeleter`†, `Can Undelete Account`, `Read Deleted Content`, `DocumentDeleter`† |
+
+- **A campaign can change them freely**: rename, edit or delete any of them, add its own, or give a person single tags as well. Each default can be put back as it was.
+- **They can be held in any combination.** No default Role may reduce what another one allows.
+- **A Director can do everything an Event lead can**, including seeing medical data. Donor details stay with fund managers (§3). A Director can add that tag for themselves, and it is logged.
+- **Updating bunnyarchives never changes a campaign's Roles.** If an update adds a tag, `TagAdmin` holders are shown which Role it is suggested for.
+- **Two tags are in no default Role**: `RootLogReader`† and `OpsAdmin`†. Someone with root can already do both in root mode. The tags are for giving either one to a person who doesn't have root.
+
 ### Accounts Set Up by Staff
 
 - **Creating an account for someone else, or setting a temporary password, needs `AccountManager`†.** The person must choose a new password when they first sign in with it.
@@ -398,10 +420,11 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 
 - **Root bypasses permission evaluation entirely** — it does not participate in the AND-intersection, so a DENY elsewhere cannot override it.
 - **Root does not bypass filters.** Deleted-content visibility remains a toggle even in root mode (§5).
-- **Explicit mode switch with visible UI change**, so the holder always knows which persona is active.
+- **Explicit mode switch with visible UI change**, so the holder always knows which persona is active. **Switching asks for their password again.** They stay signed in as themselves, so the log shows who used root.
+- **In root mode a person can see and do everything**, including reading the root log and changing server settings (§22). A Director who also holds root must switch to do either.
 - **Idle timer: root mode reverts to the user's normal permission set after one hour.**
 - **All root actions are logged. The root action log is append-only — root can neither modify nor delete it.**
-- **Reading the root log is a separate tag** from holding root — e.g., an oversight committee that can review all root actions without being able to take them.
+- **People without root can be given a separate tag to read the root log** — e.g., an oversight committee that can review all root actions without being able to take them.
 - **A root-mode user can strip another user's root tag.** Mutual demotion is a **known and accepted risk**.
 
 ### Audit Trail
