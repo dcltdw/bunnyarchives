@@ -261,6 +261,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
 ## 14. Plots, Encounters, Modules
 
 - **Plots**: long-running threads spanning multiple events.
+- **bunnyarchives 1.0 ships with DokuWiki**: a **staff wiki** and a **player wiki**, alongside bunnyarchives behind a seam. A campaign can leave either one off, and bunnyarchives must work fully with no wiki.
 - **Encounters, Modules, and Tasks are one unified entity** — a scheduled **Activity** with a `kind` ∈ {encounter, module, task}. Encounter/module is **staff vocabulary, not behavior** (the terms are largely synonymous in practice). **Task** is an *operational* job — *cook breakfast*, *breakfast cleanup* — scheduled to a phase and staffed like anything else, but not a piece of play: no plot link, no priority. Shared machinery once: schedule, Gantt, dashboards, on-deck alerts, comments, summaries, staffing via Cast Groups (§16), item collections (§19), space occupancy. What actually differs at runtime is **the Space an activity runs in** (exclusive vs. shared — §16) and **its own prep time** (10 minutes for one, an hour for another). **Every activity lists what Items and what Inventory it needs** (§19 collections); inventory needs feed the contention flag (§19).
 - **Plot linkage is optional for both kinds.** Activities almost always belong to a plot, but need not. (§17 continuity sees only plot-linked activities — an unlinked one is invisible there by construction.)
 - **An Activity may run multiple times within an event** — definition vs. **Run**, the Document/Issuance shape. Typical intent: every player goes on a module at least once; twice is fine if numbers break that way; three times has in-fiction consequences.
@@ -637,15 +638,27 @@ Consolidated register of risks that have been surfaced and **deliberately accept
 
 ---
 
-## Open Items / Explicitly Deferred to Later Phases
+## Open Items
+
+Questions that still need a decision.
+
+- **Operations/DR/uptime/cost sizing (§20)** — captured, deliberately unexamined for now.
+- **How registration status is captured** (§3).
+- **Policy defaults still marked *unstated*** (§22): maximum root tag count (P14) and skill category vocabulary (P20).
+- **Tag names still marked †** (§15): suggested, to be finalized on creation.
+
+---
+
+## Explicitly Deferred to Later Phases
+
+Deliberately not being built yet.
+
 - Automated missed-event credit logic.
 - PEL section → staff-member routing implementation (seam exists now, feature later).
-- Wiki as part of bunnyarchives (plot content abstraction layer exists now; native wiki is later).
 - Ad hoc peer-to-peer offline sync network.
 - **⬆ HIGH PRIORITY — Notification seam beyond email**, most likely a Discord server: delivery channel for on-deck alerts and assignment-change events (§16). Dashboard-only until then.
 - **Offline door-registration queue** (parked mitigation for R7): identity creation, ban-flag matching, and payment recording folded into the offline sync model (§11, §18). Accepted fallback for now is paper at the door; keep the seam.
 - Per-tag granter lists (v1: single `TagAdmin`; §15).
 - Side-by-side in-app merge/resolution UI for refused edits (§12).
 - Full per-object edit-history viewing (current state + audit trail only, for now; audit prunes per §15 retention).
-- **Operations/DR/uptime/cost sizing (§20)** — captured, deliberately unexamined for now.
 - **LLM assistance (staff-facing)** — deferred wholesale; this set of ideas needs refinement before it's actionable. As sketched: an optional LLM tool reads PELs and suggests which sections should route to which plots; it **never auto-applies** (each individual suggestion requires explicit staff approval); approved suggestions are tagged in metadata as applied "via AI agent" (mirroring the metadata convention for staff-moved PEL info, §17).
