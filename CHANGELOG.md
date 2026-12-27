@@ -29,9 +29,10 @@ starts a fresh one.
 - `docs/requirements/incoming-requirements.md`: the combined open/deferred
   list is now two sections, Open Items and Explicitly Deferred to Later
   Phases. Open Items also gathers unresolved questions from §3, §15, and
-  §22. The wiki seam is now a stated requirement (§14), covering DokuWiki
-  and MediaWiki, and shipping a wiki with 1.0 moves from deferred to a
-  low-priority open item.
+  §22. The wiki seam is now a stated requirement (§14): wikis are
+  optional, and a campaign can connect a staff and a player DokuWiki.
+  Shipping a wiki with 1.0 moves from deferred to a low-priority open
+  item.
 
 ### Removed
 
