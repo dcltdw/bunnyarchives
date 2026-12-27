@@ -158,10 +158,15 @@ the name too. Images in public blocks are copied across and appear in the previe
   newest first. Correcting an item later updates it in place **(call)**.
 - Players can't edit published pages, so an update never overwrites a player's
   writing.
-- **Older versions of published pages are hidden from players (call).** DokuWiki
-  keeps every old version readable, so without this, fixing a leaked secret would
-  leave it in the page history.
-- Staff can take down a published page **(call)**.
+- **Old versions of published pages are deleted, not just hidden.** DokuWiki keeps
+  every old version readable, so otherwise fixing a leaked secret would leave it in
+  the page history. Each time an update goes out, our plugin deletes the page's
+  earlier versions, their entries in the change log, and any replaced images. This
+  can't help if a player already saw the secret.
+- **This applies only to published pages on the player wiki.** Player notes, group
+  pages and everything on the staff wiki keep their full history, including the staff
+  page that a published page came from.
+- Staff can take down a published page, which deletes its old versions too **(call)**.
 
 ### Names on published pages
 
@@ -181,9 +186,10 @@ audit trail (§15).
 - The name people see is separate. Players pick it on first use, either one of their
   characters or another name, and can change it at any time. A name someone else is
   using is refused **(call)**.
-- **Signatures keep the name used at the time,** because they are text on the page.
-  Page history shows the player's current name. Someone comparing the two can tell
-  that both names belong to the same player.
+- **Signatures and page history both keep the name used at the time.** If a player
+  writes as Rowan in May and as Mira in August, the page history shows Rowan for the
+  May edit and Mira for the August one. A signature is just text on the page, so it
+  never changes. For page history, our plugin records the name with each edit.
 - DokuWiki's signature button normally inserts an email address. It is changed to
   name and date only.
 
@@ -196,10 +202,10 @@ audit trail (§15).
 
 ### When an account is deleted
 
-The person can no longer sign in and gets no more email. Their notes stay up under a
-neutral name, and staff can remove them **(call)**. This differs from §5, which
-hides a deleted player's other writing, because notes on a shared wiki may have been
-edited or relied on by others.
+The person can no longer sign in and gets no more email. Their notes stay up, with the
+wiki names they were written under, and staff can remove them **(call)**. This differs
+from §5, which hides a deleted player's other writing, because notes on a shared wiki
+may have been edited or relied on by others.
 
 ## Signing in
 
@@ -235,9 +241,9 @@ One small plugin, installed on both wikis, does what DokuWiki and existing plugi
 don't:
 
 - looks up the real email address at sending time
-- shows people's current wiki names
+- records the wiki name used for each edit, and shows it in page history
 - provides the email template settings
-- hides older versions of published pages from players
+- deletes old versions of published pages when an update goes out
 - sets group access when bunnyarchives asks. DokuWiki's own API needs full admin
   rights for this, and bunnyarchives shouldn't hold an admin login **(call)**.
 - keeps the staff wiki's colours in step with the policy setting
@@ -262,8 +268,10 @@ yet:
 1. Local root logins work alongside SSO.
 2. An email's address can be swapped just before it is sent.
 3. The sign-in re-check locks out a banned person as described.
-4. A plugin can hide old versions of a page without affecting player notes.
-5. The Wrap plugin can show our colours and labels, including for unmarked text.
+4. A plugin can delete a published page's old versions, leaving nothing readable and
+   not affecting any other page.
+5. A plugin can record a name with each edit and show it in page history.
+6. The Wrap plugin can show our colours and labels, including for unmarked text.
 
 ## Changes to the requirements doc
 
