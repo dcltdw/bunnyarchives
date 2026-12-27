@@ -435,7 +435,9 @@ An event site may have no internet, but **local wifi is assumed**. Offline work 
 - **Staff sign in as themselves, with their normal permissions.** The connection is encrypted, because sign-ins and medical details cross it. The laptop holds sign-in details for staff accounts only.
 - **Before the event, staff hand the event to the main laptop.** From then until it is handed back, the main laptop owns that event's check-in, schedule, activity states and staff status. **The online site shows them read-only.** An event that is never handed over runs from the online site.
 - **It covers everything staff need on site**: check-in (§9); the live-event and staff-status dashboards (§11, §16); reading, printing and editing plots and activities; comments and closeouts (§24); medical lookup for tag holders (§5); and the **full historical plot archive**, since staff may be asked about anything at any time.
-- **Some things change only on the online site**: accounts, tags, Roles, policies and new registrations.
+- **Accounts, tags, Roles and policies can be changed on the main laptop too**, by the same people who can change them online. The change takes effect on site at once, and on the online site at the next sync. This lets staff react on the day: give a volunteer a tag, or set up a new staff account.
+- **New registrations are the exception**: they need the online site, or paper (§11).
+- **Emails wait until the next sync**, because the laptop may have no internet. Staff can set a temporary password in person.
 - **A spare laptop gets regular copies over the wifi and can take over.** Only one machine is in charge at a time. If the first laptop returns, it is read-only, and any work the spare didn't have is merged by the §12 rules.
 - **Setting up the main laptop or the spare needs the medical tag as well as `EventHost`†**, because both hold medical data.
 
@@ -443,7 +445,9 @@ An event site may have no internet, but **local wifi is assumed**. Offline work 
 
 - **When internet is available, a single sync from the main laptop sends up everything staff have done and brings down new registrations and other online changes.** Nobody else on the wifi has to sync. If a sync is interrupted, running it again is safe and records nothing twice.
 - **Conflicts follow §12.** Every change stays in the name of the person who made it, so a refused edit goes to its author, not to whoever ran the sync.
-- **Permissions are checked again at sync.** A change by someone who no longer has permission is not applied; staff are shown it.
+- **Permissions are checked again at sync.** If someone's permission had already been removed when they made a change, the change is not applied and staff are shown it. Tag and Role changes sync first, so work done with a tag granted that day is kept.
+- **If a person's tag was changed both online and on the laptop, the change that removes access stands**, and staff are shown both. This is an exception to "most recent wins" (§12), so a sync can never quietly give access back. The minimum number of root holders (P14) still applies.
+- **If an account created on the laptop has the same email as one online, staff decide whether to join them.** Nothing is joined automatically.
 - **Handing the event back** makes the online site live again. The hand-back screen lists the personal copies that have not synced yet.
 
 ### Personal Offline Copies
