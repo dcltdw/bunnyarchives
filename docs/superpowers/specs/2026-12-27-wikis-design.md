@@ -176,8 +176,7 @@ Publish to player wiki                as: [Amy Chen       v]
   same batch are fine **(call)**.
 - **Content pulled in from another page** inside a public block, because the preview
   can't vouch for it **(call)**.
-- **Attached files other than images** inside a public block, because hidden details
-  such as author names can't be reliably removed from them **(call)**.
+- **Attached files other than images and PDFs** inside a public block **(call)**.
 
 A block never stops a page from being taken down.
 
@@ -194,13 +193,17 @@ page they are on. The random ID means nobody can guess the address of another pa
   **(call)**. Links between published pages are changed to use these addresses.
 - The address is not a lock. The access rules above still apply to anyone who has it.
 
-### Images
+### Images and PDFs
 
-- Images in public blocks are copied across and appear in the preview **(call)**.
+- Images and PDFs in public blocks are copied across. Images appear in the preview
+  **(call)**, and PDFs can be opened from it.
 - Each copy gets a random name, because a file name can give away a secret.
-- Hidden details inside the image, such as captions, dates and location, are removed.
-- After each publish or take-down, images that no published page uses are deleted from
-  the player wiki, including DokuWiki's stored old copies.
+- Hidden details inside an image, such as captions, dates and location, are removed.
+- **PDFs are published exactly as they are.** They can hold hidden details, such as the
+  author's name, and bunnyarchives doesn't check or remove them. The preview says so.
+  **Accepted risk (R15):** checking a PDF is the publisher's responsibility.
+- After each publish or take-down, images and PDFs that no published page uses are
+  deleted from the player wiki, including DokuWiki's stored old copies.
 
 ### On the player wiki
 
@@ -379,10 +382,10 @@ One plugin, installed on both wikis, does what DokuWiki and existing plugins don
 
 **For publishing**
 - reads a staff page with DokuWiki's own parser, and returns its public text, links,
-  images and any errors. A home-made reader could disagree with DokuWiki about where a
+  images, PDFs and any errors. A home-made reader could disagree with DokuWiki about where a
   secret block ends, and publish part of it
 - shows a preview of unsaved text as the player wiki would display it
-- deletes old versions of published pages and unused images when asked, and reports how
+- deletes old versions of published pages, and unused images and PDFs, when asked, and reports how
   many are left
 - keeps the staff wiki's colours in step with the policy setting
 
@@ -443,8 +446,8 @@ yet.** Test them on a throwaway install, with the settings above:
 5. When bunnyarchives is down, people are signed out as described, and their drafts
    survive.
 6. An email's address can be swapped just before it is sent.
-7. A plugin can delete a published page's old versions and unused images, leaving nothing
-   readable and not affecting any other page. Repeating it is safe, and the number left
+7. A plugin can delete a published page's old versions, and unused images and PDFs,
+   leaving nothing readable and not affecting any other page. Repeating it is safe, and the number left
    is reported correctly.
 8. A plugin can record a name with each edit and show it in page history, and a changed
    name reaches the wiki. The wiki ID shows nowhere.
@@ -464,7 +467,8 @@ These still need to go into `incoming-requirements.md`:
 - **Policy registry (§22):** staff wiki enabled (off), player wiki enabled (off), how
   unmarked text is treated (secret or public; default secret), and the player wiki's
   contact people (at least two).
-- **Known & Accepted Risks:** R13, as described above.
+- **Known & Accepted Risks:** R13 and R15, as described above. R14 is reserved for card
+  payments at the door.
 - **§5:** the exception for a deleted player's wiki notes, and guardian consent for
   "let people find me".
 - **§7:** the second setting, "let people find me when inviting to a group".
