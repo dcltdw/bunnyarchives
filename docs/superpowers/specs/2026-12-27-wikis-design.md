@@ -1,8 +1,8 @@
 # Staff and player wikis (design)
 
 **Date:** 2026-12-27
-**Status:** approved 2026-12-27; not yet built
-**Issue:** #10
+**Status:** approved 2026-12-27, then revised after a design review; not yet built
+**Issues:** #10, #16
 
 Section numbers (§) refer to
 [incoming-requirements.md](../../requirements/incoming-requirements.md).
@@ -66,8 +66,11 @@ can see a secret because of an easy mistake.
   root login. Neither holds a login to the other.
 - Each wiki is switched on separately, and both are off by default **(call)**.
   With both off, bunnyarchives shows no wiki features. Publishing needs both.
-- If a wiki is down, publishing to it waits and nothing else in bunnyarchives is
-  affected.
+- If a wiki is down, nothing else in bunnyarchives is affected. Every change meant for
+  that wiki waits and is retried, **removals first**. It shows as "not yet applied"
+  until the wiki confirms it.
+- The wikis are online only. An event with no internet uses the read-only copy of the
+  staff wiki described in [At an event](#at-an-event).
 - All wiki access goes through one part of bunnyarchives (the seam in §14).
 
 **What goes where:** bunnyarchives keeps Documents, plots and encounters. The wikis
@@ -77,12 +80,19 @@ hold free-form, linked pages such as setting information, news and player notes.
 
 | | Staff wiki | Player wiki: published pages | Player wiki: notes | Player wiki: group pages |
 |---|---|---|---|---|
-| Players | No access | Read | Read all; write | Group members only: read and write |
+| Players who have attended an event | No access | Read | Read all; write | Group members only: read and write |
+| Players who haven't attended yet | No access | Read | No access | No access |
 | Staff | Read and write | Read | Read | Read |
 | Not signed in | No access | No access | No access | No access |
 
-Someone who is both staff and a player (a normal case, see Cross-Cutting
-Principles) can also write notes and join groups as a player **(call)**.
+- **"Attended" means the same as in §7**: staff have marked the person as having
+  attended at least one event. Without this rule, anyone could register just to read
+  player notes, which §7 prevents for the player list.
+- **Staff** means holders of the `Staff` tag (§15). Someone who is both staff and a
+  player (a normal case, see Cross-Cutting Principles) can also write notes and join
+  groups as a player **(call)**.
+- **Removing pages:** any staff member can take down a published page. Removing player
+  notes and group pages needs its own tag; see [Moderation](#moderation).
 
 ## Publishing
 
@@ -111,7 +121,8 @@ text labels, so the difference doesn't rely on colour alone:
 +-----------------------------------------------+
 ```
 
-The markers decide what is published; the colours only show it. The colours must
+There is one spelling for each marker. The markers decide what is published; the
+colours only show it. The colours must
 follow the policy setting. If the staff wiki and bunnyarchives disagree about the
 setting, publishing stops.
 
@@ -126,32 +137,73 @@ they were last published:
 
 ```
 Publish to player wiki                as: [Amy Chen       v]
- [x] Duke Harrow          updated     as: [Captain Voss   v]  [preview]
- [x] Event 12: The Siege  new page    as: [Amy Chen       v]  [preview]
- [x] News                 3 new items as: [Amy Chen       v]  [preview]
- [ ] Northern Trade       BLOCKED: links to a staff-only page
-                                             [Publish 3 pages]
+
+ PLAYERS CAN STILL SEE TEXT YOU REMOVED
+ [ ] Old Mill             Bob, 2 days ago   as: [Amy Chen     v]  [take down]
+
+ [ ] Duke Harrow          Amy, 1 hour ago   as: [Captain Voss v]  updated
+ [ ] Event 12: The Siege  Amy, today        as: [Amy Chen     v]  new page
+ [ ] News                 Bob, today        as: [Amy Chen     v]  3 new items
+     Northern Trade       BLOCKED: links to a staff-only page
+                                          [Preview selected]  [Publish]
 ```
 
 - **Who:** holders of the `WikiPublisher`† tag. There is no second approver.
-- **Preview:** shows exactly what players will see and what changed since last
-  time. What was previewed is what gets sent, even if the staff page has been edited
-  since; the newer edit then shows up as a new change **(call)**.
+- **Nothing starts ticked.** Each row shows who last edited the page and when, so a
+  publisher can spot someone else's unfinished work.
+- **Preview:** shows exactly what players will see and what changed since last time.
+  **Publish stays off until the publisher has viewed the preview of every ticked
+  page.** The previews are one continuous scroll, so a large batch stays quick. What
+  was previewed is what gets sent, even if the staff page has been edited since; the
+  newer edit then shows up as a new change **(call)**.
+- **Pages where public text was removed come first.** Marking a leaked paragraph
+  secret changes only the staff wiki. Players keep seeing it until someone publishes
+  or takes the page down, so the screen says so.
 - **Results are per page.** One blocked or failed page doesn't hold up the rest,
-  and a failed page can be retried **(call)**.
+  and a failed page can be retried **(call)**. The exception is links: a page that
+  links to another page in the batch is sent after it, and is held back if that page
+  fails.
 
 ### What blocks a page
 
 - **Broken markers:** one is missing its other half, or public and secret blocks are
   nested **(call)**. The message says where the problem is.
+- **Unknown block names.** A misspelt marker such as `secert` would otherwise be
+  published as ordinary text. Ordinary layout blocks, such as boxes and centred text,
+  are on an allowed list.
 - **Links to pages players don't have.** The link name alone can give something away.
-  Links to pages in the same batch are fine **(call)**.
+  This includes full web addresses that point to the staff wiki. Links to pages in the
+  same batch are fine **(call)**.
 - **Content pulled in from another page** inside a public block, because the preview
   can't vouch for it **(call)**.
+- **Attached files other than images and PDFs** inside a public block **(call)**.
 
-A page's own name is visible to players once it is published, so the preview shows
-the name too. Images in public blocks are copied across and appear in the preview
-**(call)**.
+A block never stops a page from being taken down.
+
+### Page addresses
+
+A published page's address is a short phrase plus a random ID, for example
+`https://gamedomain.org/wiki/gilded-lantern-<guid>`. The phrase lets a person see which
+page they are on. The random ID means nobody can guess the address of another page.
+
+- The publisher chooses the phrase the first time a page is published. **Players can
+  see it, so it must not give anything away.** The preview shows the phrase and the
+  page title.
+- The address stays the same when the page is updated, so links keep working
+  **(call)**. Links between published pages are changed to use these addresses.
+- The address is not a lock. The access rules above still apply to anyone who has it.
+
+### Images and PDFs
+
+- Images and PDFs in public blocks are copied across. Images appear in the preview
+  **(call)**, and PDFs can be opened from it.
+- Each copy gets a random name, because a file name can give away a secret.
+- Hidden details inside an image, such as captions, dates and location, are removed.
+- **PDFs are published exactly as they are.** They can hold hidden details, such as the
+  author's name, and bunnyarchives doesn't check or remove them. The preview says so.
+  **Accepted risk (R15):** checking a PDF is the publisher's responsibility.
+- After each publish or take-down, images and PDFs that no published page uses are
+  deleted from the player wiki, including DokuWiki's stored old copies.
 
 ### On the player wiki
 
@@ -163,18 +215,28 @@ the name too. Images in public blocks are copied across and appear in the previe
   writing.
 - **Old versions of published pages are deleted, not just hidden.** DokuWiki keeps
   every old version readable, so otherwise fixing a leaked secret would leave it in
-  the page history. Each time an update goes out, our plugin deletes the page's
-  earlier versions, their entries in the change log, and any replaced images. This
-  can't help if a player already saw the secret.
-- **This applies only to published pages on the player wiki.** Player notes, group
-  pages and everything on the staff wiki keep their full history, including the staff
-  page that a published page came from.
-- Staff can take down a published page, which deletes its old versions too **(call)**.
+  the page history. Each time an update goes out, the page's earlier versions and
+  their entries in the change log are deleted. This can't help if a player already saw
+  the secret.
+- **A publish counts as done only when the wiki confirms that no old versions are
+  left.** This is a separate step after saving, and it can be repeated safely. If our
+  plugin is missing or the step fails, the page shows as failed.
+- **This applies only to published pages on the player wiki.** Player notes and group
+  pages keep their history unless a moderator removes it. Everything on the staff wiki
+  keeps its full history, including the staff page that a published page came from.
+- **Any staff member can take down a published page**, from bunnyarchives. This deletes
+  its old versions too, and lists any published pages that still link to it.
+- Each staff page has a "See what players see" link, which opens that page's status in
+  bunnyarchives.
 
 ### Names on published pages
 
 The publisher picks a name for the batch, and can change it page by page: their own
 real name or an NPC (§13). The page then shows, for example, "By Captain Voss".
+
+If a page was last published under an NPC's name, that name stays selected when it is
+updated. Replacing it with a real name asks for confirmation first, because the change
+could hint at who is behind the NPC.
 
 The player wiki records every publish under one shared "Staff" account, so players
 can't find out who is behind an NPC. bunnyarchives records the real publisher in its
@@ -184,11 +246,18 @@ audit trail (§15).
 
 ### Wiki names
 
-- Everyone has a permanent, meaningless wiki ID. Access, groups and email
-  subscriptions are tied to it.
+- Everyone has a permanent random wiki ID (a GUID), which is never reused. Access,
+  groups and email subscriptions are tied to it. **Players never see it**, because it
+  would link all the names one person has used.
 - The name people see is separate. Players pick it on first use, either one of their
-  characters or another name, and can change it at any time. A name someone else is
-  using is refused **(call)**.
+  characters or another name, and can change it at any time. bunnyarchives sends the
+  new name to the wiki, where it shows within about 15 minutes.
+- **A used name is never given to someone else**, even after its owner changes it. Its
+  first owner can take it back. "Staff" is refused too, and so is any NPC or other
+  person's name already shown as the author of a published page. NPC names that haven't
+  been shown are not refused, because that would tell a player that a secret NPC exists.
+- If a player picks a character name they have hidden from the player list (§7), they
+  are warned that it can identify them.
 - **Signatures and page history both keep the name used at the time.** If a player
   writes as Rowan in May and as Mira in August, the page history shows Rowan for the
   May edit and Mira for the August one. A signature is just text on the page, so it
@@ -198,17 +267,44 @@ audit trail (§15).
 
 ### Groups
 
-- Any player can create a group in bunnyarchives and choose its members.
-  bunnyarchives then sets the access on the player wiki.
-- The creator manages members, and anyone can leave **(call)**.
-- Group pages say plainly that staff can read them.
+- **People join by invitation.** Any player who has attended an event can create a group
+  in bunnyarchives and invite others. Nobody is added until they accept.
+- **There are two ways to invite someone:**
+  - *An invite link*, which works for one person. It works for everyone, including
+    people who are hidden.
+  - *A search by wiki name.* It shows the wiki name and nothing else. It gives the same
+    answer for "hidden", "hasn't attended yet" and "no such person".
+- **Each player has two separate settings**: "show me in the player list" (§7), and "let
+  people find me when inviting to a group". The second is on by default **(call)**. For
+  a minor it is off until a guardian consents, recorded as in §5.
+- Someone who hasn't attended an event can accept an invitation, but sees the group's
+  pages only after their first event **(call)**.
+- The creator manages members, and anyone can leave **(call)**. If the creator leaves,
+  is banned or deletes their account, the longest-standing member takes over.
+- **A group page's address** is a phrase chosen by the creator plus a random ID, as for
+  published pages. Group names don't appear in the wiki's page index, so members open
+  their groups from bunnyarchives.
+- **Group pages say plainly: "Staff can read this, including staff who also play."**
+
+### Moderation
+
+- **Holders of `WikiModerator`† can remove player notes and group pages**, either whole
+  pages or single old versions. This is for safety and privacy, for example when
+  someone has posted another person's address.
+- **Removal is permanent and includes the page's history.** Deleting a page in DokuWiki
+  itself leaves its old text readable. Our plugin does the removal on request from
+  bunnyarchives, so moderators don't need to be able to edit players' writing.
+- bunnyarchives records who removed what, when and why, but not the removed text.
+- **Every player wiki page shows how to contact at least two named people**, so there is
+  always someone who isn't involved in the problem. The player wiki can't be switched on
+  until two are named **(call)**.
 
 ### When an account is deleted
 
 The person can no longer sign in and gets no more email. Their notes stay up, with the
-wiki names they were written under, and staff can remove them **(call)**. This differs
-from §5, which hides a deleted player's other writing, because notes on a shared wiki
-may have been edited or relied on by others.
+wiki names they were written under, and a moderator can remove them, history included
+**(call)**. This differs from §5, which hides a deleted player's other writing, because
+notes on a shared wiki may have been edited or relied on by others.
 
 ## Signing in
 
@@ -216,21 +312,53 @@ may have been edited or relied on by others.
   automatically. Going to a wiki directly, they click "Log in with bunnyarchives".
 - bunnyarchives acts as the sign-in provider (OAuth 2). The wikis use the existing
   `oauth` and `oauthgeneric` DokuWiki plugins.
-- bunnyarchives refuses to sign anyone who isn't staff in to the staff wiki.
-- **Bans and deleted accounts:** a new sign-in is refused at once. Someone already
-  on a wiki can stay until it re-checks them, which is every 15 minutes by default
+- **Every sign-in, every re-check and every email lookup asks bunnyarchives the same
+  question: may this person use this wiki now, and with which groups?** bunnyarchives
+  answers with the complete list of groups each time, and the wiki replaces its old
+  list.
+- **So losing access works the same way for everyone**: a ban, a deleted account, leaving
+  the staff, or leaving a group. A new sign-in is refused at once. Someone already on a
+  wiki keeps their access until it re-checks them, which is every 15 minutes by default
   and can be made shorter.
+- **People can't have a separate wiki password.** The wikis' own password, token,
+  registration and profile pages are switched off. Otherwise someone could save a
+  password, be banned, and sign back in with it.
 - Each wiki's root login is local to that wiki, so its admin can still get in when
-  bunnyarchives is down. Everyone else can't sign in during that time.
+  bunnyarchives is down. **It is changed whenever an admin leaves.**
+- **If bunnyarchives is down, nobody else can sign in, and people already on a wiki are
+  signed out at their next re-check.** DokuWiki saves drafts as people type, so most
+  unsaved writing should still be there when they return.
+
+### Required DokuWiki settings
+
+Found by reading the code of DokuWiki and its plugins; see
+[Test before building](#test-before-building).
+
+| Setting | Value | Why |
+|---|---|---|
+| `disableactions` | `profile,profile_delete,authtoken,resendpwd,register` | Stops people creating a separate password or token |
+| `mailEnforcement` | the domain used for the made-up addresses | A second lock: refuses password sign-in for those accounts. Root and the bunnyarchives accounts use another domain |
+| `register-on-auth` (oauth) | on | Lets a person's first sign-in create their wiki account |
+| `overwrite-groups` (oauth) | on | Lets the wiki remove groups; by default it only adds them |
+| `singleService` (oauth) | empty | Turning it on would also lock out the local root login |
+| `needs-state` (oauthgeneric) | on | Stops someone being tricked into signing in as another person |
+| `sneaky_index` | on | Keeps group names out of the page index |
+| `showuseras` | `username` (the person's name) | The default shows the wiki ID |
+
+- The `oauth` plugin must be the 2026-10-29 version or later. Until shortly before it,
+  someone who knew a user's address could sign in as them.
+- bunnyarchives must refuse with an error status. If it answers "200 OK" with some other
+  page, such as a maintenance notice, the wiki crashes instead of refusing.
 
 ## Email
 
 People can still ask DokuWiki to email them when a page changes.
 
-- The wikis never hold real email addresses, only a permanent made-up one per
-  person. When an email is about to be sent, the wiki asks bunnyarchives for the
-  real address. Changed addresses work immediately, and deleted or banned people get
-  nothing.
+- The wikis never hold real email addresses, only a permanent made-up one per person,
+  built from their random wiki ID. When an email is about to be sent, the wiki asks
+  bunnyarchives for the real address. Changed addresses work immediately.
+- **bunnyarchives gives the address only if that person may use that wiki now.** Deleted
+  people, banned people and former staff get nothing from it.
 - Emails sent while bunnyarchives is down are skipped.
 - The text is a simple template that each wiki's admin edits on a settings page. The
   default is a notice and a link: "Duke Harrow changed", and where to read it. By
@@ -238,58 +366,121 @@ People can still ask DokuWiki to email them when a page changes.
   §12.
 - DokuWiki already checks that a subscriber can read a page before emailing them.
 
+## At an event
+
+- The main event laptop and personal offline copies (§18) include a **read-only copy of
+  the staff wiki**, so staff can look up setting information without internet.
+- Only staff can open it. It is encrypted like the rest of the copy.
+- If the staff wiki is off or can't be reached when the copy is made, the rest of the copy
+  still works and says that the wiki part is missing.
+- Publishing, notes and groups need the internet. Tag changes made on the main laptop reach
+  the wikis after the next sync.
+
 ## Our DokuWiki plugin
 
-One small plugin, installed on both wikis, does what DokuWiki and existing plugins
-don't:
+One plugin, installed on both wikis, does what DokuWiki and existing plugins don't.
 
-- looks up the real email address at sending time
-- records the wiki name used for each edit, and shows it in page history
-- provides the email template settings
-- deletes old versions of published pages when an update goes out
-- sets group access when bunnyarchives asks. DokuWiki's own API needs full admin
-  rights for this, and bunnyarchives shouldn't hold an admin login **(call)**.
+**For publishing**
+- reads a staff page with DokuWiki's own parser, and returns its public text, links,
+  images, PDFs and any errors. A home-made reader could disagree with DokuWiki about where a
+  secret block ends, and publish part of it
+- shows a preview of unsaved text as the player wiki would display it
+- deletes old versions of published pages, and unused images and PDFs, when asked, and reports how
+  many are left
 - keeps the staff wiki's colours in step with the policy setting
+
+**For people**
+- looks up the real email address at sending time
+- receives name changes from bunnyarchives
+- records the wiki name used for each edit, and shows it in page history
+- sets group access when bunnyarchives asks. DokuWiki's own API needs full admin
+  rights for this, and bunnyarchives shouldn't hold an admin login **(call)**
+- permanently removes notes, group pages or single versions when a moderator asks
+
+**For the admin**
+- provides the email template settings
 
 It has to be checked against each new DokuWiki release.
 
 ## Running it
 
 - DokuWiki stores its pages, history and settings as files. Backing up means copying
-  its folder, and recovery means putting that copy on a fresh install.
+  its folder.
+- **Treat wiki backups as secrets.** They hold sign-in keys and password hashes.
 - bunnyarchives uses one account per wiki: read-only on the staff wiki, and limited
   to published pages on the player wiki. Their credentials live in the secret layer
   (§22).
+- **Each wiki also holds two credentials of its own** in its settings files: one for
+  sign-in and one for the email lookup. DokuWiki can't read them from the secret layer,
+  so §22 must list them as exceptions.
+- **Someone must install security updates** for DokuWiki and its plugins, on both wikis.
 - The two wikis have different colour schemes, and the staff wiki has a permanent
   "STAFF WIKI: players can't see this" banner.
 
+### Restoring a wiki from a backup
+
+A backup can hold text that has since been taken down, and access that has since been
+removed. So:
+
+1. Put the copy on a fresh install, and **keep the wiki closed to everyone but its
+   admin**.
+2. Replace the wiki's sign-in key, so old sign-ins stop working.
+3. In bunnyarchives, choose **Resync**. It sends the current groups and names. On the
+   player wiki it also sends every published page again, and repeats every take-down and
+   moderator removal made since the backup.
+4. Open the wiki once the resync is complete.
+
+bunnyarchives keeps the exact text last published for each page so that it can do this.
+Notes that players wrote after the backup was made are lost.
+
 ## Test before building
 
-These come from reading the code of DokuWiki and its plugins. Nothing has been run
-yet:
+These come from reading the code of DokuWiki and its plugins. **Nothing has been run
+yet.** Test them on a throwaway install, with the settings above:
 
-1. Local root logins work alongside SSO.
-2. An email's address can be swapped just before it is sent.
-3. The sign-in re-check locks out a banned person as described.
-4. A plugin can delete a published page's old versions, leaving nothing readable and
-   not affecting any other page.
-5. A plugin can record a name with each edit and show it in page history.
-6. The Wrap plugin can show our colours and labels, including for unmarked text.
+1. A normal sign-in through `oauth` and `oauthgeneric` works on the current DokuWiki.
+2. Local root logins work alongside it.
+3. A banned person is locked out at the re-check, including one with a saved password,
+   token or old cookie.
+4. Someone who leaves the staff or a group loses that access at the re-check.
+5. When bunnyarchives is down, people are signed out as described, and their drafts
+   survive.
+6. An email's address can be swapped just before it is sent.
+7. A plugin can delete a published page's old versions, and unused images and PDFs,
+   leaving nothing readable and not affecting any other page. Repeating it is safe, and the number left
+   is reported correctly.
+8. A plugin can record a name with each edit and show it in page history, and a changed
+   name reaches the wiki. The wiki ID shows nowhere.
+9. DokuWiki's parser can pick out public and secret blocks, including nested and misspelt
+   ones, and unsaved text can be previewed.
+10. The Wrap plugin can show our colours and labels, including for unmarked text.
+11. Group names don't show to people outside the group.
+12. A restored backup is brought up to date by a resync.
 
 ## Changes to the requirements doc
 
 These still need to go into `incoming-requirements.md`:
 
 - A new **Wikis** section holding the requirements above, which §14 points to.
-- **Tag registry (§15):** `WikiPublisher`†, publishing to the player wiki.
-- **Policy registry (§22):** staff wiki enabled (off), player wiki enabled (off), and
-  how unmarked text is treated (secret or public; default secret).
-- **Known & Accepted Risks:** R13, as described above.
+- **Tag registry (§15):** `WikiPublisher`†, publishing to the player wiki, and
+  `WikiModerator`†, removing player notes and group pages.
+- **Policy registry (§22):** staff wiki enabled (off), player wiki enabled (off), how
+  unmarked text is treated (secret or public; default secret), and the player wiki's
+  contact people (at least two).
+- **Known & Accepted Risks:** R13 and R15, as described above. R14 is reserved for card
+  payments at the door.
+- **§5:** the exception for a deleted player's wiki notes, and guardian consent for
+  "let people find me".
+- **§7:** the second setting, "let people find me when inviting to a group".
+- **§18:** the read-only copy of the staff wiki.
+- **§20:** resyncing the wikis after a restore.
+- **§22:** the credentials each wiki holds, as named exceptions to the secret layer.
 - **§23:** a note that wiki pages are outside the content lifecycle. "Only Documents
   reach Issued" and "Issued is immutable forever" don't apply to them.
-- **§5:** the exception for a deleted player's wiki notes.
+- **Cross-Cutting Principles:** permanent deletion of old published versions, and of
+  notes removed by a moderator, as named exceptions to "mistakes are reversible".
 
 ## Left to the builder
 
-Page and folder names on the wikis, marker spelling, how bunnyarchives detects
-changed pages, colours, and the exact wording of messages.
+Folder names on the wikis, marker spelling, how bunnyarchives detects changed pages,
+colours, and the exact wording of messages.
