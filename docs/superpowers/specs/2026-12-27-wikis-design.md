@@ -233,7 +233,7 @@ page they are on. The random ID means nobody can guess the address of another pa
 ### Names on published pages
 
 The publisher picks a name for the batch, and can change it page by page: their own
-real name or an NPC (§13). The page then shows, for example, "By Captain Voss".
+real name or an NPC (§6). The page then shows, for example, "By Captain Voss".
 
 If a page was last published under an NPC's name, that name stays selected when it is
 updated. Replacing it with a real name asks for confirmation first, because the change

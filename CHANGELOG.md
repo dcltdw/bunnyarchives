@@ -56,6 +56,11 @@ starts a fresh one.
   states what the staff and player wikis must do, with matching tags
   (`WikiPublisher`, `WikiModerator`), policies (P26 to P29) and accepted
   risks (R13, R15).
+- `docs/requirements/incoming-requirements.md`: events, payments and
+  corrections. Each showing of an activity has its own start time and
+  status, statuses are Scheduled, Called, Started, Finished and Deferred,
+  and card details never reach bunnyarchives. Adds a build order, and
+  corrects wrong section references.
 
 ### Removed
 
