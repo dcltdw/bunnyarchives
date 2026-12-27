@@ -115,6 +115,9 @@ Architecture is out of scope. This document tracks discovered requirements as th
 - **Each event has at least one named medical holder on site.** They hold the medical tag, and they carry an offline copy (§18) and a printed sheet of medical details and emergency contacts. **Printing the sheet needs the medical tag**, and it is destroyed after the event.
 - **Minors are allowed.** At registration, every player is checked for **valid waiver(s) on file; which waivers are required is configurable** — this covers the minor case.
 - **Minors are marked for staff.** Whoever checks the waiver sets the mark, and staff clear it when the person comes of age. All staff can see it; other players can't. A minor is hidden from the player list by default (§7).
+  - **Showing a minor in the player list needs a guardian's consent.** The minor can't turn it on alone. This covers their name, character and email.
+  - **The consent is recorded**: who gave it, when, and either a copy of the guardian's email or the name of the staff member who noted it. The record is kept with the waiver.
+  - **If the guardian withdraws consent, the minor is hidden again.** That is recorded the same way.
 - **Reading a waiver needs `WaiverReader`†**, because waivers hold birth dates and guardian details. Other staff see only whether a valid waiver is on file.
 
 ### Deletion Model (resolved)
@@ -201,9 +204,9 @@ Architecture is out of scope. This document tracks discovered requirements as th
 - **Security-motivated**: unauthenticated users see nothing. Even among players, the list is gated to players Staff has marked as having *attended* (not merely registered) at least one event.
 - **No list at all is shown to players who haven't attended an event** — explicitly to prevent a malicious actor from registering just to check whether a specific person (e.g., a stalking target) is registered.
 - Default visible fields: first name, last name initial, Active PC name (unambiguous — max one Active PC, §6; NPCs never appear here).
-- Players can opt to hide name, character, or both. **Minors (§5) start with both hidden** and can choose to show them.
+- Players can opt to hide name, character, or both. **Minors (§5) start with both hidden**, and showing either needs a guardian's recorded consent.
 - Hidden entries are omitted from the list, but a **discreet summary line** appears at the bottom (e.g., "+2 more players with hidden info").
-- Players can opt in to publish their email on this list.
+- Players can opt in to publish their email on this list. For a minor, this needs the same consent (§5).
 
 ### 7a. Related Staff Controls (surfaced by the above)
 - Ban a player — **blocks both login and registration** (`BanManager`†, §5).
@@ -341,7 +344,7 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 | `AccountManager`† | Creating accounts for other people; setting temporary passwords | §15 |
 | `AccountDeleter`† | Deleting another person's account | §5 |
 | `Can Undelete Account` | Restoring a deleted account, before or after the purge | §5 |
-| `WaiverReader`† | Reading waivers; setting and clearing the minor mark | §5 |
+| `WaiverReader`† | Reading waivers; setting and clearing the minor mark; recording guardian consent | §5 |
 | `DocumentDeleter`† | Deleting Documents and Issuances | §4 |
 | `CatalogEditor`† | Skill Catalog editing (incl. categories) | §6 |
 | `CustomSkillCreator`† | Creating custom skills | §6 |
@@ -380,7 +383,7 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 ### Audit Trail
 
 - **All-actions logging is a system-wide binary setting, default ON.**
-- **Some actions are always logged, whatever that setting says**: root actions; tag, Role and permission changes; policy changes; bans and un-bans; account deletions and restores; and who published each wiki page (§14).
+- **Some actions are always logged, whatever that setting says**: root actions; tag, Role and permission changes; policy changes; bans and un-bans; account deletions and restores; guardian consent for minors (§5); and who published each wiki page (§14).
 - **Retention is configurable (P13): default 3 years, minimum 1 year.** Setting it to forever serves "who made this change" provenance tracing back to campaign start.
 - **Volume is a real concern at long retention — compression is required thinking**, since access all the way back to campaign start is desirable.
 - **An entry records: actor, timestamp, object, before/after values.** Two exceptions:
