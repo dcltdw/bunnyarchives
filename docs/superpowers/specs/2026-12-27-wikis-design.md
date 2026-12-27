@@ -1,13 +1,13 @@
 # Staff and player wikis (design)
 
 **Date:** 2026-12-27
-**Status:** awaiting approval
+**Status:** approved 2026-12-27; not yet built
 **Issue:** #10
 
 Section numbers (§) refer to
 [incoming-requirements.md](../../requirements/incoming-requirements.md).
-Points marked **(call)** were filled in while writing this up and have not been
-individually discussed.
+Points marked **(call)** were filled in while writing this up. They were approved
+with the design as a whole, not discussed one by one.
 
 ## Why
 
@@ -275,7 +275,7 @@ yet:
 
 ## Changes to the requirements doc
 
-Once this is approved, these go into `incoming-requirements.md`:
+These still need to go into `incoming-requirements.md`:
 
 - A new **Wikis** section holding the requirements above, which §14 points to.
 - **Tag registry (§15):** `WikiPublisher`†, publishing to the player wiki.
