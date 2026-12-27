@@ -9,10 +9,11 @@ Architecture is out of scope. This document tracks discovered requirements as th
 - **One deployment serves one campaign.** Bunnyarchives is not multi-tenant; another campaign adopting it would run its own deployment.
 - **Mistakes are reversible.** Every operation should be reversible by an appropriately-permissioned person. Named exceptions:
   - Under first-one-in-wins conflict handling, a refused stale edit is never applied — though it is preserved as an Awaiting Merge record (§12, §18).
-  - **PII is hard-deleted** on account deletion and does not come back (§5). Everything else is soft-deleted and restorable.
+  - **PII is hard-deleted** on account deletion and does not come back (§5). Everything else is soft-deleted and restorable, apart from the exceptions below.
   - **The root action log is append-only** — not modifiable or deletable, including by root (§15).
   - **Ban records persist**, including their retained PII copy, even after the source account is deleted. Un-banning is reversible; the ban record is not erased (§5).
   - **Legal documents (e.g. waivers) persist forever, unchanged** (§5).
+  - **Some wiki content is deleted permanently**: old versions of published pages, pages taken down, and notes removed by a moderator (§25).
 - **Notifications go to email.** Keep an abstraction seam so another service could be swapped in — it's an easy barrier to create — but no other implementation is expected.
 - **Players and staff are both people.** One person can be both (staff register for events, run NPCs, may play PCs). Player and staff are facets of a common "Person" concept. **A person is staff if they hold the `Staff` tag** (§15).
 
@@ -115,7 +116,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
 - **Each event has at least one named medical holder on site.** They hold the medical tag, and they carry an offline copy (§18) and a printed sheet of medical details and emergency contacts. **Printing the sheet needs the medical tag**, and it is destroyed after the event.
 - **Minors are allowed.** At registration, every player is checked for **valid waiver(s) on file; which waivers are required is configurable** — this covers the minor case.
 - **Minors are marked for staff.** Whoever checks the waiver sets the mark, and staff clear it when the person comes of age. All staff can see it; other players can't. A minor is hidden from the player list by default (§7).
-  - **Showing a minor in the player list needs a guardian's consent.** The minor can't turn it on alone. This covers their name, character and email.
+  - **Showing a minor in the player list needs a guardian's consent.** The minor can't turn it on alone. This covers their name, character and email, and the "let people find me" setting (§7).
   - **The consent is recorded**: who gave it, when, and either a copy of the guardian's email or the name of the staff member who noted it. The record is kept with the waiver.
   - **If the guardian withdraws consent, the minor is hidden again.** That is recorded the same way.
 - **Reading a waiver needs `WaiverReader`†**, because waivers hold birth dates and guardian details. Other staff see only whether a valid waiver is on file.
@@ -131,6 +132,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
   - **Financial data splits.** *That a payment occurred* — amount, date, what for — **persists**. **Credit card info, including billing address, is collected during payment and deleted as soon as the transaction clears or fails.** CC info therefore exists only inside payment triggers — event registration, donations (§8), and meal plans (§21). Rationale: encryption at rest was considered and rejected, so minimizing the window in which sensitive financial data exists is the mitigation.
 - **Carve-out: the audit trail retains PII past account deletion.** Hard-delete does not sweep the audit log — otherwise the "who made this change" tracing the log exists for would be destroyed. This is a named exception to the deletion promise, alongside bans.
 - **Carve-out: waivers — like all legal documents — persist forever, unchanged.** The *document* persists even though it contains PII (signature, DOB for minors, guardian info); the corresponding profile *fields* still purge.
+- **Carve-out: a deleted player's wiki notes stay up** under the wiki names they were written with, because others may have edited or relied on them. A moderator can remove them (§25).
 - **Undelete after purge:** root, or a holder of the **`Can Undelete Account`** tag (§15), **re-adds an email address to the account, then starts the Forgot Password flow**, which emails the user to set a new password. This is also the returning-player path: staff undelete the old person record and attach the current email, restoring characters and history.
   - **Staff first confirm who the person is**, in person or against a signed waiver, and record how they did it.
 - **A restored account comes back without staff powers**, within the 7-day hold or after it. No tags or Roles return; they must be granted again.
@@ -207,6 +209,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
 - Players can opt to hide name, character, or both. **Minors (§5) start with both hidden**, and showing either needs a guardian's recorded consent.
 - Hidden entries are omitted from the list, but a **discreet summary line** appears at the bottom (e.g., "+2 more players with hidden info").
 - Players can opt in to publish their email on this list. For a minor, this needs the same consent (§5).
+- **A separate setting, "let people find me when inviting to a group"**, controls the wiki group search (§25). It is on by default. For a minor it is off until a guardian consents (§5).
 
 ### 7a. Related Staff Controls (surfaced by the above)
 - Ban a player — **blocks both login and registration** (`BanManager`†, §5).
@@ -285,7 +288,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
 ## 14. Plots, Encounters, Modules
 
 - **Plots**: long-running threads spanning multiple events.
-- **bunnyarchives 1.0 ships with DokuWiki**: a **staff wiki** and a **player wiki**, alongside bunnyarchives behind a seam. A campaign can leave either one off, and bunnyarchives must work fully with no wiki.
+- **bunnyarchives 1.0 ships with a staff wiki and a player wiki** for free-form pages (§25). Plots, Activities and Documents stay in bunnyarchives.
 - **Encounters, Modules, and Tasks are one unified entity** — a scheduled **Activity** with a `kind` ∈ {encounter, module, task}. Encounter/module is **staff vocabulary, not behavior** (the terms are largely synonymous in practice). **Task** is an *operational* job — *cook breakfast*, *breakfast cleanup* — scheduled to a phase and staffed like anything else, but not a piece of play: no plot link, no priority. Shared machinery once: schedule, Gantt, dashboards, on-deck alerts, comments, summaries, staffing via Cast Groups (§16), item collections (§19), space occupancy. What actually differs at runtime is **the Space an activity runs in** (exclusive vs. shared — §16) and **its own prep time** (10 minutes for one, an hour for another). **Every activity lists what Items and what Inventory it needs** (§19 collections); inventory needs feed the contention flag (§19).
 - **Plot linkage is optional for both kinds.** Activities almost always belong to a plot, but need not. (§17 continuity sees only plot-linked activities — an unlinked one is invisible there by construction.)
 - **An Activity may run multiple times within an event** — definition vs. **Run**, the Document/Issuance shape. Typical intent: every player goes on a module at least once; twice is fine if numbers break that way; three times has in-fiction consequences.
@@ -362,6 +365,8 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 | `InventoryEditor`† | Inventory entries, owners, storage designations | §19 |
 | `EventCreator`† | Creating Event objects | §24 |
 | Medical-data tag(s) | Seeing medical data and emergency contacts (except the severe-allergy flag); taking them offline; printing the medical sheet | §5, §18 |
+| `WikiPublisher`† | Publishing to the player wiki. Any staff member can take a page down | §25 |
+| `WikiModerator`† | Permanently removing player notes and group pages | §25 |
 | `OfflineCopy`† | Making a personal offline copy | §18 |
 | `EventHost`† | Handing an event to the main laptop, switching to the spare, handing it back | §18 |
 
@@ -383,7 +388,7 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 ### Audit Trail
 
 - **All-actions logging is a system-wide binary setting, default ON.**
-- **Some actions are always logged, whatever that setting says**: root actions; tag, Role and permission changes; policy changes; bans and un-bans; account deletions and restores; guardian consent for minors (§5); and who published each wiki page (§14).
+- **Some actions are always logged, whatever that setting says**: root actions; tag, Role and permission changes; policy changes; bans and un-bans; account deletions and restores; guardian consent for minors (§5); and who published, took down or removed each wiki page (§25).
 - **Retention is configurable (P13): default 3 years, minimum 1 year.** Setting it to forever serves "who made this change" provenance tracing back to campaign start.
 - **Volume is a real concern at long retention — compression is required thinking**, since access all the way back to campaign start is desirable.
 - **An entry records: actor, timestamp, object, before/after values.** Two exceptions:
@@ -466,7 +471,7 @@ An event site may have no internet, but **local wifi is assumed**. Offline work 
 - **The main laptop runs its own copy of bunnyarchives.** Staff open it in a browser over the local wifi, from a laptop, tablet or phone. No internet is needed.
 - **Staff sign in as themselves, with their normal permissions.** The connection is encrypted, because sign-ins and medical details cross it. The laptop holds sign-in details for staff accounts only.
 - **Before the event, staff hand the event to the main laptop.** From then until it is handed back, the main laptop owns that event's check-in, schedule, activity states and staff status. **The online site shows them read-only.** An event that is never handed over runs from the online site.
-- **It covers everything staff need on site**: check-in (§9); the live-event and staff-status dashboards (§11, §16); reading, printing and editing plots and activities; comments and closeouts (§24); medical lookup for tag holders (§5); and the **full historical plot archive**, since staff may be asked about anything at any time.
+- **It covers everything staff need on site**: a read-only copy of the staff wiki (§25); check-in (§9); the live-event and staff-status dashboards (§11, §16); reading, printing and editing plots and activities; comments and closeouts (§24); medical lookup for tag holders (§5); and the **full historical plot archive**, since staff may be asked about anything at any time.
 - **Accounts, tags, Roles and policies can be changed on the main laptop too**, by the same people who can change them online. The change takes effect on site at once, and on the online site at the next sync. This lets staff react on the day: give a volunteer a tag, or set up a new staff account.
 - **New registrations are the exception**: they need the online site, or paper (§11).
 - **Emails wait until the next sync**, because the laptop may have no internet. Staff with `AccountManager`† can set a temporary password in person (§15).
@@ -487,7 +492,7 @@ An event site may have no internet, but **local wifi is assumed**. Offline work 
 - **"Download all info for upcoming event"** makes a copy on a laptop for use out of wifi range. It is read-only except for two things: **comments on activities** (§14) and **Activity Closeout writeups** (§24). Check-in, the schedule and statuses change only on the main laptop.
 - **New comments and writeups go to the main laptop when the person is back on the wifi**, or straight to the online site if the event has been handed back.
 - **Each copy belongs to one person** and opens with their own passphrase. Everything done in it is recorded as theirs.
-- **The copy holds only what that person could see when it was made** (R12). Medical data follows the rule in §5.
+- **The copy holds only what that person could see when it was made** (R12). Medical data follows the rule in §5. For staff, it includes a read-only copy of the staff wiki (§25).
 - **A freshness indicator** shows when the copy was made (e.g. "data from Friday 6:00 PM") and marks the schedule and statuses as possibly out of date.
 - **1.0 supports personal copies on laptops only.** Phones and tablets use the main laptop or the online site.
 
@@ -555,7 +560,7 @@ Later phase: syncing personal copies directly with each other, with no main lapt
 - **What uptime is actually required, and when?** Availability likely matters far more during an event than between events. Is there a single SLO, or a "game-day" tier and an "off-season" tier?
 - **Recovery objectives.** How much data loss is tolerable (RPO), and how fast must service return (RTO)? These plausibly differ by data class: a lost PEL is annoying, a lost payment record is not.
 - **Backup scope and restore rehearsal.** What's backed up, how often, retained how long, and has a restore ever been tested? (Still open.)
-- **Purge replay is required (resolves R8)**: after any restore from backup, **deletions, PII purges, bans, and removals of tags and Roles made since the snapshot must be re-applied before the system returns to service.** Otherwise a restore would let a banned person back in. Consequence: **the ledger of these changes must survive the restore** — it cannot live solely inside the database being overwritten. Mechanism is design's problem; the requirement is stated here.
+- **Purge replay is required (resolves R8)**: after any restore from backup, **deletions, PII purges, bans, removals of tags and Roles, removals from wiki groups, wiki take-downs and moderator removals (§25) made since the snapshot must be re-applied before the system returns to service.** Otherwise a restore would let a banned person back in. Consequence: **the ledger of these changes must survive the restore** — it cannot live solely inside the database being overwritten. Mechanism is design's problem; the requirement is stated here.
 - **Cost ceiling and who pays.** A volunteer-run LARP has a real budget limit; that limit is a requirement and should be written down as a number.
 - **Third-party dependencies.** Payment processing (§8) and email notifications (cross-cutting principles) are external services with their own availability. What's the behavior when they're down mid-event?
 - **Who operates this?** Ongoing patching, monitoring, and incident response require a human. Identifying that role (and its bus factor) is a requirement, not an implementation detail.
@@ -610,6 +615,7 @@ Later phase: syncing personal copies directly with each other, with no main lapt
 - **Must live in file/env forever** — permanent, enumerated exceptions to "the bootstrap file goes inert" (§15):
   1. The **DB connection string** (cannot live in the DB it points to).
   2. **Bootstrap credentials for the secret layer itself.**
+  3. **Two credentials in each wiki's settings files** (§25): one for signing in through bunnyarchives and one for looking up email addresses. DokuWiki can't read them from the secret layer.
   - Additions to this list must be enumerated here as discovered.
 
 ### Audit
@@ -647,6 +653,10 @@ One row per policy. Every future "configurable" or "policy-driven" statement in 
 | P23 | Communal inventory owner designations | list | Staff | Global | §19 |
 | P24 | Offline personal-data removal | duration after event end | 7 days | Global | Never removes unsynced work. §18 |
 | P25 | Dashboard auto-lock | duration without activity | 5 minutes | Global | §18 |
+| P26 | Staff wiki enabled | boolean | off | Global | §25 |
+| P27 | Player wiki enabled | boolean | off | Global | Needs P29 filled in first. §25 |
+| P28 | How unmarked staff wiki text is treated | enum: secret / public | secret | Global | Changing it to *public* is risk R13. §25 |
+| P29 | Player wiki contact people | list of at least 2 | empty | Global | Shown on every player wiki page. §25 |
 
 ## 23. Content Lifecycle & Labels
 
@@ -656,7 +666,7 @@ One row per policy. Every future "configurable" or "policy-driven" statement in 
   - **Draft** — unfinished; **scoped to the owner only**.
   - **Working** (a.k.a. uncommitted) — shared; up for review.
   - **Committed** — final; staff-visible.
-  - **Issued** — made public to players. **Only Documents (§4) reach Issued**; plot notes and the like stop at Committed.
+  - **Issued** — made public to players. **Only Documents (§4) reach Issued**; plot notes and the like stop at Committed. Wiki pages are outside this chain altogether (§25).
 - **Statuses drive behavior; labels never do.** Status is a first-class field with a small fixed value set — not implemented as labels.
 - **Not all content is collaborative** — PEL submissions are single-author (their *templates* are collaborative). The chain is universal; which transitions a type uses may vary.
 - **Mutability per state**: **Draft and Working are freely editable. Committed is immutable — fixing it means demoting to Working**, itself an audited status transition. **Issued is immutable forever**; supersession only (§4).
@@ -695,6 +705,59 @@ One row per policy. Every future "configurable" or "policy-driven" statement in 
 
 ---
 
+## 25. Wikis
+
+What the wikis must do. How they do it, including the DokuWiki settings and what to test first, is in the [wikis design](../superpowers/specs/2026-12-27-wikis-design.md).
+
+- **bunnyarchives 1.0 ships with two separate DokuWiki installs**: a **staff wiki** and a **player wiki**. Each has its own admin and root login. They are clearly different to look at, and the staff wiki always says that players can't see it.
+- **Both are optional and off by default** (P26, P27). bunnyarchives must work fully with no wiki, or when a wiki is down. All wiki access goes through one seam.
+- **Wiki admins never need to work with a database.**
+- **The wikis hold free-form pages**, such as setting information, news and player notes. Documents (§4), plots and Activities (§14) stay in bunnyarchives.
+- **Wiki pages are outside the content lifecycle** (§23). They have no Draft, Committed or Issued state, and published pages can be updated.
+
+### Who Can Do What
+
+| | Staff wiki | Published pages | Player notes | Group pages |
+|---|---|---|---|---|
+| Players who have attended an event (§7) | No access | Read | Read all; write | Members only: read and write |
+| Players who haven't attended yet | No access | Read | No access | No access |
+| Staff | Read and write | Read | Read | Read |
+| Not signed in | No access | No access | No access | No access |
+
+### Signing In
+
+- **One sign-in covers bunnyarchives and both wikis.** People have no separate wiki password. Only each wiki's root login is local.
+- **Someone who loses access in bunnyarchives loses it on the wikis at the next re-check**, every 15 minutes by default. This covers bans, deleted accounts, leaving the staff and leaving a group. A new sign-in is refused at once.
+- **The wikis never hold real email addresses.** They ask bunnyarchives for the address each time they send a page-change email, and get one only if that person may still use that wiki.
+
+### Publishing
+
+- **Staff with `WikiPublisher`† publish pages from the staff wiki to the player wiki**, one or many at a time, as new pages or updates.
+- **Staff mark blocks of a page as public or secret**, and the two look clearly different. P28 decides how unmarked text is treated.
+- **The publisher must view the preview of every page before sending it.** The preview shows exactly what players will see.
+- **A page is blocked** if its markers are broken or misspelt, if it links to a page players don't have, or if it pulls in content from another page.
+- **Images and PDFs can be published.** Hidden details are removed from images. PDFs go out as they are (R15). Other files can't be published.
+- **Old versions of a published page are deleted, not just hidden**, each time it is updated. A publish counts as done only when they are gone.
+- **Any staff member can take down a published page.** If public text is removed on the staff wiki, bunnyarchives warns that players can still see it until the page is published again or taken down.
+- **A page is published under the publisher's real name or an NPC's** (§13). The real publisher is recorded only in the audit trail (§15).
+- **A published page's address is a chosen phrase plus a random ID.** It stays the same when the page is updated.
+
+### Players' Notes and Groups
+
+- **Players pick a wiki name and can change it.** Past edits and signatures keep the name used at the time. A used name is never given to someone else.
+- **Any player who has attended an event can create a private group.** People join only by accepting an invitation, through a link or a search by wiki name.
+- **The search shows wiki names only.** It gives the same answer for someone who is hidden, someone who hasn't attended yet, and someone who doesn't exist.
+- **If a group's creator leaves, the longest-standing member takes over.**
+- **Group pages say that staff can read them, including staff who also play.**
+- **Staff with `WikiModerator`† can permanently remove notes and group pages**, or single old versions of them. bunnyarchives records who did it and why, but not the text.
+- **Every player wiki page shows how to contact at least two named people** (P29).
+
+### Restoring
+
+- **After a wiki is restored from a backup, it stays closed until bunnyarchives has brought it up to date**: groups, published pages, take-downs and moderator removals.
+
+---
+
 ## Known & Accepted Risks
 
 Consolidated register of risks that have been surfaced and **deliberately accepted** rather than mitigated. Anything added here should be an explicit decision, not an oversight.
@@ -712,6 +775,8 @@ Consolidated register of risks that have been surfaced and **deliberately accept
 | R10 | **No policy grandfathering.** A policy change (e.g. shortening season pass duration) can retroactively alter goods people already paid for. | §2, §22 | Accepted. Remediation is the existing manual refund/credit path; no new system machinery. |
 | R7 | **At-the-door registration has no offline path** — the flow most exposed to an outage at the worst moment. | §11, §18, §20 | **Accepted.** Fallback: paper at the door, entered after reconnect (§11). Attendance still marks offline for everyone the main event laptop knows. Seam kept for an offline door-reg queue (deferred). |
 | R12 | **Offline copies freeze permissions when they are made.** A tag revoked online on Saturday doesn't reach a personal copy made on Friday, or the main event laptop until it next syncs. | §15, §18 | Accepted for reading. Changes are different: permissions are checked again at sync (§18). |
+| R13 | **Changing P28 from *secret* to *public* makes every unmarked secret on the staff wiki publishable at once.** Nothing forces pages to be reviewed again. | §25 | Accepted. The preview still shows what each publish would send. |
+| R15 | **Published PDFs can hold hidden details**, such as the author's name. bunnyarchives doesn't check or remove them. | §25 | Accepted. Checking a PDF is the publisher's responsibility, and the preview says so. |
 
 **Nominated — not yet confirmed as accepted**
 
