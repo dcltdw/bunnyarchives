@@ -34,6 +34,13 @@ starts a fresh one.
   Phases. Open Items also gathers unresolved questions from §3, §15, and
   §22. Wikis move from deferred to a stated requirement (§14): 1.0 ships
   with a staff and a player DokuWiki, which a campaign can leave off.
+- `docs/requirements/incoming-requirements.md`: medical information and
+  event day. The severe-allergy flag now covers food allergies and is
+  visible to all event staff; other medical data has rules for who sees
+  it, who takes it offline and when it is removed. Offline work now runs
+  from one main event laptop that staff reach over local wifi, with
+  personal copies limited to comments and closeouts (§18). For statuses
+  and check-ins, the most recent action wins even if it syncs late.
 
 ### Removed
 

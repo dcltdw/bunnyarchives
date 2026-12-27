@@ -85,6 +85,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
 - **Issuance targets a Character, not a Person.** A player whose character retires no longer has access to that character's documents through a new character. Retrieval is character-scoped.
 - **Recipients are not visible to each other.** A player cannot learn who else received the same document.
 - Issued at check-in (letters, rumors, other materials); retrievable by players at will after the fact.
+- **A handout recorded offline carries the exact text handed out** (§18). If the document has changed online since then, staff are shown the mismatch and nothing is issued automatically.
 - **Documents aren't limited to check-in**: additional documents may be issued over the course of an event, and optionally between events as well.
 - **For all documents, regardless of when/how issued, retrieval by the player should be easy** — a single consistent place/mechanism, not split by delivery timing.
 - **Documents follow the content lifecycle (§23)** — Draft → Working → Committed → **Issued**. Issued is the player-visible state; only Documents reach it.
@@ -100,8 +101,17 @@ Architecture is out of scope. This document tracks discovered requirements as th
 
 - Fields: name, email, emergency contact, **dietary needs** (one field — quick-flag common items like dairy/gluten plus free text, e.g. kosher; subsumes the former *dietary restrictions* and *food allergies*), notable non-food allergies (separate field). Phone optional. **No address field, ever** (no physical mail use case in the system).
 - **Emergency contact is structured**: name, relation, phone, email.
-- **Non-food allergies**: scope = anything that could induce a reaction requiring an inhaler or, especially, an epi-pen. **Epi-pen-level allergies must be flagged/highlighted distinctly as true dangers**, easy for staff to spot quickly. **Epi-pen severity is self-reported by the player.**
-- **Medical data (allergies, emergency contact) is tag-gated** like everything else (§15). It does **not** generally appear in reports, but any report may opt to include it. It **is** part of the offline "download all info" export (§18).
+- **Non-food allergies**: scope = anything that could induce a reaction requiring an inhaler or, especially, an epi-pen.
+- **Severe-allergy flag**: applies to **any allergy, food or non-food**. The player names the allergen and marks it as epi-pen level, on either field. **These must be flagged/highlighted distinctly as true dangers**, easy for staff to spot quickly. **Severity is self-reported by the player.**
+  - **All staff registered for an event see the flag and the allergen** for everyone at that event, with no medical tag needed. The form tells the player this.
+- **All other medical data is tag-gated** (§15): allergy details, dietary needs and the emergency contact. It does **not** generally appear in reports. Any report may opt to include it, but only medical-tag holders see it there.
+- **Medical data goes offline only with a medical-tag holder.** Every offline copy includes the severe-allergy flags. The rest is included only if the person making the copy holds the medical tag (§18).
+- **A medical field with nothing to show says why**, using one of three labels:
+  - *None declared*: the person said they have none.
+  - *Not answered*: the person has not said. A purged field returns to this.
+  - *Hidden from you: ask ⟨medical holder⟩*: shown to staff without the tag on **every** profile, whether or not there is data, so the label itself reveals nothing.
+- **Every registration asks the person to confirm or update their medical data**, including the severe-allergy flag and emergency contact. "None" is an answer.
+- **Each event has at least one named medical holder on site.** They hold the medical tag, and they carry an offline copy (§18) and a printed sheet of medical details and emergency contacts. **Printing the sheet needs the medical tag**, and it is destroyed after the event.
 - **Minors are allowed.** At registration, every player is checked for **valid waiver(s) on file; which waivers are required is configurable** — this covers the minor case.
 
 ### Deletion Model (resolved)
@@ -109,7 +119,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
 - **Deletion is a "marked for deletion" bit, not removal.** It is fundamentally a **filter**, not a security control — deleted objects drop out of default views and out of reports.
 - **Account deletion** is invokable by the player ("delete my account") or by staff. A **deleted account cannot be logged into.**
 - **PII is hard-deleted. Everything else is soft-deleted.** Character sheets and PELs persist with the delete bit set.
-  - **PII is defined (resolved — blocker cleared): contact channels (email, phone), medical data (dietary needs, allergies, epi-pen flags, meal selections incl. free text), third-party contact data (emergency contact, all fields), and credentials (password hash).**
+  - **PII is defined (resolved — blocker cleared): contact channels (email, phone), medical data (dietary needs, allergies, severe-allergy flags, meal selections incl. free text), third-party contact data (emergency contact, all fields), and credentials (password hash).**
   - **Not PII — survives deletion: name, participation record (attendance history, payment facts), waivers, and creative output** (sheets, PELs, comments, annotations — soft-deleted).
   - **PII purge happens after a 7-day hold.** **Within the hold, undelete is a simple bit-flip** restoring everything, PII included.
   - **Financial data splits.** *That a payment occurred* — amount, date, what for — **persists**. **Credit card info, including billing address, is collected during payment and deleted as soon as the transaction clears or fails.** CC info therefore exists only inside payment triggers — event registration, donations (§8), and meal plans (§21). Rationale: encryption at rest was considered and rejected, so minimizing the window in which sensitive financial data exists is the mitigation.
@@ -124,7 +134,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
   - **The toggle is not sticky** — it does not persist across views or sessions.
   - **Filters are orthogonal to rules/tags.** Root mode does *not* auto-reveal deleted content; a root user still toggles the filter.
   - **Children of a deleted parent do not surface** unless specifically navigated to. Considered an unlikely path.
-- **Deleted content is excluded from the offline export** (§18).
+- **Deleted content is excluded from offline copies** (§18).
 - **Derived content outlives its source.** Where staff have derived material from something later deleted — e.g. plot notes written from a PEL (§17) — the derived material is staff-owned and **persists**. **A provenance line replaces the deleted source**, which holders of `Read Deleted Content` can reveal via the same per-page toggle.
 
 ### Bans
@@ -203,9 +213,9 @@ Architecture is out of scope. This document tracks discovered requirements as th
 - Staff verifies payment and marks attendance at event start; system separately supports marking/unmarking attendance at any time.
 - **Attendance model (resolved)**: **one record per person per event** — a state mark (last-in-wins, §12), set at check-in whenever that occurs during the event, reversible per the rule below. **Per-day presence is not modeled**; the check-in **timestamp is recorded as metadata** with no semantics ("check in on Day 2" means only that the action stays available all event).
 - **The attendance record carries a capacity field: attended-as player / staff / both** — defaulted from the registration, editable at check-in and after. This is what drives dual-kind PEL availability (§10).
-- **Attendance implies registration**: no attendance record without a registration record, ever (at-the-door registration §11 covers walk-ons; staff register via `StaffFreeReg`).
+- **Attendance implies registration**: no attendance record without a registration record, ever (at-the-door registration §11 covers walk-ons; staff register via `StaffFreeReg`). With no internet, anyone the main event laptop doesn't know is checked in on paper. Their registration, then their attendance, is entered after reconnecting (§11).
 - **Any check-in mistake must be reversible.**
-- **Check-in must work offline** (§18).
+- **Check-in must work offline**, on the main event laptop (§18).
 - Check-in "what to prepare" items:
   - Can live on the **player object** (e.g., "have $15 refund check ready for John") or the **character object** (e.g., "this character always receives 2 Rumors").
   - **Prepare-items are typically not free text** (free-text materials are handouts, i.e. documents §4) — they are a **list of items and desired quantities** (quantities can vary wildly), i.e. the item-collection building block (§19).
@@ -236,16 +246,20 @@ Architecture is out of scope. This document tracks discovered requirements as th
   - Availability conflicts between the two mechanisms resolve as **last-in wins** — an instance of the general state-transition rule (§12), not an exception. The use case is: "Hey, John — can you mark me as available for that? Thanks!"
 - **Staff member status** during an event: default value set is **NOT ARRIVED, OFF SITE, ON SITE, IN AN ENCOUNTER, IN A MODULE, RESTING, SLEEPING, HAS LEFT** — the set is configurable (more/fewer states). Surfaced on a staff-status dashboard (§16) that also works offline (§18).
 - At-the-door registration: **no offline support** — payment can't reasonably be queued offline, so this flow assumes connectivity.
+  - **With no internet, use a paper form.** This covers walk-ons and anyone who registered online after the main event laptop last synced.
+  - **The form asks for**: name, email, waiver (with guardian details for a minor), medical details including severe allergies, emergency contact, and payment (amount, method and who took it).
+  - **When the form is entered**, staff check for a ban, record the registration, then mark attendance. The paper is then destroyed, like the medical sheet (§5), except for a signed waiver, which is kept.
 
 ## 12. Staff-Only Character Notes
 
 - Section headings (e.g., "for next event," "archive," "to do," "potential ideas," "lines & veils," "plots") are **configurable via global policy**, not by individual staff members.
-- **Edit conflict handling**: **first-one-in wins**, where **"first in" means first to reach the server** — not first by wall-clock. An offline edit made earlier but synced later loses. Deliberate; write it down because someone at an event will feel wronged by it.
+- **Edit conflict handling**: **first-one-in wins**, where **"first in" means first to reach the server** — not first by wall-clock. An offline edit made earlier but synced later loses. Deliberate; write it down because someone at an event will feel wronged by it. During an event run from a main laptop (§18), edits made there are settled there first, and again against the online site when the laptop syncs.
 - **The versioned unit is declared per object type**, fine-grained by default: the **section** for sectioned objects (working-knowledge notes), the **field** for form-like objects (character sheets). Edits to *different* units of the same object never conflict.
-- **Content vs. state rule**: **content edits are first-one-in-wins; state transitions and signals are last-in-wins** (idempotent where possible) — status flips, availability marks (§13), check-in marks. Refusing a status flip because someone else flipped it first is nonsense.
+- **Content vs. state rule**: **content edits are first-one-in-wins; state transitions and signals are last-in-wins** (idempotent where possible) — status flips, availability marks (§13), check-in marks, staff status, and schedule changes including T=0 (§16). Refusing a status flip because someone else flipped it first is nonsense.
+- **For state, "last in" means last *made*, not last to arrive.** Every change stores both when it was made and when it was received, corrected for any error in the laptop's clock. If an older change arrives late, the newer one stands and staff are shown the late one.
 - **A refused edit is preserved as an *Awaiting Merge* record, scoped to its owner.** It stores: owner, target unit, **the base revision it was made against, and the complete submitted content**. **Diffs are derived on demand — never stored as the source of truth.** (A stored patch can fail to apply once the base moves on; stored full content diffs cleanly against anything, at any time.)
-- **On refusal, the owner is notified by email — notice plus link only, no content.** The diff (submitted vs. current, derived on demand) is viewed in-app, keeping edit content inside the permission system (resolves R11).
-- **Side-by-side in-app merge/resolution UI is deferred.** Minimum viable resolution: the emailed diff plus ordinary editing.
+- **On refusal, the owner is notified by email — notice plus link only, no content.** The diff (submitted vs. current, derived on demand) is viewed in-app, keeping edit content inside the permission system (resolves R11). **The refusal also shows on screen at save or sync, and each person has a list of their edits awaiting merge.**
+- **Side-by-side in-app merge/resolution UI is deferred.** Minimum viable resolution: the in-app diff plus ordinary editing.
 - Same model for offline sync conflicts (§18) — one rule across the system.
 
 ## 13. PC Status Changes
@@ -324,7 +338,9 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 | `ItemCatalogEditor`† | Items catalog editing | §19 |
 | `InventoryEditor`† | Inventory entries, owners, storage designations | §19 |
 | `EventCreator`† | Creating Event objects | §24 |
-| Medical-data tag(s) | Medical/emergency profile fields | §5 |
+| Medical-data tag(s) | Seeing medical data and emergency contacts (except the severe-allergy flag); taking them offline; printing the medical sheet | §5, §18 |
+| `OfflineCopy`† | Making a personal offline copy | §18 |
+| `EventHost`† | Handing an event to the main laptop, switching to the spare, handing it back | §18 |
 
 ### Root Mode (resolved)
 
@@ -411,12 +427,46 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 
 ## 18. Offline Support
 
-- "Download all info for upcoming event" — includes **full historical plot archive**, not just the current/relevant threads, since staff may be asked about anything at any time. The export includes tag-gated data such as medical info (§5).
-- **Must work offline**: check-in (§9); reading/printing plots and encounters; looking up archive data; entering staff comments on encounters; the running/on-deck encounter dashboards; the staff-status dashboard (§11).
-- Delayed sync of offline-entered data on reconnect.
-- **Offline sync conflict model**: first-one-in wins (first *to the server* — §12); conflicting followups are refused and saved as Awaiting Merge records — same unified model as live-edit conflicts (§12).
-- **The offline client displays a freshness indicator** — when its data snapshot was taken (e.g. "data from Friday 6:00 PM") — so staff know what they're trusting at Sunday check-in.
-- Later phase: ad hoc peer-to-peer laptop network for on-site sync without internet.
+An event site may have no internet, but **local wifi is assumed**. Offline work has two parts: one **main event laptop** that everyone on the wifi uses, and **personal offline copies** for staff who are out of range.
+
+### Main Event Laptop
+
+- **The main laptop runs its own copy of bunnyarchives.** Staff open it in a browser over the local wifi, from a laptop, tablet or phone. No internet is needed.
+- **Staff sign in as themselves, with their normal permissions.** The connection is encrypted, because sign-ins and medical details cross it. The laptop holds sign-in details for staff accounts only.
+- **Before the event, staff hand the event to the main laptop.** From then until it is handed back, the main laptop owns that event's check-in, schedule, activity states and staff status. **The online site shows them read-only.** An event that is never handed over runs from the online site.
+- **It covers everything staff need on site**: check-in (§9); the live-event and staff-status dashboards (§11, §16); reading, printing and editing plots and activities; comments and closeouts (§24); medical lookup for tag holders (§5); and the **full historical plot archive**, since staff may be asked about anything at any time.
+- **Accounts, tags, Roles and policies can be changed on the main laptop too**, by the same people who can change them online. The change takes effect on site at once, and on the online site at the next sync. This lets staff react on the day: give a volunteer a tag, or set up a new staff account.
+- **New registrations are the exception**: they need the online site, or paper (§11).
+- **Emails wait until the next sync**, because the laptop may have no internet. Staff can set a temporary password in person.
+- **A spare laptop gets regular copies over the wifi and can take over.** Only one machine is in charge at a time. If the first laptop returns, it is read-only, and any work the spare didn't have is merged by the §12 rules.
+- **Setting up the main laptop or the spare needs the medical tag as well as `EventHost`†**, because both hold medical data.
+
+### Syncing
+
+- **When internet is available, a single sync from the main laptop sends up everything staff have done and brings down new registrations and other online changes.** Nobody else on the wifi has to sync. If a sync is interrupted, running it again is safe and records nothing twice.
+- **Conflicts follow §12.** Every change stays in the name of the person who made it, so a refused edit goes to its author, not to whoever ran the sync.
+- **Permissions are checked again at sync.** If someone's permission had already been removed when they made a change, the change is not applied and staff are shown it. Tag and Role changes sync first, so work done with a tag granted that day is kept.
+- **If a person's tag was given in one place and removed in the other, the sync shows the conflict and asks which to keep. The default is removal.** It shows who made each change and when. Only someone who can grant that tag may choose. Until they do, the tag stays removed and the rest of the sync carries on. This is an exception to "most recent wins" (§12), so a sync can never quietly give access back. The minimum number of root holders (P14) still applies.
+- **If an account created on the laptop has the same email as one online, staff decide whether to join them.** Nothing is joined automatically.
+- **Handing the event back** makes the online site live again. The hand-back screen lists the personal copies that have not synced yet.
+
+### Personal Offline Copies
+
+- **"Download all info for upcoming event"** makes a copy on a laptop for use out of wifi range. It is read-only except for two things: **comments on activities** (§14) and **Activity Closeout writeups** (§24). Check-in, the schedule and statuses change only on the main laptop.
+- **New comments and writeups go to the main laptop when the person is back on the wifi**, or straight to the online site if the event has been handed back.
+- **Each copy belongs to one person** and opens with their own passphrase. Everything done in it is recorded as theirs.
+- **The copy holds only what that person could see when it was made** (R12). Medical data follows the rule in §5.
+- **A freshness indicator** shows when the copy was made (e.g. "data from Friday 6:00 PM") and marks the schedule and statuses as possibly out of date.
+- **1.0 supports personal copies on laptops only.** Phones and tablets use the main laptop or the online site.
+
+### Protecting Data on Laptops
+
+- **Every copy is encrypted**: main, spare and personal.
+- **Medical data and contact details (§5) are removed from every copy a set time after the event (P24).** This needs no internet; if the laptop is off, it happens the next time the copy is opened. **Work that has not synced is never removed**, and the person is told it is waiting. Sign-in details stay until that work has synced, so nobody is locked out of it.
+- **The dashboard can be locked.** A Lock button, or a period with no activity (P25), returns the screen to the dashboard, which keeps updating. Doing anything else needs a personal sign-in.
+- **The lock protects only bunnyarchives, not the rest of the computer.** The main laptop should therefore show the dashboard from a restricted computer account, not a Director's own.
+
+Later phase: syncing personal copies directly with each other, with no main laptop.
 
 ## 19. Items Catalog, Collections & Inventory
 
@@ -480,15 +530,15 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 
 **Cross-references**
 - **§18 (offline support) is already a partial DR strategy.** Much of the event-critical surface is required to work offline, which meaningfully lowers the cost of an outage *during* an event — but not the cost of losing data.
-- **§11 at-the-door registration explicitly has no offline path**; the accepted outage fallback is **paper at the door** — staff record registrations on paper and enter them when connectivity returns. Attendance marking still works offline (§9, §18), so check-in itself proceeds; only the registration record lags. **A seam is kept for a future offline door-registration queue** (see deferred list).
+- **§11 at-the-door registration explicitly has no offline path**; the accepted outage fallback is **paper at the door** — staff record registrations on paper and enter them when connectivity returns. Attendance marking still works offline for everyone the main event laptop knows (§9, §18). Everyone else is checked in on the same paper form (§11), and both records are entered later. **A seam is kept for a future offline door-registration queue** (see deferred list).
 - **On-site-now tracking is deliberately out of scope**: who is physically present right now, departures, per-day presence — none of it is modeled; attendance is event-level only (§9). Parked here because this is the emergency-roster question (fire marshal, missing-person); revisit only if an ops review demands it.
 
 ## 21. Meals
 
 - **Feature flag: meals are optionally off**; the feature starts disabled.
 - **Offered to both players and staff.** Options: **omnivore, vegetarian, vegan**.
-- **Dietary needs** (field name: *dietary needs*, not *food allergies*): common ones (e.g. dairy, gluten) are easy to note; **custom entries via free text** (e.g. kosher).
-- **§21 reads dietary data from the §5 profile and asks the person to confirm or update it** — it does not collect an independent copy.
+- **Dietary needs** (field name: *dietary needs*, not *food allergies*): common ones (e.g. dairy, gluten) are easy to note; **custom entries via free text** (e.g. kosher). A severe food allergy carries the severe-allergy flag (§5), and meal lists show it.
+- **§21 reads dietary data from the §5 profile and asks the person to confirm or update it**, as registration does (§5) — it does not collect an independent copy.
 - **Prices may vary across options.**
 - **Multi-day events**: there may be **one price covering all meals of the event, with individual days broken out** (i.e., per-day purchase is possible).
 - **Payment is collected before the event**, like registration (§8, §11). **Usually bundled with registration into a single charge**, but **adding a meal plan later, as a separate charge, is allowed.**
@@ -563,6 +613,8 @@ One row per policy. Every future "configurable" or "policy-driven" statement in 
 | P21 | ~~Slot vocabulary~~ **MERGED into P16** | — | — | — | Slots were a subset of schedule phases. §16 |
 | P22 | Item print format | list of (name, dimensions) | small card 4.25×2.5; wide small card 6×2.5; short slip 8.5×2.5; tall card 4.25×5; wide tall card 6×5; tall slip 8.5×5; page 8.5×11; half-page 8.5×5.5 (inches) | Global | Print layout defaults per format, per-item override. §19 |
 | P23 | Communal inventory owner designations | list | Staff | Global | §19 |
+| P24 | Offline personal-data removal | duration after event end | 7 days | Global | Never removes unsynced work. §18 |
+| P25 | Dashboard auto-lock | duration without activity | 5 minutes | Global | §18 |
 
 ## 23. Content Lifecycle & Labels
 
@@ -600,6 +652,7 @@ One row per policy. Every future "configurable" or "policy-driven" statement in 
 - **The writeup prompts inventory questions from the activity's inventory needs**: *"6 white candles were marked to be used — were they all?"* Answers are **proposed** quantity changes with a reason (Consumed / Broken / Other).
 - **Any contributor may skip all inventory questions** — someone else is tasked with answering; skipping must be one action.
 - **Reconciliation across contributors, no double-counting**: three staff each say 6 candles used → one proposed decrement of 6. **Disagreement** (6, 6, 5) → **all answers are kept and the entry is flagged** for the Event Closeout audit; nothing is applied yet.
+- **Writeups can be written offline**, on the main event laptop or in a personal copy (§18). **A writeup that arrives after the Event is committed is kept and flagged to the auditor**; it changes no quantities by itself.
 
 ### Event Closeout
 
@@ -625,8 +678,8 @@ Consolidated register of risks that have been surfaced and **deliberately accept
 | R5 | **Root bypasses permission evaluation entirely.** No tag configuration can constrain a root-mode user. | §15 | Accepted. Mitigated by the append-only log, the separate log-reading tag, the visible mode indicator, and the 1-hour idle revert. |
 | R6 | **Epi-pen-level allergy severity is self-reported.** Staff act on player-supplied data for potentially life-threatening conditions. | §5 | **Accepted — confirmed.** Self-report is the only viable mechanism; no alternative exists. Highest-consequence accepted risk in the document. |
 | R10 | **No policy grandfathering.** A policy change (e.g. shortening season pass duration) can retroactively alter goods people already paid for. | §2, §22 | Accepted. Remediation is the existing manual refund/credit path; no new system machinery. |
-| R7 | **At-the-door registration has no offline path** — the flow most exposed to an outage at the worst moment. | §11, §18, §20 | **Accepted.** Fallback: paper at the door, entered after reconnect; attendance still marks offline. Seam kept for an offline door-reg queue (deferred). |
-| R12 | **Offline snapshots freeze permissions at export time.** A tag revoked Saturday doesn't reach Friday's laptop export; revocation propagates only at next export. | §15, §18 | Accepted. Snapshot-at-export semantics; nothing to build. |
+| R7 | **At-the-door registration has no offline path** — the flow most exposed to an outage at the worst moment. | §11, §18, §20 | **Accepted.** Fallback: paper at the door, entered after reconnect (§11). Attendance still marks offline for everyone the main event laptop knows. Seam kept for an offline door-reg queue (deferred). |
+| R12 | **Offline copies freeze permissions when they are made.** A tag revoked online on Saturday doesn't reach a personal copy made on Friday, or the main event laptop until it next syncs. | §15, §18 | Accepted for reading. Changes are different: permissions are checked again at sync (§18). |
 
 **Nominated — not yet confirmed as accepted**
 
@@ -655,7 +708,7 @@ Deliberately not being built yet.
 
 - Automated missed-event credit logic.
 - PEL section → staff-member routing implementation (seam exists now, feature later).
-- Ad hoc peer-to-peer offline sync network.
+- Syncing personal offline copies directly with each other, with no main event laptop (§18).
 - **⬆ HIGH PRIORITY — Notification seam beyond email**, most likely a Discord server: delivery channel for on-deck alerts and assignment-change events (§16). Dashboard-only until then.
 - **Offline door-registration queue** (parked mitigation for R7): identity creation, ban-flag matching, and payment recording folded into the offline sync model (§11, §18). Accepted fallback for now is paper at the door; keep the seam.
 - Per-tag granter lists (v1: single `TagAdmin`; §15).
