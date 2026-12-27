@@ -52,6 +52,10 @@ starts a fresh one.
   groups work by invitation, moderators can permanently remove notes, and
   publishers must view a preview before sending. Adds the DokuWiki
   settings, restore steps and tests the design depends on.
+- `docs/requirements/incoming-requirements.md`: a new Wikis section (§25)
+  states what the staff and player wikis must do, with matching tags
+  (`WikiPublisher`, `WikiModerator`), policies (P26 to P29) and accepted
+  risks (R13, R15).
 
 ### Removed
 

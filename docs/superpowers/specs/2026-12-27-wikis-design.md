@@ -2,7 +2,8 @@
 
 **Date:** 2026-12-27
 **Status:** approved 2026-12-27, then revised after a design review; not yet built
-**Issues:** #10, #16
+**Issues:** #10, #16, #18
+**Requirements:** §25
 
 Section numbers (§) refer to
 [incoming-requirements.md](../../requirements/incoming-requirements.md).
@@ -71,7 +72,7 @@ can see a secret because of an easy mistake.
   until the wiki confirms it.
 - The wikis are online only. An event with no internet uses the read-only copy of the
   staff wiki described in [At an event](#at-an-event).
-- All wiki access goes through one part of bunnyarchives (the seam in §14).
+- All wiki access goes through one part of bunnyarchives (the seam in §25).
 
 **What goes where:** bunnyarchives keeps Documents, plots and encounters. The wikis
 hold free-form, linked pages such as setting information, news and player notes.
@@ -382,11 +383,11 @@ One plugin, installed on both wikis, does what DokuWiki and existing plugins don
 
 **For publishing**
 - reads a staff page with DokuWiki's own parser, and returns its public text, links,
-  images, PDFs and any errors. A home-made reader could disagree with DokuWiki about where a
-  secret block ends, and publish part of it
+  images, PDFs and any errors. A home-made reader could disagree with DokuWiki about
+  where a secret block ends, and publish part of it
 - shows a preview of unsaved text as the player wiki would display it
-- deletes old versions of published pages, and unused images and PDFs, when asked, and reports how
-  many are left
+- deletes old versions of published pages, and unused images and PDFs, when asked, and
+  reports how many are left
 - keeps the staff wiki's colours in step with the policy setting
 
 **For people**
@@ -412,7 +413,7 @@ It has to be checked against each new DokuWiki release.
   (§22).
 - **Each wiki also holds two credentials of its own** in its settings files: one for
   sign-in and one for the email lookup. DokuWiki can't read them from the secret layer,
-  so §22 must list them as exceptions.
+  so §22 lists them as exceptions.
 - **Someone must install security updates** for DokuWiki and its plugins, on both wikis.
 - The two wikis have different colour schemes, and the staff wiki has a permanent
   "STAFF WIKI: players can't see this" banner.
@@ -447,8 +448,8 @@ yet.** Test them on a throwaway install, with the settings above:
    survive.
 6. An email's address can be swapped just before it is sent.
 7. A plugin can delete a published page's old versions, and unused images and PDFs,
-   leaving nothing readable and not affecting any other page. Repeating it is safe, and the number left
-   is reported correctly.
+   leaving nothing readable and not affecting any other page. Repeating it is safe, and
+   the number left is reported correctly.
 8. A plugin can record a name with each edit and show it in page history, and a changed
    name reaches the wiki. The wiki ID shows nowhere.
 9. DokuWiki's parser can pick out public and secret blocks, including nested and misspelt
@@ -456,29 +457,6 @@ yet.** Test them on a throwaway install, with the settings above:
 10. The Wrap plugin can show our colours and labels, including for unmarked text.
 11. Group names don't show to people outside the group.
 12. A restored backup is brought up to date by a resync.
-
-## Changes to the requirements doc
-
-These still need to go into `incoming-requirements.md`:
-
-- A new **Wikis** section holding the requirements above, which §14 points to.
-- **Tag registry (§15):** `WikiPublisher`†, publishing to the player wiki, and
-  `WikiModerator`†, removing player notes and group pages.
-- **Policy registry (§22):** staff wiki enabled (off), player wiki enabled (off), how
-  unmarked text is treated (secret or public; default secret), and the player wiki's
-  contact people (at least two).
-- **Known & Accepted Risks:** R13 and R15, as described above. R14 is reserved for card
-  payments at the door.
-- **§5:** the exception for a deleted player's wiki notes, and guardian consent for
-  "let people find me".
-- **§7:** the second setting, "let people find me when inviting to a group".
-- **§18:** the read-only copy of the staff wiki.
-- **§20:** resyncing the wikis after a restore.
-- **§22:** the credentials each wiki holds, as named exceptions to the secret layer.
-- **§23:** a note that wiki pages are outside the content lifecycle. "Only Documents
-  reach Issued" and "Issued is immutable forever" don't apply to them.
-- **Cross-Cutting Principles:** permanent deletion of old published versions, and of
-  notes removed by a moderator, as named exceptions to "mistakes are reversible".
 
 ## Left to the builder
 
