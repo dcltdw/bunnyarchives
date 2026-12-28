@@ -37,6 +37,9 @@ and these commands typed in a terminal, in this folder.
 
 In a new terminal, run the `source` and `export` lines again first.
 
+If a page says "Server Error", the reason is printed in the terminal where you started the
+site. You don't need `BUNNY_DEBUG` to see it.
+
 The database is kept, encrypted, in the `data` folder. **Without the key file nobody can open
 it**, so keep a second copy of the key file somewhere safe, such as a password manager.
 
