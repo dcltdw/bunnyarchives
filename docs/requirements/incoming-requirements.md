@@ -62,11 +62,11 @@ Architecture is out of scope. This document tracks discovered requirements as th
 
 - RSVP + payment; payment may be detached from RSVP (e.g., season passes).
 - **Capacity & waitlist**: when a spot frees up, the system waits a short delay (in case the opening was a mistake), then notifies the first person on the waitlist via email and moves them from waitlist to registered-but-unpaid.
-- **Unpaid spots don't expire.** Staff with `RegistrationManager`† release them by hand. The person is emailed, and the spot goes to the waitlist as above.
+- **Unpaid spots don't expire.** Staff with `RegistrationManager` release them by hand. The person is emailed, and the spot goes to the waitlist as above.
 - **Season pass duration is configurable**: either a number of events or a fixed end date. **No grandfathering** — a change applies to outstanding passes; remediation is the existing manual refund/credit path (§22, risk R10).
 - **Missed-event credit**: manual by default (staff-applied per player). Automated/policy-driven credit is a **later-phase feature**.
 - **Refunds are entirely manual, at staff discretion** — no automated refund flow.
-- **Recording a refund, credit or donation for a player needs `RefundRecorder`†**, and the player is emailed what was recorded. This includes choices recorded when an event is cancelled.
+- **Recording a refund, credit or donation for a player needs `RefundRecorder`**, and the player is emailed what was recorded. This includes choices recorded when an event is cancelled.
 - **Event cancellation**: if an entire event is canceled, staff need an easy way to record each player's choice, typically one of: full refund; partial or full donation of the money to the LARP (no refund, no future credit); credit transferred to the next event. (Illustrative, not locked: one admin screen with tickboxes covering all players in one go.)
 - **Staff discounts**: always free (100% comp), no partial-discount case. Free registration is denoted by a dedicated staff tag (e.g., `StaffFreeReg`). Audit trail = the registration record itself.
 - **Community fund**:
@@ -113,7 +113,7 @@ A registration is always in one of these states:
 - **Content is identical across all issuances.** No per-recipient variation; no templating.
 - **Issuance targets a Character, not a Person.** A player whose character retires no longer has access to that character's documents through a new character. Retrieval is character-scoped.
 - **Recipients are not visible to each other.** A player cannot learn who else received the same document.
-- Issued at check-in (letters, rumors, other materials) by staff with `DocumentIssuer`†; retrievable by players at will after the fact.
+- Issued at check-in (letters, rumors, other materials) by staff with `DocumentIssuer`; retrievable by players at will after the fact.
 - **Staff can plan an issuance beforehand**: this document, for this character, at this event. **Check-in shows what is planned for each character, and turns each one into an Issuance when it is handed over.** A planned issuance is not visible to the player.
 - **A handout recorded offline carries the exact text handed out** (§18). If the document has changed online since then, staff are shown the mismatch and nothing is issued automatically.
 - **Documents aren't limited to check-in**: additional documents may be issued over the course of an event, and optionally between events as well.
@@ -121,8 +121,8 @@ A registration is always in one of these states:
 - **Documents follow the content lifecycle (§23)** — Draft → Working → Committed → **Issued**. Issued is the player-visible state; only Documents reach it.
 - **Documents are permanent once issued — cannot be revoked, *except* by explicit staff deletion** (see below). There is no player-facing revocation and no expiry.
 - **Deletion (§5 soft-delete model) applies at two levels, with distinct meanings and different tags:**
-  - **Delete an Issuance** — fixes a mis-issuance to one character. **It needs `DocumentIssuer`†, the same tag as issuing**, so whoever is at the door can undo a wrong hand-out. That character loses access; other recipients are unaffected.
-  - **Delete the Document** (`DocumentDeleter`†) — removes it from every character who received it, in one action.
+  - **Delete an Issuance** — fixes a mis-issuance to one character. **It needs `DocumentIssuer`, the same tag as issuing**, so whoever is at the door can undo a wrong hand-out. That character loses access; other recipients are unaffected.
+  - **Delete the Document** (`DocumentDeleter`) — removes it from every character who received it, in one action.
   - **Hiding it from the player is the intended effect.** This is deliberate and is the one sanctioned form of revocation.
 - However, a new document **may supersede** an old one; system must handle this gracefully (supersession, not deletion — see Terminology).
   - **Supersession obscures previous versions from players.** Staff can still reach them, but not casually — e.g., a confirmation dialog, a SUPERSEDED watermark, or other high-visibility markings.
@@ -151,12 +151,12 @@ A registration is always in one of these states:
   - **The same consent is needed before a minor can choose a wiki name, write wiki notes, or create or join a group** (§25).
   - **The consent is recorded**: who gave it, when, and either a copy of the guardian's email or the name of the staff member who noted it. The record is kept with the waiver.
   - **If the guardian withdraws consent, the minor is hidden again.** That is recorded the same way.
-- **Reading a waiver needs `WaiverReader`†**, because waivers hold birth dates and guardian details. Other staff see only whether a valid waiver is on file.
+- **Reading a waiver needs `WaiverReader`**, because waivers hold birth dates and guardian details. Other staff see only whether a valid waiver is on file.
 
 ### Waivers
 
 - **A waiver gets on file in one of two ways**: signed on paper, and scanned or photographed by staff; or uploaded by the player. Paper originals are kept.
-- **Staff with `WaiverReader`† accept or refuse it.** They check that it is the right version, that the name matches, that it is signed and, for a minor, that a guardian signed it. A refusal gives a reason, and the player is emailed.
+- **Staff with `WaiverReader` accept or refuse it.** They check that it is the right version, that the name matches, that it is signed and, for a minor, that a guardian signed it. A refusal gives a reason, and the player is emailed.
 - **An accepted waiver lasts until a new version is required.** When staff change the required version (P5), older ones stop counting, and players are asked to sign the new one.
 - **Registration goes ahead without a valid waiver**, and tells the player what is missing. **Nobody is checked in until every required waiver is accepted**, which can happen at the door.
 - **Deleting an account makes its waivers void at once.** The documents are still kept forever (below), but they stop counting as on file. **They stay void even if the account is restored**, so a returning player signs again.
@@ -165,7 +165,7 @@ A registration is always in one of these states:
 ### Deletion Model (resolved)
 
 - **Deletion is a "marked for deletion" bit, not removal.** It is fundamentally a **filter**, not a security control — deleted objects drop out of default views and out of reports.
-- **Account deletion** is invokable by the player ("delete my account") or by staff with `AccountDeleter`†. **If staff delete an account, its owner is emailed**, including the date their personal data will be removed. A **deleted account cannot be logged into.**
+- **Account deletion** is invokable by the player ("delete my account") or by staff with `AccountDeleter`. **If staff delete an account, its owner is emailed**, including the date their personal data will be removed. A **deleted account cannot be logged into.**
 - **The confirmation screen lists what is kept**, for everyone: name, attendance and payment history, signed waivers, wiki notes, and entries in the audit log.
 - **PII is hard-deleted. Everything else is soft-deleted.** Character sheets and PELs persist with the delete bit set.
   - **PII is defined (resolved — blocker cleared): contact channels (email, phone), medical data (dietary needs, allergies, severe-allergy flags, meal selections incl. free text), the month a minor turns 18, third-party contact data (emergency contact, all fields), and credentials (password hash).**
@@ -175,20 +175,20 @@ A registration is always in one of these states:
 - **Carve-out: the audit trail retains PII past account deletion.** Hard-delete does not sweep the audit log — otherwise the "who made this change" tracing the log exists for would be destroyed. This is a named exception to the deletion promise, alongside bans.
 - **Carve-out: waivers — like all legal documents — persist forever, unchanged.** The *document* persists even though it contains PII (signature, DOB for minors, guardian info); the corresponding profile *fields* still purge. **Being kept is not the same as counting**: the waivers of a deleted account are void ([Waivers](#waivers)).
 - **Carve-out: a deleted player's wiki notes stay up** under the person's wiki name, because others may have edited or relied on them. A moderator can remove them (§25).
-- **Undelete after purge:** root, or a holder of the **`Can Undelete Account`** tag (§15), **re-adds an email address to the account, then starts the Forgot Password flow**, which emails the user to set a new password. This is also the returning-player path: staff undelete the old person record and attach the current email, restoring characters and history.
+- **Undelete after purge:** root, or a holder of the **`AccountRestorer`** tag (§15), **re-adds an email address to the account, then starts the Forgot Password flow**, which emails the user to set a new password. This is also the returning-player path: staff undelete the old person record and attach the current email, restoring characters and history.
   - **Staff first confirm who the person is**, in person or against a signed waiver (a void one is fine for this), and record how they did it.
 - **A restored account comes back without staff powers**, within the 7-day hold or after it. No tags or Roles return; they must be granted again.
-- **Restoring an account always needs `Can Undelete Account`**, within the hold or after it.
+- **Restoring an account always needs `AccountRestorer`**, within the hold or after it.
 - **Cascade:** deleting a parent marks its children deleted. **Undeleting a parent undeletes its children.** Each object also carries its own independent bit, so an object deleted separately before its parent stays deleted when the parent is restored.
 - **Deleted characters do not occupy character-cap slots** (§6). Note the deliberate asymmetry with skill caps: **character caps gate creation only** ("can I make a new one?"), whereas **skill caps apply retroactively**.
 - **Deleted PELs** only arise when a player submits a PEL and then deletes their account; whether a deleted PEL satisfies other criteria is not germane.
-- **Visibility of deleted content** requires the **`Read Deleted Content`** tag (§15). For holders, every relevant view offers an **"also include deleted content"** toggle.
+- **Visibility of deleted content** requires the **`DeletedContentReader`** tag (§15). For holders, every relevant view offers an **"also include deleted content"** toggle.
   - **This is a UI-level toggle, per page — not an underlying design concern.**
   - **The toggle is not sticky** — it does not persist across views or sessions.
   - **Filters are orthogonal to rules/tags.** Root mode does *not* auto-reveal deleted content; a root user still toggles the filter.
   - **Children of a deleted parent do not surface** unless specifically navigated to. Considered an unlikely path.
 - **Deleted content is excluded from offline copies** (§18).
-- **Derived content outlives its source.** Where staff have derived material from something later deleted — e.g. plot notes written from a PEL (§17) — the derived material is staff-owned and **persists**. **A provenance line replaces the deleted source**, which holders of `Read Deleted Content` can reveal via the same per-page toggle.
+- **Derived content outlives its source.** Where staff have derived material from something later deleted — e.g. plot notes written from a PEL (§17) — the derived material is staff-owned and **persists**. **A provenance line replaces the deleted source**, which holders of `DeletedContentReader` can reveal via the same per-page toggle.
 
 ### Removals and Backups
 
@@ -199,7 +199,7 @@ A registration is always in one of these states:
 
 ### Bans
 
-- **Seeing bans needs `BanViewer`†. Setting and lifting them needs `BanManager`†.** The two cover different things, so one person can hold both.
+- **Seeing bans needs `BanViewer`. Setting and lifting them needs `BanManager`.** The two cover different things, so one person can hold both.
 - **Bans survive account deletion.** The **Ban object holds its own copy of the PII** (**name and email**), so the source object's PII can be hard-deleted while the ban record persists.
 - **The system flags a probable match at registration; it does not block.** Evasion by changing name and email is a **known and accepted risk**.
 - **Ban PII is visible to anyone who can see bans** — no separate gating.
@@ -210,8 +210,8 @@ A registration is always in one of these states:
 
 - Players start with **zero characters** (base case) — zero Active is valid at any time.
 - **Maximum of 1 Active PC per player** (kind = PC only; NPCs exempt, see below).
-- **PCs require staff approval** (`CharacterApprover`†) — a status axis parallel to Speculative/Active/Retired: **Not Submitted / Awaiting Approval / Changes Requested / Approved**. The player submits the character when it is ready, so unfinished ones don't fill the approver's queue. An approver who wants changes says what they are, and the player submits it again. The axis applies to PCs only; NPCs are staff-created and ungated.
-  - **Approval doesn't make a character Active; the player does that** (§13). When a PC is approved, the player is emailed and shown a "make active" button. **At check-in, staff with `CheckIn`† can activate an approved character with the player present**, because players can't sign in to the main event laptop.
+- **PCs require staff approval** (`CharacterApprover`) — a status axis parallel to Speculative/Active/Retired: **Not Submitted / Awaiting Approval / Changes Requested / Approved**. The player submits the character when it is ready, so unfinished ones don't fill the approver's queue. An approver who wants changes says what they are, and the player submits it again. The axis applies to PCs only; NPCs are staff-created and ungated.
+  - **Approval doesn't make a character Active; the player does that** (§13). When a PC is approved, the player is emailed and shown a "make active" button. **At check-in, staff with `CheckIn` can activate an approved character with the player present**, because players can't sign in to the main event laptop.
 - Skill cap: **starting value is configurable** (default 2, global), can be raised over time; individual characters can have a different cap than the global default.
 - **Global skill cap increases apply retroactively** to existing characters.
 - **Adding skills is player self-service**; a system for **character advancement** exists.
@@ -231,12 +231,12 @@ A registration is always in one of these states:
   - **Not needed**: implementing any such alternative system.
   - **More important than the seams**: not complicating currency/costs just to have them. **If the seams don't survive to the end product, that's fine.**
 - **Prerequisites are expressive**: a boolean structure (AND/OR) over condition atoms — required skill UUIDs, **counts** ("any 3 of …"), and **non-skill conditions**. **Condition types are pluggable sub-modules with a seam for easy add/drop.**
-- **Counts range over an explicit picklist of skills, a category, or a list of categories.** Catalog entries therefore carry a **category attribute**; the **category vocabulary is a policy-managed list** (P20), while assigning categories to a skill is ordinary catalog editing.
+- **Counts range over an explicit picklist of skills, a category, or a list of categories.** Catalog entries therefore carry a **category attribute**; the **category vocabulary is a policy-managed list** (P20), while assigning categories to a skill is ordinary catalog editing. The list starts empty, and a prerequisite can't count a category until staff have added some.
 - **Shipped non-skill condition sub-modules**: **events attended** (reads attendance records, §9), **holds a specific document** (reads Issuance records, §4 — issuance as unlock), and the **staff-manual flag** ("staff says this character qualifies" — the universal escape hatch). Note the cross-module reads these create: prerequisite validation depends on attendance and issuance data.
 - **Validity violations are flagged, never auto-resolved.** A soft-deleted prerequisite, or any rule change that strands a character's existing skills, flags the sheet for staff attention; resolution is manual (edition changes ship human-applied conversion rules). Application of the §22 current-state rule.
 - **No re-pricing, ever** — acquisitions are completed historical facts (§22) and are never re-processed. Moot in the shipped system (nothing has a price) but binding on any future currency module.
 - **Creating a custom skill is gated by its own separate tag**, distinct from catalog editing (plot staff and the rules committee may be different people; one-tag-one-thing, §15). **Custom skills go through the §23 lifecycle like any entry** — a mid-event boon takes the quick Draft → Working → Commit hop before it's grantable.
-- **Skill removal from the game = soft-delete of the catalog entry (§5 model).** The delete bit acts as a filter on every character sheet that holds the skill; **undeleting the entry instantly restores it everywhere.** Deleted skills follow the §5 rules: excluded from reports and prints, revealable via `Read Deleted Content`.
+- **Skill removal from the game = soft-delete of the catalog entry (§5 model).** The delete bit acts as a filter on every character sheet that holds the skill; **undeleting the entry instantly restores it everywhere.** Deleted skills follow the §5 rules: excluded from reports and prints, revealable via `DeletedContentReader`.
 - **Catalog entries follow the §23 lifecycle** (Draft → Working → Committed; entries never reach Issued). **The player-facing picklist shows Committed entries only** — staff stage a new edition's skill changes in Working and commit them when the edition publishes. **Revising a committed skill makes a working copy**; players and sheets keep using the committed version until the copy replaces it (§23).
 - **Custom skills are catalog entries too**, marked custom, each with its own UUID: granting one means **"create a brand-new custom skill, or choose from the picklist of existing custom skills."** Amy's *firewalking* and Bob's *waterwalking* are fundamentally different entries; a later grant of *firewalking* to Carol reuses Amy's entry.
 - **Catalog editing is gated by its own dedicated tag** (one-tag-one-thing, §15).
@@ -263,10 +263,10 @@ A registration is always in one of these states:
 - **A separate setting, "let people find me when inviting to a group"**, controls the wiki group search (§25). It is on by default. For a minor it is off until a guardian consents (§5).
 
 ### 7a. Related Staff Controls (surfaced by the above)
-- Ban a player — **blocks both login and registration** (`BanManager`†, §5).
+- Ban a player — **blocks both login and registration** (`BanManager`, §5).
 - Disallow registration from a specified IP list.
 - Global on/off switch for New Player Registration (P30, default **Off** until the site is ready).
-- When registration is On, a policy toggle for whether new registrations require manual approval (to catch banned/malicious actors re-registering under a new email). **Approval is performed by a dedicated tag** (name TBD; tags are self-naming, e.g. `RegistrationApprover` — see §15).
+- When registration is On, a policy toggle for whether new registrations require manual approval (to catch banned/malicious actors re-registering under a new email). **Approval is performed by a dedicated tag** (`RegistrationApprover`, §15).
 
 ## 8. Payment Data Handling
 
@@ -277,7 +277,7 @@ A registration is always in one of these states:
 ### Payments at the Door
 
 - **Cards are taken on the payment company's own card reader or app**, never by typing details into bunnyarchives.
-- **Staff with `PaymentRecorder`† record the payment**: the amount, how it was paid, and when. bunnyarchives adds who recorded it. A reference number is optional.
+- **Staff with `PaymentRecorder` record the payment**: the amount, how it was paid, and when. bunnyarchives adds who recorded it. A reference number is optional.
 - **Recording a card payment means that person saw it go through.** It is marked *vouched* until **a different person** checks it against the payment company's records and marks it confirmed. The payment may turn out to have failed (R14), so staff have a list of vouched payments to follow up (§16).
 - **"Paid online, receipt seen" is one of the ways to pay.** It is for someone who paid online after the main laptop last synced, so nobody is asked to pay twice. It is vouched like a card payment.
 - **If a sync shows that someone paid twice, staff are told**, and can refund one (§3).
@@ -286,7 +286,7 @@ A registration is always in one of these states:
 
 ## 9. Check-In
 
-- Staff with `CheckIn`† verify payment (recorded as in §8) and mark attendance at event start; system separately supports marking/unmarking attendance at any time. **Someone unpaid can be checked in**, and is flagged as unpaid (§3).
+- Staff with `CheckIn` verify payment (recorded as in §8) and mark attendance at event start; system separately supports marking/unmarking attendance at any time. **Someone unpaid can be checked in**, and is flagged as unpaid (§3).
 - **Attendance model (resolved)**: **one record per person per event** — a state mark (last-in-wins, §12), set at check-in whenever that occurs during the event, reversible per the rule below. **Per-day presence is not modeled**; the check-in **timestamp is recorded as metadata** with no semantics ("check in on Day 2" means only that the action stays available all event).
 - **The attendance record carries a capacity field: attended-as player / staff / both** — defaulted from the registration, editable at check-in and after. This is what drives dual-kind PEL availability (§10).
 - **Attendance implies registration**: no attendance record without a registration record, ever (at-the-door registration §11 covers walk-ons; staff register via `StaffFreeReg`). With no internet, anyone the main event laptop doesn't know is checked in on paper. Their registration, then their attendance, is entered after reconnecting (§11).
@@ -306,7 +306,7 @@ A registration is always in one of these states:
 - Made of multiple sections/questions; answers may feed into various collated reports.
 - **Routing mechanism** to send a player's section answer to one or more staff members exists as a **seam now, implemented in a later phase**.
 - Visibility tiers:
-  - Not fixed at two levels — **fully configurable**. Any piece of PEL info can be gated to a **staff tag**. **As shipped, `LetterReader`† reads all of it** (§15).
+  - Not fixed at two levels — **fully configurable**. Any piece of PEL info can be gated to a **staff tag**. **As shipped, `LetterReader` reads all of it** (§15).
   - Staff tags **may not be strictly hierarchical** (i.e., tags don't necessarily nest/inherit).
 - Deadline: PELs are always accepted, but a deadline may exist as an **incentive** (not a hard cutoff) for on-time submission. **The incentive itself is staff-set and out of system scope.**
 - **PELs cannot be edited once submitted** — but a new submission within the incentive deadline is allowed and **clobbers** the previous one.
@@ -326,7 +326,7 @@ A registration is always in one of these states:
   - **Before accepting a form, door staff look the name up in the ban list**, which is on the main event laptop (§18). If the event was not handed over to a laptop, the check waits until the form is entered.
   - **The form asks for**: name, email, waiver (with guardian details for a minor), medical details including severe allergies, emergency contact, and payment (amount, method and who took it).
   - **Door staff tell a medical holder (§5) at once about any severe allergy on a form**, because the system doesn't know about it yet.
-  - **The Check-in Role enters the forms afterwards.** Entering one is its own action (`PaperFormEntry`†): it creates the account and the registration, and types in the medical answers. It doesn't let that person read anyone else's medical details.
+  - **The Check-in Role enters the forms afterwards.** Entering one is its own action (`PaperFormEntry`): it creates the account and the registration, and types in the medical answers. It doesn't let that person read anyone else's medical details.
   - **When the form is entered**, the ban list is checked again, the registration is recorded, and attendance is marked. The paper is then destroyed, like the medical sheet (§5), except for a signed waiver, which is kept.
 
 ## 12. Staff-Only Character Notes
@@ -343,7 +343,7 @@ A registration is always in one of these states:
 
 ## 13. PC Status Changes
 
-- Staff with `CharacterApprover`† can move Active → Retired. Players can also move Active → Retired themselves. **This overlap is intentional.**
+- Staff with `CharacterApprover` can move Active → Retired. Players can also move Active → Retired themselves. **This overlap is intentional.**
 - If Staff retires a player's character:
   - The player **cannot reverse it themselves**.
   - The player **must be notified**.
@@ -385,7 +385,7 @@ A registration is always in one of these states:
 - **Tags are the access primitive.** Tags are deliberately low-level, purpose-scoped groups (Community Fund Managers exists solely for the community fund). Tags are **self-naming** (e.g., `RegistrationApprover`, `StaffFreeReg`) and **may not be strictly hierarchical** (no implied nesting/inheritance).
 - **The `Staff` tag marks a person as staff**, and gives them the default access listed for staff under [Default Access](#default-access). Where this document says *staff-only*, *staff-visible* or *all staff*, it means holders of `Staff`. It never counts in the AND rule below, so it can't reduce what another tag allows. Actions with their own tag in the registry need that tag, not just `Staff`.
 - **Roles are adopted, as live objects**: a Role is a named set of tags. Granting a Role grants the set; **editing a Role changes every holder's effective tags** — this is what keeps "Director" meaningful as the org evolves. People may hold loose tags alongside Roles. **Roles do not nest.** **Creating or editing a Role needs `TagAdmin`, and a Role can never include root.**
-- **Each tag in the registry gates its own action, and is relevant to that action only.** So `DocumentIssuer`† and `DocumentDeleter`† don't affect each other, and one person can hold both.
+- **Each tag in the registry gates its own action, and is relevant to that action only.** So `DocumentIssuer` and `DocumentDeleter` don't affect each other, and one person can hold both.
 - **An action can require several tags.** The person must hold every one, and the registry lists them.
 - **Effective permission is the AND (intersection) of all relevant tags' permissions — a DENY anywhere results in DENY.** Consequence: holding an R-only tag alongside a CRUD tag leaves the person with R only; the R tag's missing grants deny C/U/D.
   - **The AND rule applies where a campaign's own permission settings name more than one tag on the same content.** With the settings that ship, it never takes effect. It matters only when a campaign names several tags itself, for example on the sections of a post-event letter, and the access-change warning below is the only guard against a mistake there.
@@ -401,49 +401,49 @@ A registration is always in one of these states:
 
 ### Tag Registry
 
-One row per tag. Every future "gated by its own tag" statement in this document must add a row. Names marked † are suggested, not yet fixed (tags are self-naming; finalize on creation).
+One row per tag. Every future "gated by its own tag" statement in this document must add a row. The names are final.
 
 | Tag | Gates | Ref |
 |---|---|---|
 | root | Everything (sudo-style mode switch) | §15 |
-| `RootLogReader`† | Reading the root action log | §15 |
+| `RootLogReader` | Reading the root action log | §15 |
 | `Staff` | Nothing by itself; marks the person as staff | §15 |
 | `TagAdmin` | Granting/revoking all non-root tags; creating and editing Roles; permission settings | §15 |
-| `AuditReader`† | Reading the audit trail. Medical values in it also need the medical-data tag | §15 |
+| `AuditReader` | Reading the audit trail. Medical values in it also need the medical tag | §15 |
 | `PolicyAdmin` | Changing all policy values | §22 |
-| `OpsAdmin`† | Editing the OpsParameters table | §22 |
-| `Read Deleted Content` | Revealing deleted content (per-page toggle) | §5 |
-| `AccountManager`† | Creating accounts for other people; setting temporary passwords (for a holder of root or `TagAdmin`, only root can) | §15 |
-| `AccountDeleter`† | Deleting another person's account | §5 |
-| `Can Undelete Account` | Restoring a deleted account, before or after the purge | §5 |
-| `WaiverReader`† | Reading and accepting waivers; confirming and clearing the minor mark; recording guardian consent | §5 |
-| `DocumentDeleter`† | Deleting Documents | §4 |
-| `CatalogEditor`† | Skill Catalog editing (incl. categories) | §6 |
-| `CustomSkillCreator`† | Creating custom skills | §6 |
-| `Committer`† | Working → Committed transitions, and moving Committed work back to Working. Not for Events | §23 |
+| `OpsAdmin` | Editing the OpsParameters table | §22 |
+| `DeletedContentReader` | Revealing deleted content (per-page toggle) | §5 |
+| `AccountManager` | Creating accounts for other people; setting temporary passwords (for a holder of root or `TagAdmin`, only root can) | §15 |
+| `AccountDeleter` | Deleting another person's account | §5 |
+| `AccountRestorer` | Restoring a deleted account, before or after the purge | §5 |
+| `WaiverReader` | Reading and accepting waivers; confirming and clearing the minor mark; recording guardian consent | §5 |
+| `DocumentDeleter` | Deleting Documents | §4 |
+| `CatalogEditor` | Skill Catalog editing (incl. categories) | §6 |
+| `CustomSkillCreator` | Creating custom skills | §6 |
+| `Committer` | Working → Committed transitions, and moving Committed work back to Working. Not for Events | §23 |
 | `RegistrationApprover` | Approving new player registrations | §7a |
-| `RegistrationManager`† | Releasing unpaid spots | §3 |
-| `PaymentRecorder`† | Recording payments at the door and confirming vouched ones | §8 |
+| `RegistrationManager` | Releasing unpaid spots | §3 |
+| `PaymentRecorder` | Recording payments at the door and confirming vouched ones | §8 |
 | `StaffFreeReg` | Free staff registration | §3, §11 |
 | `CommunityFundManager` | Community fund operations | §3 |
-| `RefundRecorder`† | Recording refunds, credits and donations for a player | §3 |
-| `BanViewer`† | Seeing bans (incl. retained PII) and the blocked-IP list | §5, §7 |
-| `BanManager`† | Setting and lifting bans, and changing the blocked-IP list | §5, §7 |
-| `CheckIn`† | Marking and unmarking attendance | §9 |
-| `PaperFormEntry`† | Entering a paper form: creates the account and registration, and types in the medical answers. It doesn't allow reading anyone else's | §11 |
-| `DocumentIssuer`† | Issuing Documents to characters, and undoing a wrong issue | §4 |
-| `CharacterApprover`† | Approving PCs; retiring a player's character | §6, §13 |
-| `LetterReader`† | Reading post-event letters | §10 |
-| `ItemCatalogEditor`† | Items catalog editing | §19 |
-| `InventoryEditor`† | Inventory entries, owners, storage designations | §19 |
-| `EventCreator`† | Creating Event objects | §24 |
-| `EventCloser`† | Closing and reopening an Event | §24 |
-| Medical-data tag | Seeing medical data and emergency contacts (except the severe-allergy flag); taking them offline (with `OfflineCopy`†); printing the medical sheet | §5, §18 |
-| `KitchenReader`† | Seeing dietary needs only, for people at the event. Exists only while meals are turned on (P17) | §21 |
-| `WikiPublisher`† | Publishing to the player wiki. Any staff member can take a page down | §25 |
-| `WikiModerator`† | Permanently removing player notes and group pages; resetting wiki names; cancelling group invitations | §25 |
-| `OfflineCopy`† | Making a personal offline copy | §18 |
-| `EventHost`† | Handing an event to the main laptop, restoring its backup onto another laptop, handing it back, and taking it back without the laptop. Setting up or restoring a laptop also needs the medical-data tag. **A top-tier tag** (R17) | §18 |
+| `RefundRecorder` | Recording refunds, credits and donations for a player | §3 |
+| `BanViewer` | Seeing bans (incl. retained PII) and the blocked-IP list | §5, §7 |
+| `BanManager` | Setting and lifting bans, and changing the blocked-IP list | §5, §7 |
+| `CheckIn` | Marking and unmarking attendance | §9 |
+| `PaperFormEntry` | Entering a paper form: creates the account and registration, and types in the medical answers. It doesn't allow reading anyone else's | §11 |
+| `DocumentIssuer` | Issuing Documents to characters, and undoing a wrong issue | §4 |
+| `CharacterApprover` | Approving PCs; retiring a player's character | §6, §13 |
+| `LetterReader` | Reading post-event letters | §10 |
+| `ItemCatalogEditor` | Items catalog editing | §19 |
+| `InventoryEditor` | Inventory entries, owners, storage designations | §19 |
+| `EventCreator` | Creating Event objects | §24 |
+| `EventCloser` | Closing and reopening an Event | §24 |
+| `MedicalReader` | Called *the medical tag* elsewhere in this document. Seeing medical data and emergency contacts (except the severe-allergy flag); taking them offline (with `OfflineCopy`); printing the medical sheet | §5, §18 |
+| `KitchenReader` | Seeing dietary needs only, for people at the event. Exists only while meals are turned on (P17) | §21 |
+| `WikiPublisher` | Publishing to the player wiki. Any staff member can take a page down | §25 |
+| `WikiModerator` | Permanently removing player notes and group pages; resetting wiki names; cancelling group invitations | §25 |
+| `OfflineCopy` | Making a personal offline copy | §18 |
+| `EventHost` | Handing an event to the main laptop, restoring its backup onto another laptop, handing it back, and taking it back without the laptop. Setting up or restoring a laptop also needs the medical tag. **A top-tier tag** (R17) | §18 |
 
 ### Default Roles
 
@@ -451,24 +451,24 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 
 | Role | For | Tags |
 |---|---|---|
-| **Staff member** | Everyone on staff | `StaffFreeReg`, `OfflineCopy`† |
-| **Check-in** | Running the door | `CheckIn`†, `PaperFormEntry`†, `PaymentRecorder`†, `WaiverReader`†, `DocumentIssuer`†, `BanViewer`† |
-| **Plot** | Writing and approving content | `Committer`†, `CharacterApprover`†, `CustomSkillCreator`†, `DocumentIssuer`†, `LetterReader`†, `WikiPublisher`† |
-| **Rules and props** | The skill list, items and inventory | `CatalogEditor`†, `ItemCatalogEditor`†, `InventoryEditor`† |
-| **Event lead** | Planning and running an event | `EventCreator`†, `EventCloser`†, `RegistrationManager`†, `Committer`†, `EventHost`†, medical-data tag, `BanViewer`† |
-| **Medical** | The named medical holders (§5) | medical-data tag, `OfflineCopy`† |
-| **Treasurer** | Money | `PaymentRecorder`†, `RefundRecorder`†, `RegistrationManager`†, `CommunityFundManager` |
-| **Community** | New accounts, bans and the player wiki | `RegistrationApprover`, `BanViewer`†, `BanManager`†, `WikiModerator`† |
-| **Director** | Running the campaign | Every tag above except `CommunityFundManager`, plus `TagAdmin`, `PolicyAdmin`, `AuditReader`†, `AccountManager`†, `AccountDeleter`†, `Can Undelete Account`, `Read Deleted Content`, `DocumentDeleter`† |
+| **Staff member** | Everyone on staff | `StaffFreeReg`, `OfflineCopy` |
+| **Check-in** | Running the door | `CheckIn`, `PaperFormEntry`, `PaymentRecorder`, `WaiverReader`, `DocumentIssuer`, `BanViewer` |
+| **Plot** | Writing and approving content | `Committer`, `CharacterApprover`, `CustomSkillCreator`, `DocumentIssuer`, `LetterReader`, `WikiPublisher` |
+| **Rules and props** | The skill list, items and inventory | `CatalogEditor`, `ItemCatalogEditor`, `InventoryEditor` |
+| **Event lead** | Planning and running an event | `EventCreator`, `EventCloser`, `RegistrationManager`, `Committer`, `EventHost`, `MedicalReader`, `BanViewer` |
+| **Medical** | The named medical holders (§5) | `MedicalReader`, `OfflineCopy` |
+| **Treasurer** | Money | `PaymentRecorder`, `RefundRecorder`, `RegistrationManager`, `CommunityFundManager` |
+| **Community** | New accounts, bans and the player wiki | `RegistrationApprover`, `BanViewer`, `BanManager`, `WikiModerator` |
+| **Director** | Running the campaign | Every tag above except `CommunityFundManager`, plus `TagAdmin`, `PolicyAdmin`, `AuditReader`, `AccountManager`, `AccountDeleter`, `AccountRestorer`, `DeletedContentReader`, `DocumentDeleter` |
 
 - **A campaign can change them freely**: rename, edit or delete any of them, add its own, or give a person single tags as well. Each default can be put back as it was.
 - **They can be held in any combination.** No default Role may reduce what another one allows. If two Roles share a tag, losing one Role leaves the tag in place through the other.
 - **A Director can do everything an Event lead can**, including seeing medical data. Donor details stay with fund managers (§3). A Director can add that tag for themselves, and it is logged.
 - **Event leads see medical data by default, as Directors do.** The tag isn't tied to one event: a holder can see every player's medical data, all year. The audit log records changes, not views, so nobody can later tell who looked.
-- **`KitchenReader`† is in no default Role.** It is given to whoever cooks.
+- **`KitchenReader` is in no default Role.** It is given to whoever cooks.
 - **"Remove all staff access" is one action**, for when someone leaves. It needs `TagAdmin`, and takes away every Role and tag the person holds. Root is the exception: it must be removed from root mode.
 - **Updating bunnyarchives never changes a campaign's Roles.** If an update adds a tag, `TagAdmin` holders are shown which Role it is suggested for.
-- **Two tags are in no default Role**: `RootLogReader`† and `OpsAdmin`†. Someone with root can already do both in root mode. The tags are for giving either one to a person who doesn't have root.
+- **Two tags are in no default Role**: `RootLogReader` and `OpsAdmin`. Someone with root can already do both in root mode. The tags are for giving either one to a person who doesn't have root.
 
 ### Default Access
 
@@ -478,22 +478,22 @@ Who can do what as shipped. "Staff" means any holder of `Staff`. A Draft can be 
 |---|---|---|---|
 | Plot | Staff | Staff | Staff |
 | Activity | Staff | Staff | Staff |
-| Character sheet | Its player; Staff | The player (PC); Staff (NPC) | The player (own PC, within the rules of §6); Staff. Retiring a player's character needs `CharacterApprover`† |
+| Character sheet | Its player; Staff | The player (PC); Staff (NPC) | The player (own PC, within the rules of §6); Staff. Retiring a player's character needs `CharacterApprover` |
 | Staff notes on a character (§12) | Staff | Staff | Staff |
-| Post-event letter | Its author; `LetterReader`† | Someone who attended (§10) | Nobody, once submitted. The author can replace it (§10) |
-| Profile | The person. Staff see name, email, phone, the minor mark and whether a valid waiver is on file. Medical data follows §5 | The person; `AccountManager`†; `PaperFormEntry`† | The person |
-| Registration | The player; Staff | The player; `PaperFormEntry`† | The player can cancel (§3); `RegistrationManager`† |
-| Inventory | Staff | `InventoryEditor`† | `InventoryEditor`† |
+| Post-event letter | Its author; `LetterReader` | Someone who attended (§10) | Nobody, once submitted. The author can replace it (§10) |
+| Profile | The person. Staff see name, email, phone, the minor mark and whether a valid waiver is on file. Medical data follows §5 | The person; `AccountManager`; `PaperFormEntry` | The person |
+| Registration | The player; Staff | The player; `PaperFormEntry` | The player can cancel (§3); `RegistrationManager` |
+| Inventory | Staff | `InventoryEditor` | `InventoryEditor` |
 
 ### Signing In
 
-- **Holders of root, `TagAdmin` or the medical-data tag need a second step: a code from an authenticator app.** It needs no internet, so it works on the main event laptop too (§18). Directors hold two of these by default, so every Director uses it.
+- **Holders of root, `TagAdmin` or the medical tag need a second step: a code from an authenticator app.** It needs no internet, so it works on the main event laptop too (§18). Directors hold two of these by default, so every Director uses it.
 - **Someone who loses their authenticator app** asks a root holder to reset it, after confirming who they are.
 - **Sign-in locks for a while after repeated failures.**
 
 ### Accounts Set Up by Staff
 
-- **Creating an account for someone else, or setting a temporary password, needs `AccountManager`†.** The person must choose a new password when they first sign in with it.
+- **Creating an account for someone else, or setting a temporary password, needs `AccountManager`.** The person must choose a new password when they first sign in with it.
 - **Only root can set a temporary password for someone who holds root or `TagAdmin`.** Otherwise this tag could be used to take over a more powerful account.
 
 ### Root Mode (resolved)
@@ -516,7 +516,7 @@ Who can do what as shipped. "Staff" means any holder of `Staff`. A Draft can be 
 - **An entry records: actor, timestamp, object, before/after values.** Two exceptions:
   - **Credentials are never logged**, not even as a hash. The entry says only that the password changed.
   - **A PII purge logs the names of the fields removed, not their contents.** Otherwise the purge would save a fresh copy of what it deletes.
-- **Reading the audit trail needs `AuditReader`†.**
+- **Reading the audit trail needs `AuditReader`.**
 - **Before/after values may contain medical data**, because restorability is worth more than the leak — **accepted**. **Only medical-tag holders see those values in the log**; other readers see that the field changed.
 - **The audit trail retains PII past account deletion** (named carve-out, §5).
 - **The root-action log never prunes** — it is exempt from the retention setting.
@@ -615,8 +615,8 @@ Offline work has two parts: one **main event laptop** that everyone on the wifi 
 - **It covers everything staff need on site**: check-in (§9); the live-event and staff-status dashboards (§11, §16); reading, printing and editing plots and activities; comments and closeouts (§24); medical lookup for tag holders (§5); and the **full historical plot archive**, since staff may be asked about anything at any time.
 - **It carries a copy of the staff wiki as plain files**, exported every night (§25).
 - **New registrations are the exception**: they need the online site, or paper (§11).
-- **Emails wait until the next sync**, because the laptop may have no internet. Staff with `AccountManager`† can set a temporary password in person (§15).
-- **Setting up the main laptop needs the medical tag as well as `EventHost`†**, because it holds medical data.
+- **Emails wait until the next sync**, because the laptop may have no internet. Staff with `AccountManager` can set a temporary password in person (§15).
+- **Setting up the main laptop needs the medical tag as well as `EventHost`**, because it holds medical data.
 - **The main laptop is trusted (R17).** The online site believes what it sends.
 
 ### Handing an Event Over and Back
@@ -629,7 +629,7 @@ Offline work has two parts: one **main event laptop** that everyone on the wifi 
 ### If the Main Laptop Fails or Is Lost
 
 - **The backup on the stick can be restored onto any laptop**, which then takes over. This needs the same tags as setting up the main laptop.
-- **Someone with `EventHost`† can take the event back online without the laptop.** A loud warning says that anything the laptop hasn't synced will be missing.
+- **Someone with `EventHost` can take the event back online without the laptop.** A loud warning says that anything the laptop hasn't synced will be missing.
 - **If the old laptop turns up later, it is no longer in charge.** Changes it still holds go on the list of refused changes below, so staff can approve them.
 
 ### Changing People's Access on Site
@@ -681,7 +681,7 @@ Later phase: syncing personal copies directly with each other, with no main lapt
 ### Items
 
 - A catalog of items (props/game items) exists as a first-class concept. **Items are definitions, not stock.**
-- **Items follow the catalog pattern wholesale (§6, §23)**: identity-bearing (rename propagates; collisions rejected), soft-delete-as-filter (a deleted item vanishes from every collection and restores on undelete), the §23 lifecycle with **Committed as terminal** (items never reach Issued — physical handover is the check-in flag, §9), and a dedicated **`ItemCatalogEditor`†** tag.
+- **Items follow the catalog pattern wholesale (§6, §23)**: identity-bearing (rename propagates; collisions rejected), soft-delete-as-filter (a deleted item vanishes from every collection and restores on undelete), the §23 lifecycle with **Committed as terminal** (items never reach Issued — physical handover is the check-in flag, §9), and a dedicated **`ItemCatalogEditor`** tag.
 - **Item print format is a policy vocabulary (P22)** — physical shape, eight formats seeded from card to page; print layout defaults per format and is overridable per item (three-layer pattern, §15).
 - **Class and tier are first-class attributes on items — and always optional.** Every item may sit in one giant untyped bucket; class/tier exist for those who want them, and are distinct from print format.
 - **Every Item has a unique, player-friendly code** — human-readable, e.g. a Tier 2 Rogue item called "Hot Tip" → `Rogue2HotTip`. This is what gets printed. Its ID is a GUID, like everything else's.
@@ -711,7 +711,7 @@ Later phase: syncing personal copies directly with each other, with no main lapt
 - **Quantity adjustments carry a reason — Broken, Consumed, or Other/Correction.** During an event they are **proposed through Closeouts (§24) and applied only on the Event Closeout's commit** — nothing decrements from staff answers directly. Outside closeouts they are ordinary audited edits (*12 → 11*, before/after logged, §15).
 - **Post-event report: broken and consumed**, per event, produced from the committed Event Closeout (§24): *"1 small red lantern was broken"*, *"12 white 6" taper candles were used"*, with any reconciliation flags.
 - **In-game Items are not tracked at closeout** — definitions only, never stock.
-- **Inventory editing is gated by a dedicated `InventoryEditor`†** tag.
+- **Inventory editing is gated by a dedicated `InventoryEditor`** tag.
 
 ## 20. Uptime, Backups & Cost
 
@@ -819,7 +819,7 @@ Bunnyarchives must run on what a small volunteer team can afford and look after.
 
 ### Policy Registry
 
-One row per policy. Every future "configurable" or "policy-driven" statement in this document must add a row. Defaults marked *unstated* are open elicitation targets.
+One row per policy. Every future "configurable" or "policy-driven" statement in this document must add a row.
 
 | # | Policy | Type | Default | Scope | Notes |
 |---|---|---|---|---|---|
@@ -836,13 +836,13 @@ One row per policy. Every future "configurable" or "policy-driven" statement in 
 | P11 | Working-knowledge section headings | list | as listed | Global | §12 |
 | P12 | Audit logging enabled | boolean | on | Global | Some actions are always logged. §15 |
 | P13 | Audit retention | duration | 3 years | Global | Minimum 1 year. Root log exempt. §15 |
-| P14 | Root tag count min/max | numbers | min 2 / max unstated | Global | Floor of 2 in code; invalid values rejected loudly. §15 |
+| P14 | Root tag count min/max | numbers | min 2 / max 4 | Global | Floor of 2 in code; invalid values rejected loudly. §15 |
 | P15 | Default on-deck alert list | list of (offset, label) | T-40 "reminder — eat something"; T-20 "head to the module building" | Global + per-activity override | Offsets relative to T=0; recipients default to all assigned. §16 |
 | P16 | Schedule phases | list of (name, time range) | setup, pre-breakfast, breakfast, post-breakfast, morning, pre-lunch, lunch, post-lunch, afternoon, pre-dinner, dinner, post-dinner, evening, late night, game off, anytime, strike | Global | Ranges tile the event (anytime excepted); day-prefixed except setup/strike in multi-day events. §16 |
 | P17 | Meals feature enabled | boolean | off | Global | §21 |
 | P18 | Label aspect vocabulary | list | suggested list: Brainstorm, Doc, Writeup, Run Notes | Global | §23 |
 | P19 | Current rulebook edition | identifier | none — **set in the bootstrap wizard** | Global | §1, §15 |
-| P20 | Skill category vocabulary | list | unstated | Global | §6 |
+| P20 | Skill category vocabulary | list | empty | Global | Staff fill it in from the rulebook. §6 |
 | P21 | ~~Slot vocabulary~~ **MERGED into P16** | — | — | — | Slots were a subset of schedule phases. §16 |
 | P22 | Item print format | list of (name, dimensions) | small card 4.25×2.5; wide small card 6×2.5; short slip 8.5×2.5; tall card 4.25×5; wide tall card 6×5; tall slip 8.5×5; page 8.5×11; half-page 8.5×5.5 (inches) | Global | Print layout defaults per format, per-item override. §19 |
 | P23 | Communal inventory owner designations | list | Staff | Global | §19 |
@@ -870,7 +870,7 @@ One row per policy. Every future "configurable" or "policy-driven" statement in 
 - **Mutability per state**: **Draft and Working are freely editable. Committed is immutable — fixing it means demoting to Working**, itself an audited status transition. **Issued is immutable forever**; supersession only (§4).
   - **Catalog entries (skills §6, Items §19) stay in use while they are revised.** Revising one makes a separate working copy, with its own Status. Committing the copy replaces the original, which keeps its ID. Players and sheets see the committed version throughout.
   - **Live event data is never locked, whatever the Activity's Status.** This covers scheduling, casting, runtime status, comments and working notes.
-- **Working → Committed is gated by its own dedicated tag** (`Committer`†, one-tag-one-thing, §15); likely rolled into a Role.
+- **Working → Committed is gated by its own dedicated tag** (`Committer`, one-tag-one-thing, §15); likely rolled into a Role.
 - **Issued is entered automatically on first issuance** of a Committed document — not a precondition staff set by hand.
 - Status transitions are state changes under the §12 content-vs-state rule: last-in-wins, idempotent where possible.
 
@@ -899,7 +899,7 @@ One row per policy. Every future "configurable" or "policy-driven" statement in 
 ### Event Closeout
 
 - **A close-the-event form that multiple staff members contribute to**, with **required notes**. It accepts direct inventory entries not tied to any activity (*"1 small red lantern, broken when stepped on"*) and **aggregates every Activity Closeout's proposed inventory changes** for the event.
-- **The Event itself is a §23 lifecycle object** — Draft (planning) → Working (published/live) → **Committed (closed out)**; **no Issued state for events.** **All staff can see a Draft event**, not only its owner; players see it once it is Working. Creating an Event is gated by **`EventCreator`†**. The Event Closeout is the Event's Working → Committed transition: contributions accumulate in Working; an **auditor commits**, which needs **`EventCloser`†**. Reopening a closed Event needs it too, and `Committer`† covers neither.
+- **The Event itself is a §23 lifecycle object** — Draft (planning) → Working (published/live) → **Committed (closed out)**; **no Issued state for events.** **All staff can see a Draft event**, not only its owner; players see it once it is Working. Creating an Event is gated by **`EventCreator`**. The Event Closeout is the Event's Working → Committed transition: contributions accumulate in Working; an **auditor commits**, which needs **`EventCloser`**. Reopening a closed Event needs it too, and `Committer` covers neither.
 - **The commit audit walks Inventory entry by entry** — *white 6" candles*: here is every proposed change and who proposed it. The auditor **soft-deletes duplicates** (*"6 candles, broken when stepped on"* and *"6 candles, stepped on"* are one event, not two), **resolves flagged disagreements**, and commits. **Commit applies the adjustments** (§19) and produces the post-event broken/consumed report.
 - **Until commit, quantities do not change.** Last-seen locations (§19) update on run regardless — that is a fact about where things went, not a count.
 - **Each adjustment is applied only once.** If a closeout is reopened and committed again, only the difference is applied. Reopening a closeout doesn't make the event live again.
@@ -938,7 +938,7 @@ What the wikis must do. How they do it, including the DokuWiki settings and what
 
 ### Publishing
 
-- **Staff with `WikiPublisher`† publish pages from the staff wiki to the player wiki**, one or many at a time, as new pages or updates.
+- **Staff with `WikiPublisher` publish pages from the staff wiki to the player wiki**, one or many at a time, as new pages or updates.
 - **Staff mark blocks of a page as public or secret**, and the two look clearly different. P28 decides how unmarked text is treated.
 - **The publisher must view the preview of every page before sending it.** The preview shows exactly what players will see.
 - **A page is blocked** if its markers are broken or misspelt, if it links to a page players don't have, or if it pulls in content from another page. These checks don't look inside PDFs.
@@ -955,7 +955,7 @@ What the wikis must do. How they do it, including the DokuWiki settings and what
 - **The search shows wiki names only.** It gives the same answer for someone who is hidden, someone who hasn't attended yet, and someone who doesn't exist.
 - **If a group's creator leaves, the longest-standing member takes over.** When the last member leaves, the group closes, and staff can still read its pages.
 - **Group pages say that staff can read them, including staff who also play.**
-- **Staff with `WikiModerator`† can permanently remove notes and group pages**, or single old versions of them. They can also reset someone's wiki name and cancel an invitation. Open invitations are limited per person. bunnyarchives records who did it and why, but not the text.
+- **Staff with `WikiModerator` can permanently remove notes and group pages**, or single old versions of them. They can also reset someone's wiki name and cancel an invitation. Open invitations are limited per person. bunnyarchives records who did it and why, but not the text.
 - **Every player wiki page shows how to contact at least two named people** (P29).
 
 ### Restoring
@@ -981,7 +981,7 @@ Consolidated register of risks that have been surfaced and **deliberately accept
 | R10 | **No policy grandfathering.** A policy change (e.g. shortening season pass duration) can retroactively alter goods people already paid for. | §3, §22 | Accepted. Remediation is the existing manual refund/credit path; no new system machinery. |
 | R7 | **At-the-door registration has no offline path** — the flow most exposed to an outage at the worst moment. | §11, §18, §20 | **Accepted.** Fallback: paper at the door, entered after reconnect (§11). Attendance still marks offline for everyone the main event laptop knows. Seam kept for an offline door-reg queue (deferred). |
 | R12 | **Offline copies freeze permissions when they are made.** A tag revoked online on Saturday doesn't reach a personal copy made on Friday, or the main event laptop until it next syncs. **Plots stay readable in a personal copy for good**, even after its owner leaves the staff; only medical and contact details are removed. | §15, §18 | Accepted for reading. Changes are different: permissions are checked again at sync (§18). |
-| R17 | **The main event laptop is trusted.** Whoever controls it can write changes in anyone's name, and the online site believes them. Root mode works on it, and root can be granted there. A lost or stolen laptop stays trusted and can still sync, and nobody is made to change a password. | §15, §18 | Accepted. `EventHost`† is therefore a top-tier tag, close to root in what it makes possible. |
+| R17 | **The main event laptop is trusted.** Whoever controls it can write changes in anyone's name, and the online site believes them. Root mode works on it, and root can be granted there. A lost or stolen laptop stays trusted and can still sync, and nobody is made to change a password. | §15, §18 | Accepted. `EventHost` is therefore a top-tier tag, close to root in what it makes possible. |
 | R13 | **Changing P28 from *secret* to *public* makes every unmarked secret on the staff wiki publishable at once.** Nothing forces pages to be reviewed again. | §25 | Accepted. The preview still shows what each publish would send. |
 | R18 | **Every DokuWiki security update waits for a volunteer to re-check our plugin.** Until then the wikis run the older version. | §25 | Accepted. |
 | R14 | **A card payment recorded at the door may not have gone through.** The record rests on what the staff member saw. | §8 | Accepted. It is marked *vouched*, and staff follow up. |
@@ -1017,10 +1017,7 @@ Everything not listed as deferred below is in 1.0. This is the order to build it
 
 ## Open Items
 
-Questions that still need a decision.
-
-- **Policy defaults still marked *unstated*** (§22): maximum root tag count (P14) and skill category vocabulary (P20).
-- **Tag names still marked †** (§15): suggested, to be finalized on creation.
+Questions that still need a decision. None at the moment. New questions are added here.
 
 ---
 
