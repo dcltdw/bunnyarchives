@@ -4,11 +4,14 @@ import secrets
 import unicodedata
 import uuid
 
+from asgiref.sync import sync_to_async
 from django.contrib.auth.base_user import AbstractBaseUser
+from django.contrib.auth.hashers import check_password, make_password
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
 
 from core.records import Part, PartKind, Record
+from core.save import Actor, Update, save
 
 
 def tidy_email(text: str) -> str:
@@ -56,6 +59,26 @@ class Person(Record, AbstractBaseUser):
                 fields=["email"], condition=~models.Q(email=""), name="one_account_per_email"
             )
         ]
+
+    # Django's own two check methods save an upgraded hash directly, which would skip the log.
+    def check_password(self, raw_password):
+        """Whether this is the password. A hash older than our settings is then made again.
+
+        This takes no account of the lock: to check what someone typed, use
+        people.sign_in.try_password.
+        """
+        return check_password(raw_password, self.password, self._upgrade_hash)
+
+    async def acheck_password(self, raw_password):
+        return await sync_to_async(self.check_password)(raw_password)
+
+    def _upgrade_hash(self, raw_password):
+        checked = self.password
+        upgraded = make_password(raw_password)  # before the database is locked
+        with transaction.atomic():
+            # Not if the password was changed meanwhile: this would bring the old one back.
+            if Person.all_objects.get(pk=self.pk).password == checked:
+                save(Update(self, {"password": upgraded}), by=Actor(self.pk))
 
 
 class FailedSignIn(models.Model):
