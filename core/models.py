@@ -4,8 +4,10 @@ import uuid
 
 from django.db import models
 
+from core.records import Guarded
 
-class Change(models.Model):
+
+class Change(Guarded):
     """One line of the change log."""
 
     seq = models.BigAutoField(primary_key=True)  # the order they were written in
@@ -33,7 +35,7 @@ class Change(models.Model):
         indexes = [models.Index(fields=["record_kind", "record_id"], name="change_record")]
 
 
-class PartVersion(models.Model):
+class PartVersion(Guarded):
     """The last change to one part of one record. Its ID is the part's version."""
 
     record_kind = models.CharField(max_length=40)

@@ -1,16 +1,116 @@
-"""Records: what `core.save.save` writes.
+"""Records: what `core.save.save` writes, and nothing else may.
 
-A record type says what it is made of in `parts`, one entry for every field it adds.
+A record type says what it is made of in `parts`, one entry for every field it adds. The
+ways Django offers to write one, its change log lines or its versions raise UseSave unless
+`save` is writing. Raw SQL gets past that; in tests, core.testing watches for it.
 """
 
+import threading
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import Enum, auto
+from functools import wraps
 from typing import ClassVar
 
 from django.apps import apps
 from django.core.exceptions import ImproperlyConfigured
 from django.db import models
+from django.db.models.signals import class_prepared, pre_delete, pre_save
+
+
+class UseSave(Exception):
+    """Someone tried to write a record some other way than core.save.save."""
+
+
+# The thread that is writing. A thread started from there may get a copy of this value,
+# which is why it holds the thread's own number rather than "yes".
+_writer = ContextVar("bunnyarchives_writer", default=None)
+
+
+@contextmanager
+def writing():
+    """For core.save only, and only around its own writes."""
+    token = _writer.set(threading.get_ident())
+    try:
+        yield
+    finally:
+        _writer.reset(token)
+
+
+def is_writing() -> bool:
+    return _writer.get() == threading.get_ident()
+
+
+def _check_writing(**kwargs):
+    if not is_writing():
+        raise UseSave("Records and the change log are written only by core.save.save.")
+
+
+def _guarded(name):
+    """QuerySet's method `name`, refused outside save."""
+    original = getattr(models.QuerySet, name)
+
+    @wraps(original)  # also copies the marks Django puts on it, such as queryset_only
+    def method(self, *args, **kwargs):
+        _check_writing()
+        return original(self, *args, **kwargs)
+
+    return method
+
+
+class GuardedQuerySet(models.QuerySet):
+    bulk_create = _guarded("bulk_create")
+    bulk_update = _guarded("bulk_update")
+    update = _guarded("update")
+    delete = _guarded("delete")
+    _insert = _guarded("_insert")  # what saving one object comes down to
+    _update = _guarded("_update")
+    _raw_delete = _guarded("_raw_delete")
+
+
+GuardedManager = models.Manager.from_queryset(GuardedQuerySet, "GuardedManager")
+
+
+class Guarded(models.Model):
+    """A table only save writes."""
+
+    objects = GuardedManager()
+
+    class Meta:
+        abstract = True
+        # What Django itself uses behind the scenes, and as guarded as `objects`.
+        base_manager_name = "objects"
+
+    def save(self, *args, **kwargs):
+        _check_writing()
+        super().save(*args, **kwargs)
+
+    save.alters_data = True
+
+    def save_base(self, *args, **kwargs):
+        _check_writing()
+        super().save_base(*args, **kwargs)
+
+    save_base.alters_data = True
+
+    def delete(self, *args, **kwargs):
+        _check_writing()
+        return super().delete(*args, **kwargs)
+
+    delete.alters_data = True
+
+
+def _refuse_signals(sender, **kwargs):
+    # Django's own save and delete, called directly or by a cascade, skip the methods
+    # above. These signals still reach us.
+    if issubclass(sender, Guarded):
+        pre_save.connect(_check_writing, sender=sender)
+        pre_delete.connect(_check_writing, sender=sender)
+
+
+class_prepared.connect(_refuse_signals)
 
 
 class PartKind(Enum):
@@ -26,14 +126,14 @@ class Part:
     contact: bool = False
 
 
-class LiveManager(models.Manager):
+class LiveManager(GuardedManager):
     """Leaves out records that are marked deleted."""
 
     def get_queryset(self):
         return super().get_queryset().filter(deleted=False)
 
 
-class Record(models.Model):
+class Record(Guarded):
     """The base of every record type."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -49,7 +149,7 @@ class Record(models.Model):
     always_logged: ClassVar[bool] = False
 
     objects = LiveManager()
-    all_objects = models.Manager()
+    all_objects = GuardedManager()
 
     class Meta:
         abstract = True

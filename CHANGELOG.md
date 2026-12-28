@@ -37,6 +37,11 @@ starts a fresh one.
   that is encrypted (SQLCipher) with a key from a key file only its owner can
   read, and automated tests that run on a Mac and on ARM Linux for every pull
   request. The README says how to run it.
+- A change log. Every change to a record is made by one function, which writes
+  a line saying who changed what, when and from what to what, in the same step
+  as the change itself. Passwords and other secrets are never written into the
+  log, and an edit to text that someone else has changed in the meantime is
+  refused. Trying to save any other way is refused too.
 
 ### Changed
 

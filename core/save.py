@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from core.models import Change, PartVersion
 from core.place import here
-from core.records import RECORD_FIELDS, PartKind, Record
+from core.records import RECORD_FIELDS, PartKind, Record, UseSave, writing  # noqa: F401
 
 
 @dataclass(frozen=True)
@@ -235,7 +235,8 @@ class _Action:
         attributes |= {"created_at": self.made_at, "created_by": self.by.person_id}
         # A copy is inserted, so the caller's object is untouched if this is all undone.
         row = record_type(id=record.pk, **attributes)
-        record_type.all_objects.bulk_create([row])
+        with writing():
+            record_type.all_objects.bulk_create([row])
         self.log(row, "create", "")
         for name, value in values.items():
             self.log(row, "create", name, after=value)
@@ -274,7 +275,8 @@ class _Action:
             changed.append((name, model_field.attname, old, new, based_on))
         if changed:
             new_values = {attname: new for _, attname, _, new, _ in changed}
-            record_type.all_objects.filter(pk=current.pk).update(**new_values)
+            with writing():
+                record_type.all_objects.filter(pk=current.pk).update(**new_values)
             for attname, value in new_values.items():
                 setattr(current, attname, value)
             for name, _, old, new, based_on in changed:
@@ -308,21 +310,22 @@ class _Action:
             medical=part is not None and part.medical,
             always_logged=self.by.root_mode or record_type.always_logged,
         )
-        Change.objects.bulk_create([change])
-        if name:
-            version = PartVersion(
-                record_kind=record_type.kind,
-                record_id=record.pk,
-                part=name,
-                change_id=change.id,
-                made_at=self.made_at,
-            )
-            PartVersion.objects.bulk_create(
-                [version],
-                update_conflicts=True,
-                unique_fields=["record_kind", "record_id", "part"],
-                update_fields=["change_id", "made_at"],
-            )
+        with writing():
+            Change.objects.bulk_create([change])
+            if name:
+                version = PartVersion(
+                    record_kind=record_type.kind,
+                    record_id=record.pk,
+                    part=name,
+                    change_id=change.id,
+                    made_at=self.made_at,
+                )
+                PartVersion.objects.bulk_create(
+                    [version],
+                    update_conflicts=True,
+                    unique_fields=["record_kind", "record_id", "part"],
+                    update_fields=["change_id", "made_at"],
+                )
         self.changes.append(change)
 
 
