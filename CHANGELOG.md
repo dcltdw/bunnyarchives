@@ -53,6 +53,14 @@ starts a fresh one.
   kept for them, except passwords and other secrets. Each piece can be compared
   line by line with what is stored now, and marked as dealt with. There are no
   pages for this yet.
+- Accounts, and signing in with an email and password. Passwords are stored as
+  Argon2id hashes. Five wrong tries stop that account from that internet address
+  for 15 minutes, and the page answers the same way whether or not the email has
+  an account. A sign-in lasts 28 days, and ends at once when the password changes
+  or the account is deleted. There is no sign-up page yet: developers make an
+  account with `manage.py dev_person`. A development database made before this
+  has to be deleted and made again.
+- The site's pages may only send forms to the site itself.
 
 ### Changed
 

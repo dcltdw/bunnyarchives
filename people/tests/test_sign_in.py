@@ -18,11 +18,18 @@ from core.save import SYSTEM, Delete, Refusal, Update, save
 from core.testing import BunnyTestCase
 from people.models import FailedSignIn, Person
 from people.sign_in import end_sign_ins, set_password
-from people.tests.helpers import RIGHT, WRONG, at, counting_hashes, make_person
-from people.tests.test_passwords import ours, weaker
+from people.tests.helpers import (
+    RIGHT,
+    WRONG,
+    at,
+    counting_hashes,
+    make_person,
+    ours,
+    weaker,
+)
 
 ADA, BEA = "ada@example.org", "bea@example.org"
-DON_T_MATCH = "That email and password don&#x27;t match."
+NO_MATCH = "That email and password don&#x27;t match."
 
 
 class SignInTestCase(BunnyTestCase):
@@ -65,7 +72,7 @@ class SignInPageTests(SignInTestCase):
     def test_a_wrong_one_does_not_and_says_so(self):
         response = self.sign_in(ADA, WRONG)
         self.assertNotSignedIn(response)
-        self.assertContains(response, DON_T_MATCH)
+        self.assertContains(response, NO_MATCH)
         self.assertNotContains(response, WRONG)
 
     def test_the_form_works_from_a_keyboard_and_a_password_manager(self):
@@ -153,7 +160,7 @@ class SignInPageTests(SignInTestCase):
         self.assertIsNone(self.signed_in_as(device))  # at once
         response = self.sign_in(ADA, RIGHT)
         self.assertNotSignedIn(response)
-        self.assertContains(response, DON_T_MATCH)
+        self.assertContains(response, NO_MATCH)
 
     def test_next_address_must_be_ours(self):
         for elsewhere in (

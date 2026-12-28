@@ -8,35 +8,29 @@ from unittest import mock
 from asgiref.sync import async_to_sync
 from django.contrib.auth.hashers import Argon2PasswordHasher
 from django.db import connection
-from django.test import RequestFactory, override_settings
+from django.test import Client, RequestFactory
 from django.utils import timezone
 
-from bunnyarchives import settings as our_settings
 from core.models import Change
 from core.save import SYSTEM, Actor, Delete, Purge, Refusal, Update, save
 from core.testing import BunnyTestCase, BunnyTransactionTestCase
 from people import failures
 from people.models import FailedSignIn, Person
 from people.sign_in import Locked, set_password, tidy_password, try_password
-from people.tests.helpers import RIGHT, WRONG, counting_hashes, make_person
+from people.tests.helpers import (
+    RIGHT,
+    WRONG,
+    counting_hashes,
+    make_person,
+    ours,
+    weaker,
+)
 
 ADA = "ada@example.org"
 
 
 def attempt(email, password, ip="192.0.2.1"):
     return try_password(RequestFactory().post("/sign-in/", REMOTE_ADDR=ip), email, password)
-
-
-class WeakArgon2(Argon2PasswordHasher):
-    """Argon2id as an older, weaker setting might have left it."""
-
-    time_cost = 1
-    memory_cost = 8
-    parallelism = 1
-
-
-weaker = override_settings(PASSWORD_HASHERS=["people.tests.test_passwords.WeakArgon2"])
-ours = override_settings(PASSWORD_HASHERS=our_settings.PASSWORD_HASHERS)
 
 
 class TryPasswordTests(BunnyTestCase):
@@ -189,20 +183,26 @@ class HashUpgradeTests(BunnyTestCase):
         self.assertIn("m=102400,t=2,p=8", self.stored())
 
 
+def post(email, password):
+    """A whole request to the sign-in page, from a browser of its own."""
+    return Client().post("/sign-in/", {"email": email, "password": password})
+
+
 class AtTheSameMomentTests(BunnyTransactionTestCase):
     def setUp(self):
         self.ada = make_person(ADA)
 
-    def test_many_tries_at_once_get_no_more_than_five_checks(self):
+    def test_many_requests_at_once_get_no_more_than_five_checks(self):
         tries = 20
-        ready, results = threading.Barrier(tries), []
+        ready, answers = threading.Barrier(tries), []
 
         def one():
             try:
                 ready.wait(timeout=30)
-                results.append(attempt(ADA, WRONG))
+                response = post(ADA, WRONG)
+                answers.append((response.status_code, b"15 minutes" in response.content))
             except Exception as error:
-                results.append(type(error))
+                answers.append(type(error))
             finally:
                 connection.close()
 
@@ -223,7 +223,7 @@ class AtTheSameMomentTests(BunnyTransactionTestCase):
             for thread in threads:
                 thread.join(timeout=60)
         self.assertEqual(len(worked_out), 5)
-        self.assertCountEqual(results, [None] * 5 + [Locked] * 15)
+        self.assertCountEqual(answers, [(200, False)] * 5 + [(200, True)] * 15)
 
     def test_others_can_write_while_a_hash_is_being_worked_out(self):
         could_write, threads = [], []
@@ -243,9 +243,9 @@ class AtTheSameMomentTests(BunnyTransactionTestCase):
             could_write.append(done.wait(timeout=5))
 
         with counting_hashes(during=write_from_elsewhere) as worked_out:
-            attempt(ADA, WRONG)
-            attempt("nobody@example.org", WRONG)
-            attempt(ADA, RIGHT)
+            post(ADA, WRONG)
+            post("nobody@example.org", WRONG)
+            self.assertEqual(post(ADA, RIGHT).status_code, 302)
             set_password(self.ada, "a brand new password", by=SYSTEM)
         for thread in threads:
             thread.join(timeout=60)
@@ -256,17 +256,13 @@ class AtTheSameMomentTests(BunnyTransactionTestCase):
     def test_nor_is_it_locked_while_a_hash_is_upgraded(self):
         with weaker:
             set_password(self.ada, RIGHT, by=SYSTEM)
-        locked_at = []
-
-        def note_the_lock():
-            locked_at.append(connection.in_atomic_block)
-
+        in_a_transaction = []
         real = Argon2PasswordHasher.encode
 
         def encode(hasher, password, salt):
-            note_the_lock()
+            in_a_transaction.append(connection.in_atomic_block)
             return real(hasher, password, salt)
 
         with mock.patch.object(Argon2PasswordHasher, "encode", encode):
-            attempt(ADA, RIGHT)
-        self.assertEqual(locked_at, [False])
+            self.assertEqual(post(ADA, RIGHT).status_code, 302)
+        self.assertEqual(in_a_transaction, [False])  # one hash: the upgraded one

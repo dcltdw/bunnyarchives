@@ -10,7 +10,7 @@ from django.views.decorators.http import require_POST
 
 from people.sign_in import Locked, finish_sign_in, try_password
 
-DON_T_MATCH = "That email and password don't match."
+NO_MATCH = "That email and password don't match."
 LOCKED = "Too many wrong tries. Wait 15 minutes, then try again."
 
 
@@ -30,7 +30,7 @@ def sign_in(request):
             if person:
                 finish_sign_in(request, person)
                 return redirect(next_address or reverse("home"))
-            error = DON_T_MATCH
+            error = NO_MATCH
     return render(
         request, "sign_in.html", {"email": email, "error": error, "next": next_address}
     )
