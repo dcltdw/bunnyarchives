@@ -41,17 +41,33 @@ starts a fresh one.
   from one main event laptop that staff reach over local wifi, with
   personal copies limited to comments and closeouts (§18). For statuses
   and check-ins, the most recent action wins even if it syncs late.
+- `docs/requirements/incoming-requirements.md`: the main event laptop
+  (§18). It backs up to a USB stick, syncs by itself, and owns everything
+  about an event until hand-back; an event can be taken back online
+  without it. The live spare, account merging and clock correction are
+  gone. The build order has three steps, and the first real event needs
+  the first two.
 - `docs/requirements/incoming-requirements.md`: accounts, permissions
   and the audit log. "Staff" and "Director" are now defined, powerful
   actions such as banning and deleting accounts have their own tags, and
   a restored account comes back without staff powers. The audit log is
   kept for 3 years by default, never stores passwords, and always records
   the most sensitive actions (§15).
+- `docs/requirements/incoming-requirements.md`: permission rules (§15).
+  Each tag gates only its own action, one table lists what staff can do by
+  default, and holders of root, `TagAdmin` or the medical tag need a second
+  sign-in step. New tags cover reading post-event letters, closing events,
+  entering paper forms and the kitchen. Per-field permissions move to a
+  later phase.
 - `docs/superpowers/specs/2026-12-27-wikis-design.md`: fixes from the
   design review. Player notes open only after a person's first event,
   groups work by invitation, moderators can permanently remove notes, and
   publishers must view a preview before sending. Adds the DokuWiki
   settings, restore steps and tests the design depends on.
+- `docs/requirements/incoming-requirements.md`: registration, waivers and
+  minors (§3, §5, §7). Registration has named states and players can
+  cancel. A waiver lasts until a new version is required, and is void once
+  its account is deleted. Sign-up asks whether someone is under 18.
 - `docs/requirements/incoming-requirements.md`: a new Wikis section (§25)
   states what the staff and player wikis must do, with matching tags
   (`WikiPublisher`, `WikiModerator`), policies (P26 to P29) and accepted
@@ -68,6 +84,11 @@ starts a fresh one.
   corrects wrong section references.
 - `docs/requirements/incoming-requirements.md`: nine default Roles ship
   with bunnyarchives, and a campaign can change them (§15).
+- `docs/requirements/incoming-requirements.md`: uptime, backups and cost
+  are decided (§20). The site opens once the main event laptop works,
+  returns by the end of the next day after a failure, loses at most an
+  hour of work, and costs about $50 a month. Removals are recorded so that
+  a restore can't undo them (§5).
 
 ### Removed
 
