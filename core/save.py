@@ -3,6 +3,10 @@
 `save` writes records, their lines in the change log and the new version of each part in one
 transaction: all of it happens, or none of it. No exception raised here may quote a value,
 because with debugging off its message goes into the server's log.
+
+Changes can arrive late, such as from a laptop. For written content the first edit in wins.
+For statuses, signals, credentials and deleted marks the change made last wins: the one with
+the later `(made_at, id)`. A late one is logged as `superseded` and nothing else happens.
 """
 
 import datetime
@@ -81,8 +85,8 @@ class Purge:
 @dataclass(frozen=True)
 class Saved:
     action_id: uuid.UUID
-    changes: tuple[Change, ...]
-    superseded: tuple[Change, ...]
+    changes: tuple[Change, ...]  # every line written
+    superseded: tuple[Change, ...]  # those of them that arrived late and changed nothing
 
 
 class StaleEdit(Exception):
@@ -139,6 +143,11 @@ def versions(record: Record) -> dict[str, uuid.UUID | None]:
         )
     )
     return {part: found.get(part) for part in record.parts}
+
+
+def _new_change_id():
+    """A change line's ID. It also settles which of two changes made at once is the winner."""
+    return uuid.uuid4()
 
 
 def _marks(deleted, deleted_by_parent):
@@ -233,6 +242,7 @@ class _Action:
                 continue
             _check_allowed(record_type, name, new)
             based_on = None
+            change_id, superseded = _new_change_id(), False
             if part.kind is PartKind.CONTENT:
                 if key not in self.created:
                     if name not in op.based_on:
@@ -248,17 +258,32 @@ class _Action:
                     continue
                 # What is really replaced: this action may already have changed the part.
                 based_on = self.written.get((*key, name), op.based_on.get(name))
-            if name == record_type.parent_field:
+            else:
+                superseded = self.is_late(current, name, change_id)
+            if superseded:
+                attributes[model_field.attname] = old  # what stands
+            elif name == record_type.parent_field:
                 self.check_move(current, new)
-            changed.append((name, model_field.attname, old, new, based_on))
-        if changed:
-            new_values = {attname: new for _, attname, _, new, _ in changed}
+            changed.append((name, model_field.attname, old, new, based_on, change_id, superseded))
+        new_values = {
+            attname: new for _, attname, _, new, _, _, superseded in changed if not superseded
+        }
+        if new_values:
             with writing():
                 record_type.all_objects.filter(pk=current.pk).update(**new_values)
             for attname, value in new_values.items():
                 setattr(current, attname, value)
-            for name, _, old, new, based_on in changed:
-                self.log(current, "update", name, before=old, after=new, based_on=based_on)
+        for name, _, old, new, based_on, change_id, superseded in changed:
+            self.log(
+                current,
+                "update",
+                name,
+                before=old,
+                after=new,
+                based_on=based_on,
+                change_id=change_id,
+                superseded=superseded,
+            )
         self.in_memory.append((op.record, attributes))
 
     def found(self, record):
@@ -267,6 +292,23 @@ class _Action:
         if key not in self.versions:
             self.versions[key] = versions(record)
         return self.versions[key]
+
+    def last_change(self, record, name):
+        """`(made_at, id)` of the change that gave a part, or the mark, its present value."""
+        return (
+            PartVersion.objects.filter(
+                record_kind=record.kind, record_id=record.pk, part=name
+            )
+            .values_list("made_at", "change_id")
+            .first()
+        )
+
+    def is_late(self, record, name, change_id):
+        """Whether what is there now was made after the change this action is making."""
+        if (record.kind, record.pk, name) in self.written:
+            return False  # by this action, whose operations happen in the order given
+        last = self.last_change(record, name)
+        return last is not None and (self.made_at, change_id) < last
 
     def check_move(self, record, parent_id):
         """Refuse to put a record under a new parent where its marks would be wrong."""
@@ -293,8 +335,8 @@ class _Action:
         record = self.stored(op.record)
         self.marks[(record.kind, record.pk)] = (record.deleted, record.deleted_by_parent)
         if not record.deleted:
-            self.mark(record, deleted=True, own=True)
-            self.cascade(record, deleted=True)
+            if self.mark(record, deleted=True, own=True):
+                self.cascade(record, deleted=True)
         elif record.deleted_by_parent:  # now it is deleted in its own right too
             self.mark(record, deleted=True, own=True)
 
@@ -303,17 +345,20 @@ class _Action:
         self.marks[(record.kind, record.pk)] = (record.deleted, record.deleted_by_parent)
         if not record.deleted:
             return
+        change_id = _new_change_id()
         parent_id = None
         if record.parent_field is not None:
             link = type(record)._meta.get_field(record.parent_field)
             parent_id = getattr(record, link.attname)
-        if parent := _deleted_parent(type(record), parent_id):
+        parent = _deleted_parent(type(record), parent_id)
+        # A late one changes nothing, so there is nothing to refuse: it is only logged.
+        if parent and not self.is_late(record, "", change_id):
             raise Refusal(
                 f"This can't be restored, because the {parent} it belongs to is still deleted. "
                 "Restore that one first."
             )
-        self.mark(record, deleted=False, own=True)
-        self.cascade(record, deleted=False)
+        if self.mark(record, deleted=False, own=True, change_id=change_id):
+            self.cascade(record, deleted=False)
 
     def purge(self, op):
         record = self.stored(op.record)
@@ -331,7 +376,11 @@ class _Action:
                 record_type.all_objects.filter(pk=record.pk).update(**attributes)
         # Logged even if already empty: the new version shuts out an edit that began before.
         for name in names:
-            self.log(record, "purge", name)
+            # A purge applies however late it is. Its version keeps the later time, so that a
+            # change made before what it removed can't come in afterwards.
+            last = self.last_change(record, name)
+            version_made_at = max(self.made_at, last[0]) if last else self.made_at
+            self.log(record, "purge", name, version_made_at=version_made_at)
         self.in_memory.append((op.record, attributes))
 
     def cascade(self, parent, *, deleted):
@@ -349,25 +398,48 @@ class _Action:
                 self.mark(child, deleted=deleted, by_parent=deleted)
                 self.cascade(child, deleted=deleted)
 
-    def mark(self, record, *, deleted, by_parent=False, own=False):
-        """Set a record's deleted marks, and log it.
+    def mark(self, record, *, deleted, by_parent=False, own=False, change_id=None):
+        """Set a record's deleted marks, and log it. False if it came too late to count.
 
-        `own` says that someone deleted or restored this record itself, rather than its
-        parent: that is what later changes to its mark are compared with.
+        `own` says that someone deleted or restored this record itself. Only that is
+        compared by when it was made: what goes along with a parent follows the parent.
         """
+        change_id = change_id or _new_change_id()
+        superseded = own and self.is_late(record, "", change_id)
         before = _marks(record.deleted, record.deleted_by_parent)
         after = _marks(deleted, by_parent)
-        with writing():
-            type(record).all_objects.filter(pk=record.pk).update(**after)
-        record.deleted, record.deleted_by_parent = deleted, by_parent
-        self.marks[(record.kind, record.pk)] = (deleted, by_parent)
-        op = "delete" if deleted else "restore"
-        self.log(record, op, "", before=before, after=after, own_mark=own)
+        if not superseded:
+            with writing():
+                type(record).all_objects.filter(pk=record.pk).update(**after)
+            record.deleted, record.deleted_by_parent = deleted, by_parent
+            self.marks[(record.kind, record.pk)] = (deleted, by_parent)
+        self.log(
+            record,
+            "delete" if deleted else "restore",
+            "",
+            before=before,
+            after=after,
+            own_mark=own,
+            change_id=change_id,
+            superseded=superseded,
+        )
+        return not superseded
 
     def log(
-        self, record, op, name, *, before=None, after=None, based_on=None, own_mark=False
+        self,
+        record,
+        op,
+        name,
+        *,
+        before=None,
+        after=None,
+        based_on=None,
+        own_mark=False,
+        change_id=None,
+        superseded=False,
+        version_made_at=None,
     ):
-        """Add a line to the change log and make it the version of what it changed.
+        """Add a line to the change log and, unless it is superseded, make it the version.
 
         With no `name` the line is about the record itself, and `before` and `after` are its
         deleted marks, if it changes them.
@@ -381,6 +453,7 @@ class _Action:
                 model_field = record_type._meta.get_field(name)
                 before, after = to_log(model_field, before), to_log(model_field, after)
         change = Change(
+            id=change_id or _new_change_id(),
             action_id=self.id,
             actor_id=self.by.person_id,
             root_mode=self.by.root_mode,
@@ -397,16 +470,17 @@ class _Action:
             after=after,
             medical=part is not None and part.medical,
             always_logged=self.by.root_mode or record_type.always_logged,
+            superseded=superseded,
         )
         with writing():
             Change.objects.bulk_create([change])
-            if name or own_mark:
+            if (name or own_mark) and not superseded:
                 version = PartVersion(
                     record_kind=record_type.kind,
                     record_id=record.pk,
                     part=name,
                     change_id=change.id,
-                    made_at=self.made_at,
+                    made_at=version_made_at or self.made_at,
                 )
                 PartVersion.objects.bulk_create(
                     [version],
@@ -421,8 +495,11 @@ class _Action:
 def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
     """Do all of `ops`, and log them, as one action.
 
-    Raises StaleEdit if written content changed since it was read, Refusal if a rule says
-    no, and ValueError for a value or field that can't be saved. Nothing is written then.
+    `made_at` is when the change was made, if that was not just now.
+
+    Raises StaleEdit if written content changed, or its record was deleted, since it was
+    read; Refusal if a rule says no; and ValueError for a value or field that can't be
+    saved. Nothing is written then.
     """
     if not isinstance(by, Actor):
         raise TypeError("save() needs to be told who is saving: by=Actor(...).")
@@ -478,4 +555,5 @@ def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
     for op in ops:  # last, as a later operation may have marked an earlier one's record
         if marks := action.marks.get((type(op.record).kind, op.record.pk)):
             op.record.deleted, op.record.deleted_by_parent = marks
-    return Saved(action.id, tuple(action.changes), ())
+    superseded = tuple(change for change in action.changes if change.superseded)
+    return Saved(action.id, tuple(action.changes), superseded)
