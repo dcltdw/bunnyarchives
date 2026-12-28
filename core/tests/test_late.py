@@ -7,14 +7,26 @@ import uuid
 from unittest import mock
 
 from core import save as saving
-from core.models import Change
-from core.save import SYSTEM, Create, Delete, Purge, Restore, Update, save, versions
+from core.models import Change, PartVersion
+from core.save import (
+    SYSTEM,
+    Create,
+    Delete,
+    Purge,
+    Refusal,
+    Restore,
+    Update,
+    save,
+    versions,
+)
 from core.tests.models import Folder, Note, Page
 from core.tests.test_delete import BY_PARENT, DELETED, LIVE, FamilyTestCase
 from core.tests.test_save import SaveTestCase, ada, bea
 
-ten_oclock = datetime.datetime(2027, 1, 2, 10, 0, tzinfo=datetime.UTC)
+ten_oclock = datetime.datetime(2025, 1, 2, 10, 0, tzinfo=datetime.UTC)
+five_past = ten_oclock + datetime.timedelta(minutes=5)
 ten_past = ten_oclock + datetime.timedelta(minutes=10)
+twenty_past = ten_oclock + datetime.timedelta(minutes=20)
 nine_oclock = ten_oclock - datetime.timedelta(hours=1)
 half_past_nine = ten_oclock - datetime.timedelta(minutes=30)
 eight_oclock = ten_oclock - datetime.timedelta(hours=2)
@@ -150,6 +162,8 @@ class LateDeleteTests(FamilyTestCase):
         done = save(Delete(self.child_a), by=bea, made_at=ten_oclock)
         self.assertEqual(done.superseded, ())
         save(Restore(self.parent), by=ada)
+        self.assertEqual(self.marks(self.parent), LIVE)
+        self.assertEqual(self.marks(self.child_b), LIVE)
         self.assertEqual(self.marks(self.child_a), DELETED)
 
     def test_a_late_separate_delete_loses_to_a_newer_restore_of_that_child(self):
@@ -169,6 +183,38 @@ class LateDeleteTests(FamilyTestCase):
         done = save(Restore(self.child_a), by=bea, made_at=nine_oclock)  # not refused
         self.assertEqual((len(done.changes), len(done.superseded)), (1, 1))
         self.assertEqual(self.marks(self.child_a), BY_PARENT)
+
+    def ends_deleted(self, *arrivals):
+        """Do (operation, when it was made), in the order they arrive, to a new folder."""
+        folder = Folder()
+        save(Create(folder), by=ada, made_at=eight_oclock)
+        for op, made_at in arrivals:
+            save(op(folder), by=ada, made_at=made_at)
+        return self.stored(folder).deleted
+
+    def test_a_repeated_delete_counts_however_the_restore_between_arrives(self):
+        first, between, again = (Delete, ten_oclock), (Restore, ten_past), (Delete, twenty_past)
+        self.assertTrue(self.ends_deleted(first, between, again))  # in the order made
+        self.assertTrue(self.ends_deleted(first, again, between))  # the restore is late
+        self.assertTrue(self.ends_deleted(again, first, between))
+
+    def test_a_repeated_restore_counts_however_the_delete_between_arrives(self):
+        deleted = (Delete, nine_oclock)
+        first, between, again = (Restore, ten_oclock), (Delete, ten_past), (Restore, twenty_past)
+        self.assertFalse(self.ends_deleted(deleted, first, between, again))
+        self.assertFalse(self.ends_deleted(deleted, first, again, between))
+
+    def test_restoring_a_record_never_deleted_outlasts_an_older_delete(self):
+        self.assertFalse(self.ends_deleted((Restore, ten_past), (Delete, ten_oclock)))
+
+    def test_an_older_repeat_is_logged_as_late_and_moves_nothing(self):
+        save(Delete(self.parent), by=ada, made_at=ten_past)
+        version = PartVersion.objects.get(record_id=self.parent.pk, part="")
+        done = save(Delete(self.parent), by=bea, made_at=ten_oclock)
+        self.assertEqual((len(done.changes), len(done.superseded)), (1, 1))
+        self.assertEqual(
+            PartVersion.objects.get(record_id=self.parent.pk, part="").change_id, version.change_id
+        )
 
     def test_delete_and_restore_at_the_same_moment_end_the_same_either_way(self):
         def arrive(first, second, numbers):
@@ -190,6 +236,49 @@ class LateDeleteTests(FamilyTestCase):
         with change_ids(*range(20, 10, -1)):
             done = save(Delete(self.parent), Restore(self.parent), by=ada, made_at=ten_oclock)
         self.assertEqual((self.all_marks(), done.superseded), ([LIVE] * 5, ()))
+
+
+class FutureDateTests(LateTestCase):
+    """A change dated ahead would beat everything after it, so it is refused."""
+
+    NOW = datetime.datetime(2025, 6, 1, 12, 0, tzinfo=datetime.UTC)
+    LIMIT = datetime.timedelta(seconds=30)  # as a laptop's clock is checked at hand-over
+
+    def setUp(self):
+        self.enterContext(mock.patch.object(saving.timezone, "now", return_value=self.NOW))
+
+    def everything(self):
+        return [
+            list(model._base_manager.order_by("pk").values())
+            for model in (Note, Change, PartVersion)
+        ]
+
+    def operations(self):
+        """A create, a state change, a credential change and a delete, each on its own note."""
+        yield "create", Create(Note(title="s3cret title"))
+        yield "state", Update(self.note(), {"status": "s3cret status"})
+        yield "credential", Update(self.note(), {"secret": "s3cret"})
+        yield "delete", Delete(self.note())
+
+    def test_just_inside_the_limit_is_accepted(self):
+        for name, op in self.operations():
+            with self.subTest(name):
+                done = save(op, by=ada, made_at=self.NOW + self.LIMIT)
+                self.assertTrue(done.changes)
+                self.assertEqual(done.superseded, ())
+
+    def test_just_outside_the_limit_is_refused_and_writes_nothing(self):
+        too_far = self.NOW + self.LIMIT + datetime.timedelta(microseconds=1)
+        for name, op in self.operations():
+            with self.subTest(name):
+                before = self.everything()
+                with self.assertRaisesMessage(Refusal, "in the future") as e:
+                    save(op, by=ada, made_at=too_far)
+                self.assertNotIn("s3cret", str(e.exception))
+                self.assertEqual(self.everything(), before)
+                self.assertFalse(op.record.deleted)
+                if name == "create":
+                    self.assertTrue(op.record._state.adding)
 
 
 class LatePurgeTests(LateTestCase):
@@ -219,3 +308,24 @@ class LatePurgeTests(LateTestCase):
             made_at=ten_oclock + datetime.timedelta(minutes=5),
         )
         self.assertEqual((self.stored(note).status, len(done.superseded)), ("new", 1))
+
+    def test_a_version_never_moves_back_in_time(self):
+        note = self.note()
+        save(Update(note, {"status": "private"}), by=ada, made_at=ten_past)
+        save(
+            Purge(note, ("status",)), Update(note, {"status": "x"}), by=ada, made_at=ten_oclock
+        )
+        self.assertEqual(self.stored(note).status, "x")  # in the order given
+        self.assertEqual(self.version_time(note, "status"), ten_past)
+        done = save(Update(note, {"status": "between"}), by=bea, made_at=five_past)
+        self.assertEqual((self.stored(note).status, len(done.superseded)), ("x", 1))
+
+    def test_written_content_does_not_move_its_version_back_either(self):
+        note = self.note()
+        save(Update(note, {"title": "B"}, versions(note)), by=ada, made_at=ten_past)
+        save(Update(note, {"title": "C"}, versions(note)), by=bea, made_at=ten_oclock)
+        self.assertEqual(self.stored(note).title, "C")  # first in wins, whenever it was made
+        self.assertEqual(self.version_time(note, "title"), ten_past)
+
+    def version_time(self, note, part):
+        return PartVersion.objects.get(record_id=note.pk, part=part).made_at

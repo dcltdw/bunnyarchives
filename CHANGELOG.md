@@ -46,7 +46,8 @@ starts a fresh one.
   belongs to it, so it can be restored; anything deleted separately stays
   deleted. Purging empties chosen fields, such as personal details, and the
   log records only which ones. When changes arrive out of order, the status or
-  deletion made last wins, and the late one is still logged.
+  deletion made last wins, and the late one is still logged. A change dated more
+  than 30 seconds in the future is refused.
 
 ### Changed
 

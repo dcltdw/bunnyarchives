@@ -7,6 +7,8 @@ because with debugging off its message goes into the server's log.
 Changes can arrive late, such as from a laptop. For written content the first edit in wins.
 For statuses, signals, credentials and deleted marks the change made last wins: the one with
 the later `(made_at, id)`. A late one is logged as `superseded` and nothing else happens.
+Times aren't corrected, so a change dated ahead of this machine's clock by more than
+`MAX_CLOCK_AHEAD` is refused: it would beat everything made after it.
 """
 
 import datetime
@@ -46,6 +48,10 @@ class Actor:
 
 
 SYSTEM = Actor(None)  # the program itself
+
+# How far ahead of this machine's clock a change may be dated. The design allows a laptop's
+# clock to be this far off the server's at hand-over.
+MAX_CLOCK_AHEAD = datetime.timedelta(seconds=30)
 
 
 @dataclass(frozen=True)
@@ -335,16 +341,17 @@ class _Action:
     def delete(self, op):
         record = self.stored(op.record)
         self.marks[(record.kind, record.pk)] = (record.deleted, record.deleted_by_parent)
-        if not record.deleted:
-            if self.mark(record, deleted=True, own=True):
-                self.cascade(record, deleted=True)
-        elif record.deleted_by_parent:  # now it is deleted in its own right too
-            self.mark(record, deleted=True, own=True)
+        was_live = not record.deleted
+        # Marked even if deleted already. If along with its parent, it is now deleted in its
+        # own right too. If in its own right, this is logged so an older restore can't undo it.
+        if self.mark(record, deleted=True, own=True) and was_live:
+            self.cascade(record, deleted=True)
 
     def restore(self, op):
         record = self.stored(op.record)
         self.marks[(record.kind, record.pk)] = (record.deleted, record.deleted_by_parent)
-        if not record.deleted:
+        if not record.deleted:  # logged all the same, so an older delete can't undo it
+            self.mark(record, deleted=False, own=True)
             return
         change_id = _new_change_id()
         parent_id = None
@@ -375,13 +382,10 @@ class _Action:
         if attributes:
             with writing():
                 record_type.all_objects.filter(pk=record.pk).update(**attributes)
-        # Logged even if already empty: the new version shuts out an edit that began before.
+        # A purge applies however late it is. It is logged even if the part is already empty:
+        # the new version shuts out an edit that began before.
         for name in names:
-            # A purge applies however late it is. Its version keeps the later time, so that a
-            # change made before what it removed can't come in afterwards.
-            last = self.last_change(record, name)
-            version_made_at = max(self.made_at, last[0]) if last else self.made_at
-            self.log(record, "purge", name, version_made_at=version_made_at)
+            self.log(record, "purge", name)
         self.in_memory.append((op.record, attributes))
 
     def cascade(self, parent, *, deleted):
@@ -438,7 +442,6 @@ class _Action:
         own_mark=False,
         change_id=None,
         superseded=False,
-        version_made_at=None,
     ):
         """Add a line to the change log and, unless it is superseded, make it the version.
 
@@ -476,12 +479,15 @@ class _Action:
         with writing():
             Change.objects.bulk_create([change])
             if (name or own_mark) and not superseded:
+                # A version's time never moves back, or a change made in between would get
+                # in. It would after a late purge, and what follows one in the same action.
+                last = self.last_change(record, name)
                 version = PartVersion(
                     record_kind=record_type.kind,
                     record_id=record.pk,
                     part=name,
                     change_id=change.id,
-                    made_at=version_made_at or self.made_at,
+                    made_at=max(self.made_at, last[0]) if last else self.made_at,
                 )
                 PartVersion.objects.bulk_create(
                     [version],
@@ -499,7 +505,7 @@ def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
     `made_at` is when the change was made, if that was not just now.
 
     Raises StaleEdit if written content changed, or its record was deleted, since it was
-    read; Refusal if a rule says no; and ValueError for a value or field that can't be
+    read; Refusal if a rule says no, such as to a `made_at` in the future; and ValueError for a value or field that can't be
     saved. Nothing is written then.
     """
     if not isinstance(by, Actor):
@@ -527,6 +533,11 @@ def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
         made_at = received_at
     elif timezone.is_naive(made_at):
         raise ValueError("made_at needs a time zone.")
+    elif made_at - received_at > MAX_CLOCK_AHEAD:
+        raise Refusal(
+            "This change is dated in the future, so it wasn't saved. Check the clock on the "
+            "computer it was made on, then try again."
+        )
     action = _Action(by, made_at.astimezone(datetime.UTC), received_at)
     with transaction.atomic():
         for op in ops:

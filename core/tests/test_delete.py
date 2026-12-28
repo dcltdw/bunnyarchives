@@ -8,7 +8,7 @@ from django.db import models
 from django.test.utils import isolate_apps
 
 from core import save as saving
-from core.models import Change
+from core.models import Change, PartVersion
 from core.records import Part, PartKind, Record
 from core.save import (
     SYSTEM,
@@ -128,12 +128,26 @@ class DeleteTests(FamilyTestCase):
         save(Delete(self.parent), by=ada)
         self.assertEqual(versions(self.parent), before)
 
-    def test_deleting_again_or_restoring_a_live_record_changes_nothing(self):
+    def assert_only_logged(self, done, op, marks):
+        """One line, saying the marks stayed as they were, and now the mark's version."""
+        (line,) = done.changes  # nothing under the record was touched
+        held = dict(zip(("deleted", "deleted_by_parent"), marks))
+        stored = Change.objects.filter(id=line.id).get()
+        self.assertEqual(
+            (stored.op, stored.record_id, stored.before, stored.after, stored.superseded),
+            (op, self.parent.id, held, held, False),
+        )
+        version = PartVersion.objects.get(record_id=self.parent.pk, part="")
+        self.assertEqual(version.change_id, line.id)
+
+    def test_deleting_again_or_restoring_a_live_record_is_only_logged(self):
         stale = self.stored(self.parent)
-        self.assertEqual(save(Restore(self.parent), by=ada).changes, ())
+        self.assert_only_logged(save(Restore(self.parent), by=ada), "restore", LIVE)
+        self.assertEqual(self.all_marks(), [LIVE] * 5)
         save(Delete(self.parent), by=ada)
-        self.assertEqual(save(Delete(stale), by=ada).changes, ())
+        self.assert_only_logged(save(Delete(stale), by=ada), "delete", DELETED)
         self.assertEqual((stale.deleted, stale.deleted_by_parent), DELETED)  # and now says so
+        self.assertEqual(self.all_marks(), [DELETED] + [BY_PARENT] * 4)
         save(Restore(self.parent), by=ada)
         self.assertEqual(self.all_marks(), [LIVE] * 5)
 
@@ -161,7 +175,7 @@ class DeleteTests(FamilyTestCase):
 class SeveralAtOnceTests(FamilyTestCase):
     def test_a_child_and_its_parent_deleted_together_in_either_order(self):
         save(Delete(self.child_a), Delete(self.parent), by=ada)
-        save(Delete(self.parent), by=ada)  # nothing to do
+        save(Delete(self.parent), by=ada)  # already so
         self.assertEqual(self.marks(self.child_a), DELETED)
         save(Restore(self.parent), Restore(self.child_a), by=ada)
         self.assertEqual(self.all_marks(), [LIVE] * 5)
