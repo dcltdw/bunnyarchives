@@ -153,6 +153,13 @@ Architecture is out of scope. This document tracks discovered requirements as th
 - **Deleted content is excluded from offline copies** (§18).
 - **Derived content outlives its source.** Where staff have derived material from something later deleted — e.g. plot notes written from a PEL (§17) — the derived material is staff-owned and **persists**. **A provenance line replaces the deleted source**, which holders of `Read Deleted Content` can reveal via the same per-page toggle.
 
+### Removals and Backups
+
+- **Restoring from a backup must not bring back anything that was removed.** Otherwise a restore could let a banned person back in.
+- **These are repeated after any restore, before the site reopens**: deletions, purges of personal data, bans, removals of tags and Roles, removals from wiki groups, and, on the wikis, take-downs, moderator removals and updates to published pages (§25).
+- **They are therefore recorded separately from the database**, at the moment they happen, and copied to where the backups are kept. The record says what was removed, but doesn't hold the removed content.
+- **Erased personal data stays in backups until they expire, up to 30 days later** (§20). The delete-account screen says so.
+
 ### Bans
 
 - **Seeing bans needs `BanViewer`†. Setting and lifting them needs `BanManager`†.** The two cover different things, so one person can hold both.
@@ -459,6 +466,7 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 ## 16. Reports (Staff)
 
 - Pre-event: registered list; registered-and-unpaid list; door-payment-planned list; **registered players with no Active PC**; **skill-count report**: for each skill, how many Active PCs of registered players have it (e.g., of the 10 characters registered for the next event, how many have Deception?). All report visibility is policy/tag-gated.
+- **Printable door list**: everyone registered, whether they have paid, and whether their waiver is on file. It is printed before every event, in case check-in has to run on paper (§20).
 - Payments: **vouched card payments not yet confirmed** (§8).
 - Encounter reports: all encounters for the event (one per page, **assume PDF output**, multi-page encounters supported); all summaries; summaries filtered by assigned staff member.
 - Live-event dashboard: current time, what's running, what's on-deck, who's running what, who's on-deck for what. Plus the **staff-status dashboard** (§11).
@@ -634,30 +642,57 @@ Later phase: syncing personal copies directly with each other, with no main lapt
 - **In-game Items are not tracked at closeout** — definitions only, never stock.
 - **Inventory editing is gated by a dedicated `InventoryEditor`†** tag.
 
-## 20. Disaster Recovery, Uptime & Cost *(parked — captured, not yet examined)*
+## 20. Uptime, Backups & Cost
 
-> Raw thought, recorded verbatim in substance; nothing here is decided. The sizing guesses below are **hypotheses to test**, not requirements. The requirements-shaped questions underneath them are the parts to actually resolve.
+Bunnyarchives must run on what a small volunteer team can afford and look after.
 
-**Initial hypothesis (unvalidated)**
-- A small single instance (e.g. AWS nano-class) is likely sufficient for steady state.
-- Estimated peak: **~100 simultaneous connections, each pulling on the order of hundreds of KB.**
-- Ability to **scale out behind a load balancer** is desirable — not for steady state, but so a peak can be absorbed quickly.
-- Hosting on a major cloud would supply baseline availability; **open question is what that costs.**
+### Who Runs It
 
-**Questions to resolve**
-- **Load shape, not just load size.** With ~4 events/year (§2), utilization is extremely spiky: near-idle most of the year, with sharp peaks at registration open, at check-in (§9), and at PEL submission (§10). Is the cost model better served by always-on small, or by something that scales to near-zero between events?
-- **What uptime is actually required, and when?** Availability likely matters far more during an event than between events. Is there a single SLO, or a "game-day" tier and an "off-season" tier?
-- **Recovery objectives.** How much data loss is tolerable (RPO), and how fast must service return (RTO)? These plausibly differ by data class: a lost PEL is annoying, a lost payment record is not.
-- **Backup scope and restore rehearsal.** What's backed up, how often, retained how long, and has a restore ever been tested? (Still open.)
-- **Purge replay is required (resolves R8)**: after any restore from backup, **deletions, PII purges, bans, removals of tags and Roles, removals from wiki groups, wiki take-downs and moderator removals (§25) made since the snapshot must be re-applied before the system returns to service.** Otherwise a restore would let a banned person back in. Consequence: **the ledger of these changes must survive the restore** — it cannot live solely inside the database being overwritten. Mechanism is design's problem; the requirement is stated here.
-- **Cost ceiling and who pays.** A volunteer-run LARP has a real budget limit; that limit is a requirement and should be written down as a number.
-- **Third-party dependencies.** Payment processing (§8) and email notifications (cross-cutting principles) are external services with their own availability. What's the behavior when they're down mid-event?
-- **Who operates this?** Ongoing patching, monitoring, and incident response require a human. Identifying that role (and its bus factor) is a requirement, not an implementation detail.
+- **One technical volunteer and a stand-in.** Anything that needs more skill than that is a reason to simplify.
+- **Both can reach everything needed to run or rebuild the site**: the hosting account, the backups, the written instructions, and the keys and passwords.
+- **Both are told automatically** when the site goes down or a backup fails.
+- **Every account that runs the site needs a second sign-in step.** This covers hosting, the web address, email sending and the payment company. It applies to everyone who can sign in to one, Director or not.
 
-**Cross-references**
-- **§18 (offline support) is already a partial DR strategy.** Much of the event-critical surface is required to work offline, which meaningfully lowers the cost of an outage *during* an event — but not the cost of losing data.
-- **§11 at-the-door registration explicitly has no offline path**; the accepted outage fallback is **paper at the door** — staff record registrations on paper and enter them when connectivity returns. Attendance marking still works offline for everyone the main event laptop knows (§9, §18). Everyone else is checked in on the same paper form (§11), and both records are entered later. **A seam is kept for a future offline door-registration queue** (see deferred list).
-- **On-site-now tracking is deliberately out of scope**: who is physically present right now, departures, per-day presence — none of it is modeled; attendance is event-level only (§9). Parked here because this is the emergency-roster question (fire marshal, missing-person); revisit only if an ops review demands it.
+### Opening the Site
+
+- **The site opens to real players only when the main event laptop works (§18) and a restore from backup has been tested.** Until then it holds made-up data only.
+- **It opens at least four weeks before the first event that uses it.** The weeks before an event are the busiest, with staff writing and players reading.
+
+### Uptime
+
+- **The site is up all year**, except for planned maintenance. Maintenance is announced, and never falls in the three days before an event or during one.
+- **After an unexpected failure, it is back by the end of the next day.** Nobody has to be on call for most of the year.
+- **In the three days before an event, the volunteer or the stand-in is reachable**, because hand-over (§18) and printing happen then. One of them checks that the site is healthy before the hand-over.
+- **An event that has been handed over carries on without the site** (§18). Walk-ons use the paper form (§11).
+- **An event that has not been handed over runs on paper** if the site or the internet fails. The door list (§16) and the medical sheet (§5) are therefore printed before every event.
+- **If the hosting company itself has a major outage, wait first.** Move the site to the backup region only if the outage looks likely to last past the end of the next day, or if an event is within three days. Moving can lose up to an hour of work.
+
+### Backups & Restoring
+
+- **At most one hour of work can be lost.** Backups run every hour and store only what changed, with a full copy once a day.
+- **They cover everything needed to rebuild the site**: the database, uploaded files such as signed waivers, the server's settings, and both wikis (§25).
+- **Backups are kept for 30 days, then deleted.** Nobody can change or delete one before then, so a mistake or a break-in can't destroy them.
+- **They are encrypted and stored in a different region from the server.** The same hosting account may hold both (R16).
+- **Keys and passwords are kept apart from the backups and from the server.** Without them a backup can't be opened.
+- **Rebuilding the site follows written steps and a setup script.** Anything that needs approval in advance, such as sending email from the backup region, is arranged beforehand.
+- **The stand-in practises a full restore once a year**, in the backup region, using only the written steps. The first practice happens before the site opens.
+- **After any restore, removals are repeated before the site reopens** (§5). The main event laptop also sends its changes again, in case some were lost. Syncing twice is safe (§18).
+
+### Size & Cost
+
+- **The target is about $50 a month, and the limit is $100.** Staying near the target is a priority. Card fees are separate, because they come out of each payment.
+- **The campaign pays**, not a volunteer's own card. **At least two people have access to the hosting account.**
+- **One small server, always on, runs everything.** The database is on it too.
+- **Before the site opens, it is tested with 100 people reading and saving at once.** That number is an estimate of the busiest moment. If the server is too slow, use a bigger one, within the limit. Adding extra servers at busy times is not needed.
+
+### When Payments or Email Are Down
+
+- **Payments:** people can still register. They are marked unpaid, and pay when the payment company is back. At the door, staff take another kind of payment or check the person in as unpaid.
+- **Email:** nothing else stops working. Messages wait and are sent later, and staff can see which ones are waiting. Someone who has forgotten their password can be given a temporary one in person (§15).
+
+### Not Tracked: Who Is on Site
+
+- **Who is physically present right now is deliberately out of scope**, as are departures and presence on each day. Attendance is recorded for the event only (§9). This is the emergency-roster question (fire marshal, missing person); revisit it only if a safety review asks for it.
 
 ## 21. Meals
 
@@ -875,12 +910,13 @@ Consolidated register of risks that have been surfaced and **deliberately accept
 | R13 | **Changing P28 from *secret* to *public* makes every unmarked secret on the staff wiki publishable at once.** Nothing forces pages to be reviewed again. | §25 | Accepted. The preview still shows what each publish would send. |
 | R14 | **A card payment recorded at the door may not have gone through.** The record rests on what the staff member saw. | §8 | Accepted. It is marked *vouched*, and staff follow up. |
 | R15 | **Published PDFs can hold hidden details**, such as the author's name. bunnyarchives doesn't check or remove them. | §25 | Accepted. Checking a PDF is the publisher's responsibility, and the preview says so. |
+| R16 | **Losing the whole hosting account would lose the site and its backups together**, because one account may hold both. | §20 | Accepted. Backups can't be deleted early, the account needs a second sign-in step, and at least two people have access. |
 
 **Nominated — not yet confirmed as accepted**
 
 | # | Risk | Context |
 |---|---|---|
-| R8 | ~~Backup retention may resurrect hard-deleted PII~~ **RESOLVED**: purge replay required after any restore; the ledger of changes survives the restore (§20). | §5, §20 |
+| R8 | ~~Backup retention may resurrect hard-deleted PII~~ **RESOLVED**: removals are recorded separately and repeated after any restore (§5). Backups expire after 30 days (§20). | §5, §20 |
 | R11 | ~~Refusal emails carry edit content outside the permission system~~ **RESOLVED**: notice-plus-link only; diff viewed in-app (§12). | §12, §18 |
 | R9 | ~~Undelete after PII purge restores an identity-less stub~~ **RESOLVED**: post-purge undelete re-attaches an email and runs Forgot Password (§5). | §5 |
 
@@ -907,7 +943,6 @@ Everything not listed as deferred below is in 1.0. This is the order to build it
 
 Questions that still need a decision.
 
-- **Operations/DR/uptime/cost sizing (§20)** — captured, deliberately unexamined for now.
 - **How registration status is captured** (§3).
 - **Policy defaults still marked *unstated*** (§22): maximum root tag count (P14) and skill category vocabulary (P20).
 - **Tag names still marked †** (§15): suggested, to be finalized on creation.

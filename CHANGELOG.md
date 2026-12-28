@@ -69,6 +69,11 @@ starts a fresh one.
   corrects wrong section references.
 - `docs/requirements/incoming-requirements.md`: nine default Roles ship
   with bunnyarchives, and a campaign can change them (§15).
+- `docs/requirements/incoming-requirements.md`: uptime, backups and cost
+  are decided (§20). The site opens once the main event laptop works,
+  returns by the end of the next day after a failure, loses at most an
+  hour of work, and costs about $50 a month. Removals are recorded so that
+  a restore can't undo them (§5).
 
 ### Removed
 
