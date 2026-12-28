@@ -58,6 +58,11 @@ class StylesheetTests(SimpleTestCase):
         head = self.client.head("/static/site.css")
         self.assertEqual((head.status_code, self.body(head)), (200, b""))
 
+    def test_part_of_the_file_can_be_asked_for(self):
+        whole = self.body(self.client.get("/static/site.css"))
+        part = self.client.get("/static/site.css", headers={"Range": "bytes=3-9"})
+        self.assertEqual((part.status_code, self.body(part)), (206, whole[3:10]))
+
     async def test_stylesheet_is_sent_without_warnings(self):
         # As uvicorn runs it. Django warns when it has to adapt a file that streams.
         scope = {
