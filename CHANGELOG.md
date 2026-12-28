@@ -72,6 +72,11 @@ starts a fresh one.
   states what the staff and player wikis must do, with matching tags
   (`WikiPublisher`, `WikiModerator`), policies (P26 to P29) and accepted
   risks (R13, R15).
+- `docs/requirements/incoming-requirements.md`: the door and check-in.
+  Letters can be planned before an event and handed over at check-in, the
+  person who issues one can undo it, and a vouched payment is confirmed by
+  someone else. Door staff check paper forms against the ban list and
+  report severe allergies at once (§4, §8, §9, §11).
 - `docs/requirements/incoming-requirements.md`: events, payments and
   corrections. Each showing of an activity has its own start time and
   status, statuses are Scheduled, Called, Started, Finished and Deferred,

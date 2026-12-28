@@ -114,14 +114,15 @@ A registration is always in one of these states:
 - **Issuance targets a Character, not a Person.** A player whose character retires no longer has access to that character's documents through a new character. Retrieval is character-scoped.
 - **Recipients are not visible to each other.** A player cannot learn who else received the same document.
 - Issued at check-in (letters, rumors, other materials) by staff with `DocumentIssuer`†; retrievable by players at will after the fact.
+- **Staff can plan an issuance beforehand**: this document, for this character, at this event. **Check-in shows what is planned for each character, and turns each one into an Issuance when it is handed over.** A planned issuance is not visible to the player.
 - **A handout recorded offline carries the exact text handed out** (§18). If the document has changed online since then, staff are shown the mismatch and nothing is issued automatically.
 - **Documents aren't limited to check-in**: additional documents may be issued over the course of an event, and optionally between events as well.
 - **For all documents, regardless of when/how issued, retrieval by the player should be easy** — a single consistent place/mechanism, not split by delivery timing.
 - **Documents follow the content lifecycle (§23)** — Draft → Working → Committed → **Issued**. Issued is the player-visible state; only Documents reach it.
 - **Documents are permanent once issued — cannot be revoked, *except* by explicit staff deletion** (see below). There is no player-facing revocation and no expiry.
-- **Deletion (§5 soft-delete model) applies at two levels, with distinct meanings, both gated by a document-deletion tag:**
-  - **Delete an Issuance** — fixes a mis-issuance to one character. That character loses access; other recipients are unaffected.
-  - **Delete the Document** — removes it from every character who received it, in one action.
+- **Deletion (§5 soft-delete model) applies at two levels, with distinct meanings and different tags:**
+  - **Delete an Issuance** — fixes a mis-issuance to one character. **It needs `DocumentIssuer`†, the same tag as issuing**, so whoever is at the door can undo a wrong hand-out. That character loses access; other recipients are unaffected.
+  - **Delete the Document** (`DocumentDeleter`†) — removes it from every character who received it, in one action.
   - **Hiding it from the player is the intended effect.** This is deliberate and is the one sanctioned form of revocation.
 - However, a new document **may supersede** an old one; system must handle this gracefully (supersession, not deletion — see Terminology).
   - **Supersession obscures previous versions from players.** Staff can still reach them, but not casually — e.g., a confirmation dialog, a SUPERSEDED watermark, or other high-visibility markings.
@@ -208,8 +209,8 @@ A registration is always in one of these states:
 
 - Players start with **zero characters** (base case) — zero Active is valid at any time.
 - **Maximum of 1 Active PC per player** (kind = PC only; NPCs exempt, see below).
-- **PCs require staff approval** (`CharacterApprover`†) — a status axis parallel to Speculative/Active/Retired: **Awaiting Approval / Approved**. The axis applies to PCs only; NPCs are staff-created and ungated.
-  - **Approval doesn't make a character Active; only the player can do that** (§13). When a PC is approved, the player is emailed and shown a "make active" button. Staff can't activate it for them.
+- **PCs require staff approval** (`CharacterApprover`†) — a status axis parallel to Speculative/Active/Retired: **Not Submitted / Awaiting Approval / Changes Requested / Approved**. The player submits the character when it is ready, so unfinished ones don't fill the approver's queue. An approver who wants changes says what they are, and the player submits it again. The axis applies to PCs only; NPCs are staff-created and ungated.
+  - **Approval doesn't make a character Active; the player does that** (§13). When a PC is approved, the player is emailed and shown a "make active" button. **At check-in, staff with `CheckIn`† can activate an approved character with the player present**, because players can't sign in to the main event laptop.
 - Skill cap: **starting value is configurable** (default 2, global), can be raised over time; individual characters can have a different cap than the global default.
 - **Global skill cap increases apply retroactively** to existing characters.
 - **Adding skills is player self-service**; a system for **character advancement** exists.
@@ -276,12 +277,15 @@ A registration is always in one of these states:
 
 - **Cards are taken on the payment company's own card reader or app**, never by typing details into bunnyarchives.
 - **Staff with `PaymentRecorder`† record the payment**: the amount, how it was paid, and when. bunnyarchives adds who recorded it. A reference number is optional.
-- **Recording a card payment means that person saw it go through.** It is marked *vouched* until someone checks it against the payment company's records and marks it confirmed. The payment may turn out to have failed (R14), so staff have a list of vouched payments to follow up (§16).
+- **Recording a card payment means that person saw it go through.** It is marked *vouched* until **a different person** checks it against the payment company's records and marks it confirmed. The payment may turn out to have failed (R14), so staff have a list of vouched payments to follow up (§16).
+- **"Paid online, receipt seen" is one of the ways to pay.** It is for someone who paid online after the main laptop last synced, so nobody is asked to pay twice. It is vouched like a card payment.
+- **If a sync shows that someone paid twice, staff are told**, and can refund one (§3).
+- **A door-takings summary** shows how much each person took, by payment type, so the cash can be counted against it.
 - **This works on the main event laptop too** (§18), for people already registered. Everyone else uses the paper form (§11).
 
 ## 9. Check-In
 
-- Staff with `CheckIn`† verify payment (recorded as in §8) and mark attendance at event start; system separately supports marking/unmarking attendance at any time.
+- Staff with `CheckIn`† verify payment (recorded as in §8) and mark attendance at event start; system separately supports marking/unmarking attendance at any time. **Someone unpaid can be checked in**, and is flagged as unpaid (§3).
 - **Attendance model (resolved)**: **one record per person per event** — a state mark (last-in-wins, §12), set at check-in whenever that occurs during the event, reversible per the rule below. **Per-day presence is not modeled**; the check-in **timestamp is recorded as metadata** with no semantics ("check in on Day 2" means only that the action stays available all event).
 - **The attendance record carries a capacity field: attended-as player / staff / both** — defaulted from the registration, editable at check-in and after. This is what drives dual-kind PEL availability (§10).
 - **Attendance implies registration**: no attendance record without a registration record, ever (at-the-door registration §11 covers walk-ons; staff register via `StaffFreeReg`). With no internet, anyone the main event laptop doesn't know is checked in on paper. Their registration, then their attendance, is entered after reconnecting (§11).
@@ -291,7 +295,7 @@ A registration is always in one of these states:
   - Can live on the **player object** (e.g., "have $15 refund check ready for John") or the **character object** (e.g., "this character always receives 2 Rumors").
   - **Prepare-items are typically not free text** (free-text materials are handouts, i.e. documents §4) — they are a **list of items and desired quantities** (quantities can vary wildly), i.e. the item-collection building block (§19).
   - Recurring character items are **dictated by the character sheet**, not re-confirmed each event.
-  - **Report**: "what needs to be ready at check-in?" — a **print list of Items** and a **gather list from Inventory**, aggregated from player and character collections (§19). The gather list is expected to be empty; an entry on it is the exception.
+  - **Report**: "what needs to be ready at check-in?" — a **print list of Items** and a **gather list from Inventory**, aggregated from player and character collections (§19), and a **list of Documents** from the planned issuances (§4). The gather list is expected to be empty; an entry on it is the exception.
   - **A single "checked in?" flag asserts that everything due for handover has been handed over.** An **exceptions field** lets the person doing check-in note deviations: *"Small lantern was broken; Danielle will come by staff center later."*
   - **Report**: for skills requiring prep, shows how many and for which characters.
 
@@ -318,8 +322,11 @@ A registration is always in one of these states:
 - **Staff member status** during an event: default value set is **NOT ARRIVED, OFF SITE, ON SITE, IN AN ENCOUNTER, IN A MODULE, RESTING, SLEEPING, HAS LEFT** — the set is configurable (more/fewer states). Surfaced on a staff-status dashboard (§16) that also works offline (§18).
 - At-the-door registration: **no offline support** — payment can't reasonably be queued offline, so this flow assumes connectivity.
   - **With no internet, use a paper form.** This covers walk-ons and anyone who registered online after the main event laptop last synced.
+  - **Before accepting a form, door staff look the name up in the ban list**, which is on the main event laptop (§18). If the event was not handed over to a laptop, the check waits until the form is entered.
   - **The form asks for**: name, email, waiver (with guardian details for a minor), medical details including severe allergies, emergency contact, and payment (amount, method and who took it).
-  - **When the form is entered**, staff check for a ban, record the registration, then mark attendance. The paper is then destroyed, like the medical sheet (§5), except for a signed waiver, which is kept.
+  - **Door staff tell a medical holder (§5) at once about any severe allergy on a form**, because the system doesn't know about it yet.
+  - **The Check-in Role enters the forms afterwards.** Entering one is its own action (`PaperFormEntry`†): it creates the account and the registration, and types in the medical answers. It doesn't let that person read anyone else's medical details.
+  - **When the form is entered**, the ban list is checked again, the registration is recorded, and attendance is marked. The paper is then destroyed, like the medical sheet (§5), except for a signed waiver, which is kept.
 
 ## 12. Staff-Only Character Notes
 
@@ -341,7 +348,7 @@ A registration is always in one of these states:
   - The player **must be notified**.
   - Staff with the same tag **can reverse it** (general "mistakes are reversible" principle applies).
 - **Retired → Active is possible but expected to be rare** — its most common use is undoing a mistaken retirement. (Staff-retired characters remain staff-only to reverse, per above.)
-- Only players can move Speculative → Active (subject to the approval axis, §6).
+- Only players can move Speculative → Active (subject to the approval axis, §6), with one exception: check-in staff, with the player present (§6).
 
 ## 14. Plots, Encounters, Modules
 
