@@ -33,6 +33,10 @@ starts a fresh one.
   It covers the trial of Django with an encrypted database (T3) and pieces 1
   to 8 of the design: the change log, accounts, tags and Roles, root mode,
   and the setup wizard.
+- The first program code: a Django site with an empty front page, a database
+  that is encrypted (SQLCipher) with a key from a key file only its owner can
+  read, and automated tests that run on a Mac and on ARM Linux for every pull
+  request. The README says how to run it.
 
 ### Changed
 
