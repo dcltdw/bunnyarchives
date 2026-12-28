@@ -19,7 +19,11 @@ starts a fresh one.
   character approval and advancement, data deletion, offline scope).
 - `docs/superpowers/specs/2026-12-27-wikis-design.md`: design for optional
   staff and player wikis (DokuWiki), covering publishing between them,
-  player groups, and single sign-on.
+  player groups, and single sign-on. Revised after a second review:
+  moderators can reset wiki names and cancel invitations, minors need
+  guardian consent, a restored wiki stays closed until it is up to date,
+  and a nightly export replaces the offline copy. The News page and
+  per-edit wiki names move to a later phase.
 
 ### Changed
 
