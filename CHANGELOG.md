@@ -29,9 +29,15 @@ starts a fresh one.
   the online site and the main event laptop (build steps 1 and 2): what
   they are built with, storage, sign-in, sync, the backup stick, hosting
   and cost, the order to build in, and what to test first.
+- `docs/superpowers/plans/2026-12-28-foundations.md`: the first build plan.
+  It covers the trial of Django with an encrypted database (T3) and pieces 1
+  to 8 of the design: the change log, accounts, tags and Roles, root mode,
+  and the setup wizard.
 
 ### Changed
 
+- `docs/superpowers/specs/2026-12-27-site-and-laptop-design.md`: marked as
+  approved.
 - `docs/requirements/incoming-requirements.md`: changes that follow from the
   site and laptop design. 1.0 is built for Macs and iPhones, with Windows and
   Android later. There is no spare router. Personal offline copies come in

@@ -1,7 +1,7 @@
 # The online site and the main event laptop (design)
 
 **Date:** 2026-12-27
-**Status:** waiting for approval; not yet built
+**Status:** approved on 2026-12-27 (PR #41); not yet built
 **Issue:** #40
 **Covers:** build steps 1 and 2 in "Build Order for 1.0"
 
