@@ -28,6 +28,7 @@ from core.values import (
     _check_allowed,
     _check_type,
     _cleaned,
+    _empty_value,
     _same,
     from_log,  # noqa: F401  (part of this module's interface)
     to_log,
@@ -67,6 +68,14 @@ class Restore:
     """Undo a Delete. What was deleted separately, under the record, stays deleted."""
 
     record: Record
+
+
+@dataclass(frozen=True)
+class Purge:
+    """Empty the named parts of a record, such as personal data. The log gets names only."""
+
+    record: Record
+    parts: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -211,7 +220,7 @@ class _Action:
             raise ValueError(f"{record_type.__name__} has no part called {', '.join(unknown)}.")
         current = record_type.all_objects.get(pk=op.record.pk)
         key = (record_type.kind, current.pk)
-        found = self.versions.setdefault(key, versions(current))
+        found = self.found(current)
         changed, attributes = [], {}
         for name, part in record_type.parts.items():
             if name not in op.values:
@@ -251,6 +260,13 @@ class _Action:
             for name, _, old, new, based_on in changed:
                 self.log(current, "update", name, before=old, after=new, based_on=based_on)
         self.in_memory.append((op.record, attributes))
+
+    def found(self, record):
+        """The versions of `record` as this action found them."""
+        key = (record.kind, record.pk)
+        if key not in self.versions:
+            self.versions[key] = versions(record)
+        return self.versions[key]
 
     def check_move(self, record, parent_id):
         """Refuse to put a record under a new parent where its marks would be wrong."""
@@ -298,6 +314,25 @@ class _Action:
             )
         self.mark(record, deleted=False, own=True)
         self.cascade(record, deleted=False)
+
+    def purge(self, op):
+        record = self.stored(op.record)
+        record_type = type(record)
+        if unknown := sorted(set(op.parts) - set(record_type.parts)):
+            raise ValueError(f"{record_type.__name__} has no part called {', '.join(unknown)}.")
+        self.found(record)  # before this changes them
+        names = [name for name in record_type.parts if name in op.parts]
+        attributes = {
+            record_type._meta.get_field(name).attname: _empty_value(record_type, name)
+            for name in names
+        }
+        if attributes:
+            with writing():
+                record_type.all_objects.filter(pk=record.pk).update(**attributes)
+        # Logged even if already empty: the new version shuts out an edit that began before.
+        for name in names:
+            self.log(record, "purge", name)
+        self.in_memory.append((op.record, attributes))
 
     def cascade(self, parent, *, deleted):
         """Delete, or restore, what goes along with `parent`, and what goes along with that."""
@@ -394,11 +429,13 @@ def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
     if not isinstance(by.person_id, uuid.UUID | None):
         raise ValueError("The person ID of whoever is saving must be a UUID.")
     for op in ops:
-        if not isinstance(op, (Create, Update, Delete, Restore)):
+        if not isinstance(op, (Create, Update, Delete, Restore, Purge)):
             raise TypeError(f"save() can't do a {type(op).__name__}.")
         if not isinstance(op.record, Record):
             raise TypeError(f"save() writes records, not a {type(op.record).__name__}.")
         _check_id(op.record)
+        if isinstance(op, Purge) and not isinstance(op.parts, tuple):
+            raise TypeError("Purge needs a tuple of part names.")
         if isinstance(op, Update):
             for name, version in op.based_on.items():
                 if not isinstance(version, uuid.UUID | None):  # it would never match
@@ -424,6 +461,8 @@ def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
                     action.delete(op)
                 case Restore():
                     action.restore(op)
+                case Purge():
+                    action.purge(op)
         if action.stale:
             raise StaleEdit(action.stale)
         kinds = {type(op.record).kind for op in ops}

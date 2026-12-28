@@ -157,6 +157,33 @@ def _check_allowed(record_type, name, value):
         raise _refusal(record_type, name)
 
 
+def _empty_value(record_type, name):
+    """What a part holds once it is purged: the field's default, or nothing. Never a guess."""
+    if name == record_type.parent_field:
+        raise ValueError(
+            f"{record_type.kind}.{name} says what the record belongs to, so it can't be purged."
+        )
+    field = record_type._meta.get_field(name)
+    refused = ValueError(
+        f"{record_type.kind}.{name} has no empty value, so it can't be purged: give the "
+        "field a default it can hold, or let it be null."
+    )
+    if field.has_default():
+        value = field.get_default()
+    elif field.null:
+        value = None
+    elif field.blank and isinstance(field, (models.CharField, models.TextField)):
+        value = ""
+    else:
+        raise refused
+    try:
+        value = _cleaned(record_type, name, value)
+        _check_allowed(record_type, name, value)
+    except ValueError:
+        raise refused from None
+    return value
+
+
 def _same(field, old, new):
     if isinstance(field, models.JSONField):  # where True and 1 are different things
         return json.dumps(old, sort_keys=True, cls=field.encoder) == json.dumps(

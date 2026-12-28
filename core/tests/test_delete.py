@@ -1,5 +1,6 @@
 """Deleting, restoring and purging."""
 
+import datetime
 import uuid
 from unittest import mock
 
@@ -10,8 +11,10 @@ from core import save as saving
 from core.models import Change
 from core.records import Part, PartKind, Record
 from core.save import (
+    SYSTEM,
     Create,
     Delete,
+    Purge,
     Refusal,
     Restore,
     StaleEdit,
@@ -20,7 +23,7 @@ from core.save import (
     save,
     versions,
 )
-from core.tests.models import Folder, Line, Note, Page
+from core.tests.models import Folder, Line, Note, Page, Sample
 from core.tests.test_save import SaveTestCase, ada, bea
 
 LIVE = (False, False)
@@ -313,3 +316,115 @@ class ParentFieldTests(SaveTestCase):
                 with self.assertRaisesMessage(ValueError, "parent_field"):
                     save(Create(record_type(id=uuid.uuid4())), by=ada)
         self.assertEqual(Change.objects.count(), 0)
+
+
+class PurgeTests(SaveTestCase):
+    def test_purge_logs_names_only(self):
+        note = self.make(allergy="nuts")
+        line = save(Purge(note, ("allergy",)), by=SYSTEM).changes[0]
+        self.assertEqual((line.op, line.part, line.before, line.after), ("purge", "allergy", None, None))
+        stored = Change.objects.filter(id=line.id).get()
+        self.assertEqual((stored.before, stored.after, stored.medical), (None, None, True))
+        self.assertEqual(versions(note)["allergy"], line.id)
+
+    def test_purge_empties_the_field(self):
+        note = self.make(body="b", status="done", allergy="nuts", secret="s3cret")
+        sample = Sample(
+            note=note, count=5, flag=True, day=datetime.date(2027, 1, 2), data={"a": 1}
+        )
+        save(Create(sample), by=ada)
+        done = save(
+            Purge(note, ("body", "status", "allergy", "secret")),
+            Purge(sample, ("note", "count", "flag", "day", "data")),
+            by=SYSTEM,
+        )
+        self.assertEqual(len(done.changes), 9)
+        self.assertEqual({(line.before, line.after) for line in done.changes}, {(None, None)})
+        for record in (note, self.stored(note)):
+            self.assertEqual(
+                (record.title, record.body, record.status, record.allergy, record.secret),
+                ("A", "", "new", "", ""),  # status goes back to its default
+            )
+        for record in (sample, self.stored(sample)):
+            self.assertEqual(
+                (record.note_id, record.count, record.flag, record.day, record.data),
+                (None, 0, False, None, None),
+            )
+
+    def test_an_edit_based_on_the_version_from_before_a_purge_is_refused(self):
+        for held in ("nuts", ""):  # even if there was nothing there to remove
+            with self.subTest(held=held):
+                note = self.make(allergy=held)
+                old = versions(note)
+                save(Purge(note, ("allergy",)), by=SYSTEM)
+                with self.assertRaises(StaleEdit):
+                    save(Update(note, {"allergy": "nuts"}, old), by=ada)
+                self.assertEqual(self.stored(note).allergy, "")
+
+    def test_an_edit_made_after_a_purge_is_accepted(self):
+        note = self.make(allergy="nuts")
+        save(Purge(note, ("allergy",)), by=SYSTEM)
+        save(Update(note, {"allergy": "eggs"}, versions(note)), by=ada)
+        self.assertEqual(self.stored(note).allergy, "eggs")
+
+    def test_purge_applies_to_a_deleted_record(self):
+        note = self.make(allergy="nuts")
+        save(Delete(note), by=ada)
+        save(Purge(note, ("allergy",)), by=SYSTEM)
+        stored = self.stored(note)
+        self.assertEqual((stored.allergy, stored.deleted), ("", True))
+
+    def test_a_part_with_no_empty_value_is_not_purged(self):
+        note = self.make(allergy="nuts")
+        link = Sample(note=note)
+        save(Create(link), by=ada)
+        self.remember(note)
+        with self.assertRaisesMessage(ValueError, "title") as e:
+            save(Purge(note, ("allergy", "title")), by=SYSTEM)
+        self.assertIn("no empty value", str(e.exception))
+        self.assert_unchanged(note)
+        self.assertEqual(note.allergy, "nuts")
+
+    def test_a_default_the_field_would_not_hold_is_not_an_empty_value(self):
+        note = self.make(allergy="nuts")
+        self.remember(note)
+        field = Note._meta.get_field("status")
+        with mock.patch.object(field, "_get_default", lambda: None):
+            with self.assertRaisesMessage(ValueError, "no empty value"):
+                save(Purge(note, ("status",)), by=SYSTEM)
+        self.assert_unchanged(note)
+
+    def test_only_parts_can_be_purged(self):
+        note = self.make()
+        self.remember(note)
+        for parts in (("nope",), ("id",), ("deleted",), ("allergy", "created_by")):
+            with self.subTest(parts=parts):
+                with self.assertRaisesMessage(ValueError, "no part called"):
+                    save(Purge(note, parts), by=SYSTEM)
+        with self.assertRaises(TypeError):
+            save(Purge(note, "allergy"), by=SYSTEM)  # a name where a tuple of names goes
+        self.assert_unchanged(note)
+
+    def test_a_part_named_twice_is_purged_once(self):
+        note = self.make(allergy="nuts")
+        done = save(Purge(note, ("allergy", "allergy")), by=SYSTEM)
+        self.assertEqual(len(done.changes), 1)
+
+    def test_the_link_to_a_parent_cannot_be_purged(self):
+        page = Page(folder=Folder())
+        save(Create(page.folder), Create(page), by=ada)
+        with self.assertRaisesMessage(ValueError, "belongs to"):
+            save(Purge(page, ("folder",)), by=SYSTEM)
+        self.assertEqual(self.stored(page).folder_id, page.folder.id)
+
+    def test_checks_run_after_a_purge(self):
+        note = self.make(allergy="nuts")
+        with mock.patch.object(saving, "_checks", []):
+
+            @after_save("note")
+            def never(ops, by):
+                raise Refusal("Not that.")
+
+            with self.assertRaises(Refusal):
+                save(Purge(note, ("allergy",)), by=SYSTEM)
+        self.assertEqual((note.allergy, self.stored(note).allergy), ("nuts", "nuts"))
