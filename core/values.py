@@ -11,7 +11,7 @@ from decimal import Decimal
 from django.db import models
 from django.utils import timezone
 
-from core.records import RECORD_FIELDS, PartKind
+from core.records import RECORD_FIELDS, PartKind, Record
 
 # The field types a record may use: those `save` can store and log without altering a value.
 # A type of our own, even one built on these, is not on the list. To add one, give it a
@@ -203,3 +203,11 @@ def _check_type(record_type):
                 f"{name}.{field_name}: the database may not change a record by itself, "
                 "so use on_delete=PROTECT."
             )
+    if (link := record_type.parent_field) is not None:
+        model_field = fields.get(link)
+        if not (
+            model_field is not None
+            and model_field.is_relation
+            and issubclass(model_field.related_model, Record)
+        ):
+            raise ValueError(f"{name}.parent_field must name its link to another record.")

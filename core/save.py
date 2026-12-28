@@ -56,6 +56,20 @@ class Update:
 
 
 @dataclass(frozen=True)
+class Delete:
+    """Mark a record, and everything under it, as deleted. Nothing is removed."""
+
+    record: Record
+
+
+@dataclass(frozen=True)
+class Restore:
+    """Undo a Delete. What was deleted separately, under the record, stays deleted."""
+
+    record: Record
+
+
+@dataclass(frozen=True)
 class Saved:
     action_id: uuid.UUID
     changes: tuple[Change, ...]
@@ -68,7 +82,9 @@ class StaleEdit(Exception):
     def __init__(self, stale):
         self.stale = tuple(stale)  # (record kind, record ID, part)
         self.parts = tuple(part for _, _, part in self.stale)
-        super().__init__(f"Changed by someone else since it was read: {', '.join(self.parts)}")
+        super().__init__(
+            f"Changed or deleted by someone else since it was read: {', '.join(self.parts)}"
+        )
 
 
 class Refusal(Exception):
@@ -80,6 +96,9 @@ _checks = []  # (kinds, check)
 
 def after_save(*kinds: str):
     """Run `check(ops, by)` after any save that touches one of these kinds of record.
+
+    That includes records marked deleted or restored along with their parent, which are not
+    in `ops`.
 
     It runs inside the transaction, with everything written, and may raise Refusal to undo
     all of it. The objects in `ops` are not brought up to date until every check has passed,
@@ -113,6 +132,29 @@ def versions(record: Record) -> dict[str, uuid.UUID | None]:
     return {part: found.get(part) for part in record.parts}
 
 
+def _marks(deleted, deleted_by_parent):
+    """A record's deleted marks, as the change log keeps them."""
+    return {"deleted": deleted, "deleted_by_parent": deleted_by_parent}
+
+
+def _is_child_type(child_type, record_type):
+    if child_type.parent_field is None:
+        return False
+    link = child_type._meta.get_field(child_type.parent_field)
+    return link.related_model._meta.concrete_model is record_type._meta.concrete_model
+
+
+def _deleted_parent(record_type, parent_id):
+    """What to call the parent with this ID, if it is deleted. Otherwise None."""
+    if record_type.parent_field is None or parent_id is None:
+        return None
+    link = record_type._meta.get_field(record_type.parent_field)
+    parents = link.related_model.all_objects
+    if parents.filter(**{link.target_field.attname: parent_id}, deleted=True).exists():
+        return link.related_model._meta.verbose_name
+    return None
+
+
 class _Action:
     """Everything one call of `save` does."""
 
@@ -126,6 +168,7 @@ class _Action:
         self.created = set()  # (kind, ID) of records made here: nobody else has seen them
         self.versions = {}  # (kind, ID) -> versions as this action found them
         self.written = {}  # (kind, ID, part) -> the version this action gave it
+        self.marks = {}  # (kind, ID) -> the deleted marks this action found or gave
         self.in_memory = []  # (the caller's object, what to set on it once saved)
 
     def create(self, op):
@@ -142,6 +185,11 @@ class _Action:
         }
         for name, value in values.items():
             _check_allowed(record_type, name, value)
+        if parent := _deleted_parent(record_type, values.get(record_type.parent_field)):
+            raise Refusal(
+                f"This can't be added, because the {parent} it belongs to has been deleted. "
+                "Restore that one first."
+            )
         attributes = {
             record_type._meta.get_field(name).attname: value for name, value in values.items()
         }
@@ -186,8 +234,13 @@ class _Action:
                     if op.based_on[name] != found[name]:
                         self.stale.append((*key, name))
                         continue
+                if current.deleted:  # the editor didn't know
+                    self.stale.append((*key, name))
+                    continue
                 # What is really replaced: this action may already have changed the part.
                 based_on = self.written.get((*key, name), op.based_on.get(name))
+            if name == record_type.parent_field:
+                self.check_move(current, new)
             changed.append((name, model_field.attname, old, new, based_on))
         if changed:
             new_values = {attname: new for _, attname, _, new, _ in changed}
@@ -199,15 +252,99 @@ class _Action:
                 self.log(current, "update", name, before=old, after=new, based_on=based_on)
         self.in_memory.append((op.record, attributes))
 
-    def log(self, record, op, name, *, before=None, after=None, based_on=None):
-        """Add a line to the change log and, for a part, make it the part's version."""
+    def check_move(self, record, parent_id):
+        """Refuse to put a record under a new parent where its marks would be wrong."""
+        record_type = type(record)
+        if record.deleted_by_parent:
+            link = record_type._meta.get_field(record_type.parent_field)
+            raise Refusal(
+                "This can't be moved, because it was deleted along with the "
+                f"{link.related_model._meta.verbose_name} it belongs to. Restore that one first."
+            )
+        if parent := _deleted_parent(record_type, parent_id):
+            raise Refusal(
+                f"This can't be moved there, because that {parent} has been deleted. "
+                "Restore that one first."
+            )
+
+    def stored(self, record):
+        """The record as the database has it, deleted or not."""
+        record_type = type(record)
+        _check_type(record_type)
+        return record_type.all_objects.get(pk=record.pk)
+
+    def delete(self, op):
+        record = self.stored(op.record)
+        self.marks[(record.kind, record.pk)] = (record.deleted, record.deleted_by_parent)
+        if not record.deleted:
+            self.mark(record, deleted=True, own=True)
+            self.cascade(record, deleted=True)
+        elif record.deleted_by_parent:  # now it is deleted in its own right too
+            self.mark(record, deleted=True, own=True)
+
+    def restore(self, op):
+        record = self.stored(op.record)
+        self.marks[(record.kind, record.pk)] = (record.deleted, record.deleted_by_parent)
+        if not record.deleted:
+            return
+        parent_id = None
+        if record.parent_field is not None:
+            link = type(record)._meta.get_field(record.parent_field)
+            parent_id = getattr(record, link.attname)
+        if parent := _deleted_parent(type(record), parent_id):
+            raise Refusal(
+                f"This can't be restored, because the {parent} it belongs to is still deleted. "
+                "Restore that one first."
+            )
+        self.mark(record, deleted=False, own=True)
+        self.cascade(record, deleted=False)
+
+    def cascade(self, parent, *, deleted):
+        """Delete, or restore, what goes along with `parent`, and what goes along with that."""
+        for child_type in all_kinds().values():
+            if not _is_child_type(child_type, type(parent)):
+                continue
+            _check_type(child_type)
+            children = child_type.all_objects.filter(
+                **{child_type.parent_field: parent}, deleted=not deleted
+            )
+            if not deleted:  # what was deleted separately stays so
+                children = children.filter(deleted_by_parent=True)
+            for child in children.order_by("created_at", "pk"):
+                self.mark(child, deleted=deleted, by_parent=deleted)
+                self.cascade(child, deleted=deleted)
+
+    def mark(self, record, *, deleted, by_parent=False, own=False):
+        """Set a record's deleted marks, and log it.
+
+        `own` says that someone deleted or restored this record itself, rather than its
+        parent: that is what later changes to its mark are compared with.
+        """
+        before = _marks(record.deleted, record.deleted_by_parent)
+        after = _marks(deleted, by_parent)
+        with writing():
+            type(record).all_objects.filter(pk=record.pk).update(**after)
+        record.deleted, record.deleted_by_parent = deleted, by_parent
+        self.marks[(record.kind, record.pk)] = (deleted, by_parent)
+        op = "delete" if deleted else "restore"
+        self.log(record, op, "", before=before, after=after, own_mark=own)
+
+    def log(
+        self, record, op, name, *, before=None, after=None, based_on=None, own_mark=False
+    ):
+        """Add a line to the change log and make it the version of what it changed.
+
+        With no `name` the line is about the record itself, and `before` and `after` are its
+        deleted marks, if it changes them.
+        """
         record_type = type(record)
         part = record_type.parts.get(name)
-        if part is None or part.kind is PartKind.CREDENTIAL:
-            before = after = None
-        else:
-            model_field = record_type._meta.get_field(name)
-            before, after = to_log(model_field, before), to_log(model_field, after)
+        if part is not None:
+            if part.kind is PartKind.CREDENTIAL:
+                before = after = None
+            else:
+                model_field = record_type._meta.get_field(name)
+                before, after = to_log(model_field, before), to_log(model_field, after)
         change = Change(
             action_id=self.id,
             actor_id=self.by.person_id,
@@ -228,7 +365,7 @@ class _Action:
         )
         with writing():
             Change.objects.bulk_create([change])
-            if name:
+            if name or own_mark:
                 version = PartVersion(
                     record_kind=record_type.kind,
                     record_id=record.pk,
@@ -257,7 +394,7 @@ def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
     if not isinstance(by.person_id, uuid.UUID | None):
         raise ValueError("The person ID of whoever is saving must be a UUID.")
     for op in ops:
-        if not isinstance(op, (Create, Update)):
+        if not isinstance(op, (Create, Update, Delete, Restore)):
             raise TypeError(f"save() can't do a {type(op).__name__}.")
         if not isinstance(op.record, Record):
             raise TypeError(f"save() writes records, not a {type(op.record).__name__}.")
@@ -278,13 +415,19 @@ def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
     action = _Action(by, made_at.astimezone(datetime.UTC), received_at)
     with transaction.atomic():
         for op in ops:
-            if isinstance(op, Create):
-                action.create(op)
-            else:
-                action.update(op)
+            match op:
+                case Create():
+                    action.create(op)
+                case Update():
+                    action.update(op)
+                case Delete():
+                    action.delete(op)
+                case Restore():
+                    action.restore(op)
         if action.stale:
             raise StaleEdit(action.stale)
         kinds = {type(op.record).kind for op in ops}
+        kinds |= {change.record_kind for change in action.changes}
         for wanted, check in list(_checks):
             if wanted & kinds:
                 check(ops, by)
@@ -293,4 +436,7 @@ def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
             setattr(record, attname, value)
         record._state.adding = False
         record._state.db = Change.objects.db
+    for op in ops:  # last, as a later operation may have marked an earlier one's record
+        if marks := action.marks.get((type(op.record).kind, op.record.pk)):
+            op.record.deleted, op.record.deleted_by_parent = marks
     return Saved(action.id, tuple(action.changes), ())

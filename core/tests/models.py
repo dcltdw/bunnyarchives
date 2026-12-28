@@ -74,3 +74,28 @@ class EveryType(Record):
             "a_date a_moment some_json a_link an_only_link"
         ).split()
     }
+
+
+# A parent, its child and its grandchild, for deleting and restoring.
+class Folder(Record):
+    name = models.CharField(max_length=100, blank=True)
+
+    kind = "folder"
+    parts = {"name": Part(PartKind.CONTENT)}
+
+
+class Page(Record):
+    folder = models.ForeignKey(Folder, models.PROTECT, null=True)
+    title = models.CharField(max_length=100, blank=True)
+
+    kind = "page"
+    parts = {"folder": Part(PartKind.STATE), "title": Part(PartKind.CONTENT)}
+    parent_field = "folder"
+
+
+class Line(Record):
+    page = models.ForeignKey(Page, models.PROTECT, null=True)
+
+    kind = "line"
+    parts = {"page": Part(PartKind.STATE)}
+    parent_field = "page"
