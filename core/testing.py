@@ -1,11 +1,57 @@
 """The test runner, and the base classes every database test uses."""
 
 import os
+import re
 import tempfile
+from contextlib import contextmanager
 
+from django.apps import apps
+from django.conf import settings
 from django.db import connections
+from django.db.backends.signals import connection_created
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.test.runner import DiscoverRunner
+
+from core.records import Guarded, UseSave, is_writing
+
+# The table an INSERT, UPDATE or DELETE names, with or without quotes or "main." before it.
+_WRITE = re.compile(
+    r"""\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)
+    (?=[\s"'`\[]) \s* (?:["'`\[]?\w+["'`\]]?\s*\.\s*)? ["'`\[]?(\w+)""",
+    re.IGNORECASE | re.VERBOSE,
+)
+_COMMENT = re.compile(r"--[^\n]*|/\*.*?\*/", re.DOTALL)
+
+_watching = True
+
+
+def _watch(execute, sql, params, many, context):
+    """Catches writing that gets past the record classes, such as raw SQL."""
+    if _watching and not is_writing():
+        guarded = {m._meta.db_table.lower() for m in apps.get_models() if issubclass(m, Guarded)}
+        # Both with and without comments, as "--" can also be inside a quoted value.
+        for text in (sql, _COMMENT.sub(" ", sql)):
+            for table in _WRITE.findall(text):
+                if table.lower() in guarded:
+                    raise UseSave(f"{table} is written only by core.save.save.")
+    return execute(sql, params, many, context)
+
+
+def _start_watching(*, connection, **kwargs):
+    if _watch not in connection.execute_wrappers:
+        # First in the list: Django's execute_wrapper() removes whichever is last.
+        connection.execute_wrappers.insert(0, _watch)
+
+
+@contextmanager
+def unwatched():
+    """For a test that has to write a table directly."""
+    global _watching
+    before, _watching = _watching, False
+    try:
+        yield
+    finally:
+        _watching = before
 
 
 class Runner(DiscoverRunner):
@@ -21,8 +67,14 @@ class Runner(DiscoverRunner):
             PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"]
         )
         self.fast_hashing.enable()
+        # Record types only the tests have. Installed here, they never reach a real database.
+        self.test_apps = override_settings(
+            INSTALLED_APPS=[*settings.INSTALLED_APPS, "core.tests.apps.CoreTestsConfig"]
+        )
+        self.test_apps.enable()
 
     def teardown_test_environment(self, **kwargs):
+        self.test_apps.disable()
         self.fast_hashing.disable()
         super().teardown_test_environment(**kwargs)
 
@@ -31,9 +83,18 @@ class Runner(DiscoverRunner):
         connections["default"].settings_dict["TEST"]["NAME"] = os.path.join(
             self.database_folder.name, f"test-{os.getpid()}.sqlite3"
         )
-        return super().setup_databases(**kwargs)
+        old_config = super().setup_databases(**kwargs)
+        # Only now: setting up the database runs migrations, which may move rows about.
+        connection_created.connect(_start_watching)
+        for connection in connections.all():
+            _start_watching(connection=connection)
+        return old_config
 
     def teardown_databases(self, old_config, **kwargs):
+        connection_created.disconnect(_start_watching)
+        for connection in connections.all():
+            if _watch in connection.execute_wrappers:
+                connection.execute_wrappers.remove(_watch)
         super().teardown_databases(old_config, **kwargs)
         self.database_folder.cleanup()
 
@@ -44,3 +105,7 @@ class BunnyTestCase(TestCase):
 
 class BunnyTransactionTestCase(TransactionTestCase):
     """For tests that need real commits. Tables are emptied after each test."""
+
+    def _fixture_teardown(self):
+        with unwatched():
+            super()._fixture_teardown()

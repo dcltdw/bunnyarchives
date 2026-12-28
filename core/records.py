@@ -1,0 +1,180 @@
+"""Records: what `core.save.save` writes, and nothing else may.
+
+A record type says what it is made of in `parts`, one entry for every field it adds. The
+ways Django offers to write one, its change log lines or its versions raise UseSave unless
+`save` is writing. Raw SQL gets past that; in tests, core.testing watches for it.
+"""
+
+import threading
+import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+from enum import Enum, auto
+from functools import wraps
+from typing import ClassVar
+
+from django.apps import apps
+from django.core.exceptions import ImproperlyConfigured
+from django.db import models
+from django.db.models.signals import class_prepared, pre_delete
+
+
+class UseSave(Exception):
+    """Someone tried to write a record some other way than core.save.save."""
+
+
+# The thread that is writing. A thread started from there may get a copy of this value,
+# which is why it holds the thread's own number rather than "yes".
+_writer = ContextVar("bunnyarchives_writer", default=None)
+
+
+@contextmanager
+def writing():
+    """For core.save only, and only around its own writes."""
+    token = _writer.set(threading.get_ident())
+    try:
+        yield
+    finally:
+        _writer.reset(token)
+
+
+def is_writing() -> bool:
+    return _writer.get() == threading.get_ident()
+
+
+def _check_writing(**kwargs):
+    if not is_writing():
+        raise UseSave("Records and the change log are written only by core.save.save.")
+
+
+def _guarded(name):
+    """QuerySet's method `name`, refused outside save."""
+    original = getattr(models.QuerySet, name)
+
+    @wraps(original)  # also copies the marks Django puts on it, such as queryset_only
+    def method(self, *args, **kwargs):
+        _check_writing()
+        return original(self, *args, **kwargs)
+
+    return method
+
+
+class GuardedQuerySet(models.QuerySet):
+    bulk_create = _guarded("bulk_create")
+    bulk_update = _guarded("bulk_update")
+    update = _guarded("update")
+    delete = _guarded("delete")
+    _insert = _guarded("_insert")  # what saving one object comes down to
+    _update = _guarded("_update")
+    _raw_delete = _guarded("_raw_delete")
+
+
+GuardedManager = models.Manager.from_queryset(GuardedQuerySet, "GuardedManager")
+
+
+class Guarded(models.Model):
+    """A table only save writes."""
+
+    objects = GuardedManager()
+
+    class Meta:
+        abstract = True
+        # What Django itself uses behind the scenes, and as guarded as `objects`.
+        base_manager_name = "objects"
+
+    def save(self, *args, **kwargs):
+        _check_writing()
+        super().save(*args, **kwargs)
+
+    save.alters_data = True
+
+    def delete(self, *args, **kwargs):
+        _check_writing()
+        return super().delete(*args, **kwargs)
+
+    delete.alters_data = True
+
+
+def _guard_deletes(sender, **kwargs):
+    # A cascade, or Django's own delete called directly, skips the method above and writes
+    # without asking a query set. This signal still reaches us.
+    if issubclass(sender, Guarded):
+        pre_delete.connect(_check_writing, sender=sender)
+
+
+class_prepared.connect(_guard_deletes)
+
+
+class PartKind(Enum):
+    CONTENT = auto()  # written content: the first edit in wins
+    STATE = auto()  # a status or a signal: the last one made wins
+    CREDENTIAL = auto()  # like STATE, and its value never goes in a log
+
+
+@dataclass(frozen=True)
+class Part:
+    kind: PartKind
+    medical: bool = False
+    contact: bool = False
+
+
+class LiveManager(GuardedManager):
+    """Leaves out records that are marked deleted."""
+
+    def get_queryset(self):
+        return super().get_queryset().filter(deleted=False)
+
+
+class Record(Guarded):
+    """The base of every record type."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    # save() fills these two in.
+    created_at = models.DateTimeField(editable=False)
+    created_by = models.UUIDField(null=True, editable=False)
+    deleted = models.BooleanField(default=False, editable=False)
+    deleted_by_parent = models.BooleanField(default=False, editable=False)
+
+    kind: ClassVar[str]  # its name in the log, e.g. "role". Never changes
+    parts: ClassVar[dict[str, Part]]  # field name -> Part
+    parent_field: ClassVar[str | None] = None
+    always_logged: ClassVar[bool] = False
+
+    objects = LiveManager()
+    all_objects = GuardedManager()
+
+    class Meta:
+        abstract = True
+        # What Django itself uses to follow a link to a record must see deleted ones too.
+        base_manager_name = "all_objects"
+
+    def event_id_for_log(self) -> uuid.UUID | None:
+        """The event this record belongs to. None unless a type says otherwise."""
+        return None
+
+
+# The fields every record has. save() looks after them, so they are not parts.
+RECORD_FIELDS = frozenset({"id", "created_at", "created_by", "deleted", "deleted_by_parent"})
+
+
+def all_kinds() -> dict[str, type[Record]]:
+    """Every record type, by the name it has in the log."""
+    kinds = {}
+    for model in apps.get_models():
+        if issubclass(model, Record) and not model._meta.proxy:
+            if kinds.setdefault(model.kind, model) is not model:
+                raise ImproperlyConfigured(f"Two record types are called {model.kind!r}.")
+    return kinds
+
+
+# Every table that is not a record type, and why it doesn't need to be.
+NOT_RECORDS = {
+    "contenttypes.ContentType": "Django's own list of model names, rebuilt by migrate",
+    "auth.Permission": "Django's own, not used: our permissions come from tags",
+    "auth.Group": "Django's own, not used: we have Roles",
+    "auth.User": "Django's own, not used: people.Person replaces it in the accounts task",
+    "sessions.Session": "who is signed in just now, which is nothing to audit or sync",
+    "core.Change": "the change log itself",
+    "core.PartVersion": "worked out from the change log: the last change to each part",
+}
