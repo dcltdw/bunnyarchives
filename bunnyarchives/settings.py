@@ -1,9 +1,59 @@
-"""Settings for bunnyarchives."""
+"""Settings for bunnyarchives.
+
+Set by environment variables:
+
+BUNNY_MODE       how the program runs. Only "site" so far, which is also the default.
+BUNNY_KEYS_FILE  the key file (see bunnyarchives/keys.py).
+BUNNY_DATA_DIR   the folder for the database. Default: data/ in this folder.
+BUNNY_HOSTS      web addresses the site answers to, separated by commas. Default: this computer.
+BUNNY_DEBUG      "1" or "on" while developing. Never on a real site.
+"""
 
 import os
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
+from django.utils.csp import CSP
+from django.utils.functional import SimpleLazyObject
+
+from bunnyarchives.keys import get_key
+
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+MODE = os.environ.get("BUNNY_MODE", "site")
+if MODE != "site":
+    raise ImproperlyConfigured(f"BUNNY_MODE is {MODE!r}. The only mode so far is 'site'.")
+
+_SWITCH = {"": False, "0": False, "off": False, "1": True, "on": True}
+_debug = os.environ.get("BUNNY_DEBUG", "")
+if _debug not in _SWITCH:
+    raise ImproperlyConfigured(f"BUNNY_DEBUG is {_debug!r}. Use 1 or on, or 0 or off.")
+DEBUG = _SWITCH[_debug]
+
+_hosts = os.environ.get("BUNNY_HOSTS") or "localhost,127.0.0.1,[::1]"
+ALLOWED_HOSTS = [host.strip() for host in _hosts.split(",") if host.strip()]
+
+# Lazy, so that loading the settings doesn't read the key file.
+SECRET_KEY = SimpleLazyObject(lambda: get_key("django-secret"))
+
+INSTALLED_APPS = [
+    "django.contrib.contenttypes",
+    "django.contrib.auth",
+    "django.contrib.sessions",
+    "core",
+]
+
+MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "django.middleware.csp.ContentSecurityPolicyMiddleware",
+]
+
+ROOT_URLCONF = "bunnyarchives.urls"
 
 DATA_DIR = Path(os.environ.get("BUNNY_DATA_DIR") or BASE_DIR / "data")
 
@@ -23,3 +73,15 @@ DATABASES = {
 
 USE_TZ = True
 TIME_ZONE = "UTC"
+
+# Our pages may load our own files only. data: is for small pictures written into a page.
+SECURE_CSP = {
+    "default-src": [CSP.SELF],
+    "img-src": [CSP.SELF, "data:"],
+}
+
+SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = not DEBUG
+SESSION_COOKIE_HTTPONLY = True
+CSRF_COOKIE_HTTPONLY = True
+
+TEST_RUNNER = "core.testing.Runner"
