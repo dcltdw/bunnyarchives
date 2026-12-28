@@ -258,7 +258,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
 - Made of multiple sections/questions; answers may feed into various collated reports.
 - **Routing mechanism** to send a player's section answer to one or more staff members exists as a **seam now, implemented in a later phase**.
 - Visibility tiers:
-  - Not fixed at two levels — **fully configurable**. Any piece of PEL info can be gated to a **staff tag**.
+  - Not fixed at two levels — **fully configurable**. Any piece of PEL info can be gated to a **staff tag**. **As shipped, `LetterReader`† reads all of it** (§15).
   - Staff tags **may not be strictly hierarchical** (i.e., tags don't necessarily nest/inherit).
 - Deadline: PELs are always accepted, but a deadline may exist as an **incentive** (not a hard cutoff) for on-time submission. **The incentive itself is staff-set and out of system scope.**
 - **PELs cannot be edited once submitted** — but a new submission within the incentive deadline is allowed and **clobbers** the previous one.
@@ -270,7 +270,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
 
 - **Director is a Role, not a tag** (§15): a set of specific tags, including `TagAdmin` and `PolicyAdmin`. It is not a hardcoded special case. It does not include root; a Director who also holds root must switch into it (§15).
 - Access model (see §15): granular permissions attach to **tags**; holders of `TagAdmin` assign people to tags. Effective permission is the **AND of all relevant tag permissions — a DENY anywhere wins**.
-- Staff can register for events at no cost (`StaffFreeReg` tag, §3); can indicate availability for early setup, late strike, or partial-day-only presence — **both self-reported and staff-lead-assignable** (both mechanisms exist).
+- Staff can register for events at no cost (`StaffFreeReg` tag, §3); can indicate availability for early setup, late strike, or partial-day-only presence — **set by the person or by an Event lead** (both mechanisms exist).
   - Availability conflicts between the two mechanisms resolve as **last-in wins** — an instance of the general state-transition rule (§12), not an exception. The use case is: "Hey, John — can you mark me as available for that? Thanks!"
 - **Staff member status** during an event: default value set is **NOT ARRIVED, OFF SITE, ON SITE, IN AN ENCOUNTER, IN A MODULE, RESTING, SLEEPING, HAS LEFT** — the set is configurable (more/fewer states). Surfaced on a staff-status dashboard (§16) that also works offline (§18).
 - At-the-door registration: **no offline support** — payment can't reasonably be queued offline, so this flow assumes connectivity.
@@ -292,11 +292,11 @@ Architecture is out of scope. This document tracks discovered requirements as th
 
 ## 13. PC Status Changes
 
-- Staff can move Active → Retired. Players can also move Active → Retired themselves. **This overlap is intentional.**
+- Staff with `CharacterApprover`† can move Active → Retired. Players can also move Active → Retired themselves. **This overlap is intentional.**
 - If Staff retires a player's character:
   - The player **cannot reverse it themselves**.
   - The player **must be notified**.
-  - Staff **can reverse it** (general "mistakes are reversible" principle applies).
+  - Staff with the same tag **can reverse it** (general "mistakes are reversible" principle applies).
 - **Retired → Active is possible but expected to be rare** — its most common use is undoing a mistaken retirement. (Staff-retired characters remain staff-only to reverse, per above.)
 - Only players can move Speculative → Active (subject to the approval axis, §6).
 
@@ -329,17 +329,18 @@ Architecture is out of scope. This document tracks discovered requirements as th
 
 **Four access-relevant mechanisms exist, and only one is tags.** (1) **Status** — lifecycle states carry visibility (Draft is owner-only by default; Issued is player-visible; §23). (2) **Ownership** — some rules key on the owner relationship (Awaiting Merge records §12, NPCs §6). (3) **Tags** — the grant machinery below. (4) **Filters** — orthogonal to all of the above (deleted-content visibility, §5). Do not "simplify" one into another; the separation is deliberate.
 
-- Every piece of information/action supports **granular access**; ultimately **every element of an object can carry its own CRUD permissions**, differing from its peers and from its parent.
-- **"Parent" is a valid security setting**: an element may declare that whoever can perform a CRUD operation on its parent can perform it on the element too.
-- **Authoring happens in three layers**: **type-level defaults** (a permission template shared by all objects of a type — where ~95% of configuration lives) → **per-object override** → **per-element override**. Each layer defaults to the one above; overrides are exceptional. Full per-element capability is retained, but it is the escape hatch, not the authoring surface.
+- **Every kind of record has default permissions**, listed under [Default Access](#default-access). A campaign can change them for a whole kind of record.
+- **Two sets of fields have their own rules**: medical fields (§5) and the sections of a post-event letter (§10). Setting permissions on any other single field, or on one record, is a later phase.
 - **Tags are the access primitive.** Tags are deliberately low-level, purpose-scoped groups (Community Fund Managers exists solely for the community fund). Tags are **self-naming** (e.g., `RegistrationApprover`, `StaffFreeReg`) and **may not be strictly hierarchical** (no implied nesting/inheritance).
-- **The `Staff` tag answers one question: is this person staff?** Where this document says *staff-only*, *staff-visible* or *all staff*, it means holders of `Staff`. It gives no other permission, and it never counts in the AND rule below, so it can't reduce what another tag allows. Actions with their own tag in the registry need that tag, not just `Staff`.
+- **The `Staff` tag marks a person as staff**, and gives them the default access listed for staff under [Default Access](#default-access). Where this document says *staff-only*, *staff-visible* or *all staff*, it means holders of `Staff`. It never counts in the AND rule below, so it can't reduce what another tag allows. Actions with their own tag in the registry need that tag, not just `Staff`.
 - **Roles are adopted, as live objects**: a Role is a named set of tags. Granting a Role grants the set; **editing a Role changes every holder's effective tags** — this is what keeps "Director" meaningful as the org evolves. People may hold loose tags alongside Roles. **Roles do not nest.** **Creating or editing a Role needs `TagAdmin`, and a Role can never include root.**
+- **Each tag in the registry gates its own action, and is relevant to that action only.** So `DocumentIssuer`† and `DocumentDeleter`† don't affect each other, and one person can hold both.
+- **An action can require several tags.** The person must hold every one, and the registry lists them.
 - **Effective permission is the AND (intersection) of all relevant tags' permissions — a DENY anywhere results in DENY.** Consequence: holding an R-only tag alongside a CRUD tag leaves the person with R only; the R tag's missing grants deny C/U/D.
-  - **A tag is relevant to something if that thing's permission settings name it.** Other tags have no effect on it.
+  - **The AND rule applies where a campaign's own permission settings name more than one tag on the same content.** With the settings that ship, it never takes effect. It matters only when a campaign names several tags itself, for example on the sections of a post-event letter, and the access-change warning below is the only guard against a mistake there.
   - **No grant means no access.** If no tag the person holds allows an action, and no status or ownership rule does either, it is denied.
-  - Guardrail for that misconfiguration: **mutually exclusive tag groups** — a person may hold at most one tag from such a group. A Role edit that would break this for any holder is refused.
-  - **AND is retained deliberately**, with two mitigations:
+  - Guardrail against losing access by holding two tags: **mutually exclusive tag groups** — a person may hold at most one tag from such a group. A Role edit that would break this for any holder is refused.
+  - **AND is retained deliberately**, with three mitigations:
     1. **Access-change warning**: before any change to a person's tags, a Role, or permission settings is saved, the system shows who is affected and what access each person gains or loses. **Losses are highlighted**, because granting a tag can *reduce* access, and removing one can *widen* it.
     2. **Permission explainability**: any page can answer "what permissions are relevant here?" — a per-tag contribution breakdown (e.g. *Tag A grants CRU, Tag B grants R; intersection R, which is why you can't create*).
     3. **The Forbidden page explains itself**: on direct navigation to a page without R access, the person's held tags are listed. **If and only if the denial is a conflict** — some held tag would have granted R but another relevant tag denies it — **the in-conflict tags are called out**, highlighted; the person's remaining, irrelevant tags are listed separately, unhighlighted. (Self-inspection only: a person sees their own tags, never anyone else's.)
@@ -357,18 +358,18 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 | `RootLogReader`† | Reading the root action log | §15 |
 | `Staff` | Nothing by itself; marks the person as staff | §15 |
 | `TagAdmin` | Granting/revoking all non-root tags; creating and editing Roles; permission settings | §15 |
-| `AuditReader`† | Reading the audit trail | §15 |
+| `AuditReader`† | Reading the audit trail. Medical values in it also need the medical-data tag | §15 |
 | `PolicyAdmin` | Changing all policy values | §22 |
 | `OpsAdmin`† | Editing the OpsParameters table | §22 |
 | `Read Deleted Content` | Revealing deleted content (per-page toggle) | §5 |
-| `AccountManager`† | Creating accounts for other people; setting temporary passwords | §15 |
+| `AccountManager`† | Creating accounts for other people; setting temporary passwords (for a holder of root or `TagAdmin`, only root can) | §15 |
 | `AccountDeleter`† | Deleting another person's account | §5 |
 | `Can Undelete Account` | Restoring a deleted account, before or after the purge | §5 |
-| `WaiverReader`† | Reading waivers; setting and clearing the minor mark; recording guardian consent | §5 |
-| `DocumentDeleter`† | Deleting Documents and Issuances | §4 |
+| `WaiverReader`† | Reading and accepting waivers; confirming and clearing the minor mark; recording guardian consent | §5 |
+| `DocumentDeleter`† | Deleting Documents | §4 |
 | `CatalogEditor`† | Skill Catalog editing (incl. categories) | §6 |
 | `CustomSkillCreator`† | Creating custom skills | §6 |
-| `Committer`† | Working → Committed transitions | §23 |
+| `Committer`† | Working → Committed transitions, and moving Committed work back to Working. Not for Events | §23 |
 | `RegistrationApprover` | Approving new player registrations | §7a |
 | `RegistrationManager`† | Releasing unpaid spots | §3 |
 | `PaymentRecorder`† | Recording payments at the door and confirming vouched ones | §8 |
@@ -378,12 +379,16 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 | `BanViewer`† | Seeing bans (incl. retained PII) and the blocked-IP list | §5, §7 |
 | `BanManager`† | Setting and lifting bans, and changing the blocked-IP list | §5, §7 |
 | `CheckIn`† | Marking and unmarking attendance | §9 |
-| `DocumentIssuer`† | Issuing Documents to characters | §4 |
-| `CharacterApprover`† | Approving PCs | §6 |
+| `PaperFormEntry`† | Entering a paper form: creates the account and registration, and types in the medical answers. It doesn't allow reading anyone else's | §11 |
+| `DocumentIssuer`† | Issuing Documents to characters, and undoing a wrong issue | §4 |
+| `CharacterApprover`† | Approving PCs; retiring a player's character | §6, §13 |
+| `LetterReader`† | Reading post-event letters | §10 |
 | `ItemCatalogEditor`† | Items catalog editing | §19 |
 | `InventoryEditor`† | Inventory entries, owners, storage designations | §19 |
 | `EventCreator`† | Creating Event objects | §24 |
-| Medical-data tag(s) | Seeing medical data and emergency contacts (except the severe-allergy flag); taking them offline; printing the medical sheet | §5, §18 |
+| `EventCloser`† | Closing and reopening an Event | §24 |
+| Medical-data tag | Seeing medical data and emergency contacts (except the severe-allergy flag); taking them offline (with `OfflineCopy`†); printing the medical sheet | §5, §18 |
+| `KitchenReader`† | Seeing dietary needs only, for people at the event. Exists only while meals are turned on (P17) | §21 |
 | `WikiPublisher`† | Publishing to the player wiki. Any staff member can take a page down | §25 |
 | `WikiModerator`† | Permanently removing player notes and group pages | §25 |
 | `OfflineCopy`† | Making a personal offline copy | §18 |
@@ -391,25 +396,49 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 
 ### Default Roles
 
-**bunnyarchives ships with these Roles**, so a campaign doesn't have to build its own from single tags. Every one of them also includes `Staff`.
+**bunnyarchives ships with these Roles**, so a campaign doesn't have to build its own from single tags. Every one of them except Medical and Treasurer also includes `Staff`. Those two can be held by someone who isn't staff, who then doesn't see plots or the staff wiki.
 
 | Role | For | Tags |
 |---|---|---|
 | **Staff member** | Everyone on staff | `StaffFreeReg`, `OfflineCopy`† |
-| **Check-in** | Running the door | `CheckIn`†, `PaymentRecorder`†, `WaiverReader`†, `DocumentIssuer`†, `BanViewer`† |
-| **Plot** | Writing and approving content | `Committer`†, `CharacterApprover`†, `CustomSkillCreator`†, `DocumentIssuer`†, `WikiPublisher`† |
+| **Check-in** | Running the door | `CheckIn`†, `PaperFormEntry`†, `PaymentRecorder`†, `WaiverReader`†, `DocumentIssuer`†, `BanViewer`† |
+| **Plot** | Writing and approving content | `Committer`†, `CharacterApprover`†, `CustomSkillCreator`†, `DocumentIssuer`†, `LetterReader`†, `WikiPublisher`† |
 | **Rules and props** | The skill list, items and inventory | `CatalogEditor`†, `ItemCatalogEditor`†, `InventoryEditor`† |
-| **Event lead** | Planning and running an event | `EventCreator`†, `RegistrationManager`†, `Committer`†, `EventHost`†, medical-data tag(s), `BanViewer`† |
-| **Medical** | The named medical holder (§5) | medical-data tag(s) |
+| **Event lead** | Planning and running an event | `EventCreator`†, `EventCloser`†, `RegistrationManager`†, `Committer`†, `EventHost`†, medical-data tag, `BanViewer`† |
+| **Medical** | The named medical holders (§5) | medical-data tag, `OfflineCopy`† |
 | **Treasurer** | Money | `PaymentRecorder`†, `RefundRecorder`†, `RegistrationManager`†, `CommunityFundManager` |
 | **Community** | New accounts, bans and the player wiki | `RegistrationApprover`, `BanViewer`†, `BanManager`†, `WikiModerator`† |
 | **Director** | Running the campaign | Every tag above except `CommunityFundManager`, plus `TagAdmin`, `PolicyAdmin`, `AuditReader`†, `AccountManager`†, `AccountDeleter`†, `Can Undelete Account`, `Read Deleted Content`, `DocumentDeleter`† |
 
 - **A campaign can change them freely**: rename, edit or delete any of them, add its own, or give a person single tags as well. Each default can be put back as it was.
-- **They can be held in any combination.** No default Role may reduce what another one allows.
+- **They can be held in any combination.** No default Role may reduce what another one allows. If two Roles share a tag, losing one Role leaves the tag in place through the other.
 - **A Director can do everything an Event lead can**, including seeing medical data. Donor details stay with fund managers (§3). A Director can add that tag for themselves, and it is logged.
+- **Event leads see medical data by default, as Directors do.** The tag isn't tied to one event: a holder can see every player's medical data, all year. The audit log records changes, not views, so nobody can later tell who looked.
+- **`KitchenReader`† is in no default Role.** It is given to whoever cooks.
+- **"Remove all staff access" is one action**, for when someone leaves. It needs `TagAdmin`, and takes away every Role and tag the person holds. Root is the exception: it must be removed from root mode.
 - **Updating bunnyarchives never changes a campaign's Roles.** If an update adds a tag, `TagAdmin` holders are shown which Role it is suggested for.
 - **Two tags are in no default Role**: `RootLogReader`† and `OpsAdmin`†. Someone with root can already do both in root mode. The tags are for giving either one to a person who doesn't have root.
+
+### Default Access
+
+Who can do what as shipped. "Staff" means any holder of `Staff`. A Draft can be seen only by its owner, except for Events (§23).
+
+| Record | Reads | Creates | Edits |
+|---|---|---|---|
+| Plot | Staff | Staff | Staff |
+| Activity | Staff | Staff | Staff |
+| Character sheet | Its player; Staff | The player (PC); Staff (NPC) | The player (own PC, within the rules of §6); Staff. Retiring a player's character needs `CharacterApprover`† |
+| Staff notes on a character (§12) | Staff | Staff | Staff |
+| Post-event letter | Its author; `LetterReader`† | Someone who attended (§10) | Nobody, once submitted. The author can replace it (§10) |
+| Profile | The person. Staff see name, email, phone, the minor mark and whether a valid waiver is on file. Medical data follows §5 | The person; `AccountManager`†; `PaperFormEntry`† | The person |
+| Registration | The player; Staff | The player; `PaperFormEntry`† | The player can cancel (§3); `RegistrationManager`† |
+| Inventory | Staff | `InventoryEditor`† | `InventoryEditor`† |
+
+### Signing In
+
+- **Holders of root, `TagAdmin` or the medical-data tag need a second step: a code from an authenticator app.** It needs no internet, so it works on the main event laptop too (§18). Directors hold two of these by default, so every Director uses it.
+- **Someone who loses their authenticator app** asks a root holder to reset it, after confirming who they are.
+- **Sign-in locks for a while after repeated failures.**
 
 ### Accounts Set Up by Staff
 
@@ -762,7 +791,7 @@ One row per policy. Every future "configurable" or "policy-driven" statement in 
 ### Event Closeout
 
 - **A close-the-event form that multiple staff members contribute to**, with **required notes**. It accepts direct inventory entries not tied to any activity (*"1 small red lantern, broken when stepped on"*) and **aggregates every Activity Closeout's proposed inventory changes** for the event.
-- **The Event itself is a §23 lifecycle object** — Draft (planning) → Working (published/live) → **Committed (closed out)**; **no Issued state for events.** **All staff can see a Draft event**, not only its owner; players see it once it is Working. Creating an Event is gated by **`EventCreator`†**. The Event Closeout is the Event's Working → Committed transition: contributions accumulate in Working; an **auditor commits** via the standard `Committer`† gate.
+- **The Event itself is a §23 lifecycle object** — Draft (planning) → Working (published/live) → **Committed (closed out)**; **no Issued state for events.** **All staff can see a Draft event**, not only its owner; players see it once it is Working. Creating an Event is gated by **`EventCreator`†**. The Event Closeout is the Event's Working → Committed transition: contributions accumulate in Working; an **auditor commits**, which needs **`EventCloser`†**. Reopening a closed Event needs it too, and `Committer`† covers neither.
 - **The commit audit walks Inventory entry by entry** — *white 6" candles*: here is every proposed change and who proposed it. The auditor **soft-deletes duplicates** (*"6 candles, broken when stepped on"* and *"6 candles, stepped on"* are one event, not two), **resolves flagged disagreements**, and commits. **Commit applies the adjustments** (§19) and produces the post-event broken/consumed report.
 - **Until commit, quantities do not change.** Last-seen locations (§19) update on run regardless — that is a fact about where things went, not a count.
 - **Each adjustment is applied only once.** If a closeout is reopened and committed again, only the difference is applied. Reopening a closeout doesn't make the event live again.
@@ -888,6 +917,7 @@ Deliberately not being built yet.
 - **⬆ HIGH PRIORITY — Notification seam beyond email**, most likely a Discord server: delivery channel for on-deck alerts and assignment-change events (§16). Dashboard-only until then.
 - **Offline door-registration queue** (parked mitigation for R7): identity creation, ban-flag matching, and payment recording folded into the offline sync model (§11, §18). Accepted fallback for now is paper at the door; keep the seam.
 - Per-tag granter lists (v1: single `TagAdmin`; §15).
+- Permissions set on a single record or a single field, and the screens to edit them (§15). 1.0 ships defaults for each kind of record, plus the named rules for medical fields and post-event letter sections.
 - Side-by-side in-app merge/resolution UI for refused edits (§12).
 - Full per-object edit-history viewing (current state + audit trail only, for now; audit prunes per §15 retention).
 - **LLM assistance (staff-facing)** — deferred wholesale; this set of ideas needs refinement before it's actionable. As sketched: an optional LLM tool reads PELs and suggests which sections should route to which plots; it **never auto-applies** (each individual suggestion requires explicit staff approval); approved suggestions are tagged in metadata as applied "via AI agent" (mirroring the metadata convention for staff-moved PEL info, §17).

@@ -47,6 +47,12 @@ starts a fresh one.
   a restored account comes back without staff powers. The audit log is
   kept for 3 years by default, never stores passwords, and always records
   the most sensitive actions (§15).
+- `docs/requirements/incoming-requirements.md`: permission rules (§15).
+  Each tag gates only its own action, one table lists what staff can do by
+  default, and holders of root, `TagAdmin` or the medical tag need a second
+  sign-in step. New tags cover reading post-event letters, closing events,
+  entering paper forms and the kitchen. Per-field permissions move to a
+  later phase.
 - `docs/superpowers/specs/2026-12-27-wikis-design.md`: fixes from the
   design review. Player notes open only after a person's first event,
   groups work by invitation, moderators can permanently remove notes, and
