@@ -17,7 +17,7 @@ from typing import ClassVar
 from django.apps import apps
 from django.core.exceptions import ImproperlyConfigured
 from django.db import models
-from django.db.models.signals import class_prepared, pre_delete, pre_save
+from django.db.models.signals import class_prepared, pre_delete
 
 
 class UseSave(Exception):
@@ -89,12 +89,6 @@ class Guarded(models.Model):
 
     save.alters_data = True
 
-    def save_base(self, *args, **kwargs):
-        _check_writing()
-        super().save_base(*args, **kwargs)
-
-    save_base.alters_data = True
-
     def delete(self, *args, **kwargs):
         _check_writing()
         return super().delete(*args, **kwargs)
@@ -102,15 +96,14 @@ class Guarded(models.Model):
     delete.alters_data = True
 
 
-def _refuse_signals(sender, **kwargs):
-    # Django's own save and delete, called directly or by a cascade, skip the methods
-    # above. These signals still reach us.
+def _guard_deletes(sender, **kwargs):
+    # A cascade, or Django's own delete called directly, skips the method above and writes
+    # without asking a query set. This signal still reaches us.
     if issubclass(sender, Guarded):
-        pre_save.connect(_check_writing, sender=sender)
         pre_delete.connect(_check_writing, sender=sender)
 
 
-class_prepared.connect(_refuse_signals)
+class_prepared.connect(_guard_deletes)
 
 
 class PartKind(Enum):

@@ -17,7 +17,7 @@ from core.records import Guarded, UseSave, is_writing
 # The table an INSERT, UPDATE or DELETE names, with or without quotes or "main." before it.
 _WRITE = re.compile(
     r"""\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)
-    (?=[\s"`\[]) \s* (?:["`\[]?\w+["`\]]?\s*\.\s*)? ["`\[]?(\w+)""",
+    (?=[\s"'`\[]) \s* (?:["'`\[]?\w+["'`\]]?\s*\.\s*)? ["'`\[]?(\w+)""",
     re.IGNORECASE | re.VERBOSE,
 )
 _COMMENT = re.compile(r"--[^\n]*|/\*.*?\*/", re.DOTALL)

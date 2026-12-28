@@ -1,6 +1,7 @@
 """There is one way to write a record or the change log: core.save.save."""
 
 import contextvars
+import os
 import subprocess
 import sys
 import threading
@@ -80,9 +81,7 @@ class RecordsRefuseByThemselvesTests(OneWayTestCase):
 
     def setUp(self):
         super().setUp()
-        unwatched = testing.unwatched()
-        unwatched.__enter__()
-        self.addCleanup(unwatched.__exit__, None, None, None)
+        self.enterContext(testing.unwatched())
 
     def test_the_record_itself(self):
         note = self.note
@@ -93,6 +92,7 @@ class RecordsRefuseByThemselvesTests(OneWayTestCase):
                 note.delete,
                 note.save_base,
                 lambda: note.save(update_fields=["title"]),
+                lambda: note.save(update_fields=[]),  # Django would quietly do nothing
                 lambda: Note(title="x").save(),
                 # Django's own methods, called past ours. loaddata saves like the last one.
                 lambda: models.Model.save(note),
@@ -118,6 +118,12 @@ class RecordsRefuseByThemselvesTests(OneWayTestCase):
                 lambda m=manager: m.bulk_create([Note()]),
                 lambda m=manager: m.bulk_create([]),
                 lambda m=manager: m.bulk_update([self.note], ["title"]),
+                lambda m=manager: m.bulk_update([], ["title"]),
+                # What Django's own saving comes down to.
+                lambda m=manager: m._insert([self.note], Note._meta.concrete_fields),
+                lambda m=manager: m.filter(pk=self.note.pk)._update(
+                    [(Note._meta.get_field("title"), None, "x")]
+                ),
                 lambda m=manager: m.using("default").update(title="x"),
                 lambda m=manager: m.values("title").update(title="x"),
                 lambda m=manager: m.all()._raw_delete("default"),
@@ -166,6 +172,8 @@ class WatchTests(OneWayTestCase):
             'update "core_tests_note" set title = \'x\'',
             "UPDATE OR IGNORE core_tests_note SET title = 'x'",
             'UPDATE main."core_tests_note" SET title = \'x\'',
+            "UPDATE 'core_tests_note' SET title = 'x'",
+            "DELETE FROM 'main'.'core_tests_note'",
             "WITH t AS (SELECT '--') UPDATE core_tests_note SET title = 'x'",
             "DELETE FROM core_tests_note",
             "DELETE FROM `core_tests_note`",
@@ -239,6 +247,20 @@ class OtherConnectionTests(BunnyTransactionTestCase):
             run_sql("DELETE FROM core_tests_note")
 
 
+class OnlyRecordsTests(OneWayTestCase):
+    def test_save_will_not_write_the_log_tables_for_a_caller(self):
+        before = everything()
+        line, version = Change.objects.first(), PartVersion.objects.first()
+        for op in (
+            Create(Change()),
+            Update(line, {"after": "forged"}),
+            Update(version, {"change_id": uuid.uuid4()}),
+        ):
+            with self.subTest(op.record), self.assertRaisesMessage(TypeError, "record"):
+                save(op, by=ada)
+        self.assertEqual(everything(), before)
+
+
 class OnlyWhileWritingTests(OneWayTestCase):
     """Being inside save opens the door for save's own writes, and nothing else."""
 
@@ -295,7 +317,7 @@ class NeverOnARealDatabaseTests(BunnyTestCase):
         done = subprocess.run(
             [sys.executable, "-c", code],
             cwd=settings.BASE_DIR,
-            env={"DJANGO_SETTINGS_MODULE": "bunnyarchives.settings"},
+            env={**os.environ, "DJANGO_SETTINGS_MODULE": "bunnyarchives.settings"},
             capture_output=True,
             text=True,
         )

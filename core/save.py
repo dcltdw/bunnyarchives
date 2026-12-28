@@ -269,6 +269,8 @@ class _Action:
                         "the edit was based on."
                     )
                 based_on = op.based_on[name]
+                if not isinstance(based_on, uuid.UUID | None):  # it would never match
+                    raise ValueError(f"based_on for {record_type.kind}.{name} must be a UUID.")
                 if based_on != found[name]:
                     self.stale.append((*key, name))
                     continue
@@ -338,6 +340,8 @@ def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
     for op in ops:
         if not isinstance(op, (Create, Update)):
             raise TypeError(f"save() can't do a {type(op).__name__}.")
+        if not isinstance(op.record, Record):
+            raise TypeError(f"save() writes records, not a {type(op.record).__name__}.")
     received_at = timezone.now()
     if made_at is None:
         made_at = received_at

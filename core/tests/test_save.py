@@ -4,6 +4,7 @@ import uuid
 from unittest import mock
 
 from django.db import IntegrityError
+from django.db.models import F
 
 from core import save as saving
 from core.models import Change, PartVersion
@@ -78,6 +79,7 @@ class CreateTests(SaveTestCase):
         lines = list(Change.objects.all())
         self.assertEqual([line.id for line in lines], [c.id for c in done.changes])
         self.assertEqual([line.seq for line in lines], sorted(line.seq for line in lines))
+        self.assertEqual([line.seq for line in lines], [c.seq for c in done.changes])
         for line in lines:
             self.assertEqual(
                 (line.op, line.record_kind, line.record_id, line.actor_id, line.root_mode),
@@ -187,6 +189,15 @@ class UpdateTests(SaveTestCase):
         note = self.make()
         self.remember(note)
         self.assertRaises(ValueError, save, Update(note, {"title": "B"}), by=ada)
+        self.assert_unchanged(note)
+
+    def test_a_version_given_as_text_is_refused_rather_than_called_stale(self):
+        note = self.make()
+        old = versions(note)
+        self.remember(note)
+        as_a_form_sends_it = {"title": str(old["title"])}
+        with self.assertRaisesMessage(ValueError, "title"):
+            save(Update(note, {"title": "B"}, as_a_form_sends_it), by=ada)
         self.assert_unchanged(note)
 
     def test_state_needs_no_version_and_ignores_an_old_one(self):
@@ -404,6 +415,8 @@ class TypeTests(SaveTestCase):
             (sample, "count", "penicillin"),
             (sample, "count", 98765.5),
             (sample, "count", None),
+            (sample, "count", F("count") + 1),
+            (sample, "data", F("count")),
             (sample, "day", datetime.datetime(2027, 1, 2, 3, 4, tzinfo=datetime.UTC)),
             (sample, "day", "penicillin"),
             (sample, "moment", datetime.datetime(2027, 1, 2, 3, 4)),
