@@ -1,9 +1,10 @@
 """Which address shows which page."""
 
-from django.urls import path
+from django.urls import include, path
 
 from core.views.home import home
 
 urlpatterns = [
     path("", home, name="home"),
+    path("", include("people.urls")),
 ]

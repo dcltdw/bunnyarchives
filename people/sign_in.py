@@ -1,4 +1,4 @@
-"""Signing in: checking and changing passwords.
+"""Signing in: passwords, and how long a sign-in lasts.
 
 No password or hash is put in a message here, and `sensitive_variables` keeps them out of
 error reports.
@@ -6,18 +6,26 @@ error reports.
 
 import unicodedata
 
+from django.conf import settings
+from django.contrib.auth import login
 from django.contrib.auth.backends import BaseBackend
 from django.contrib.auth.hashers import make_password
 from django.db import transaction
+from django.utils import timezone
+from django.utils.crypto import constant_time_compare
 from django.views.decorators.debug import sensitive_variables
 
 from core.save import Actor, Refusal, Update, save
 from people import failures
-from people.models import Person, tidy_email
+from people.models import Person, new_stamp, tidy_email
 
 MAX_PASSWORD_LENGTH = 200
 # No text longer than this can come down to MAX_PASSWORD_LENGTH in the standard form.
 _MAX_TYPED_LENGTH = 4 * MAX_PASSWORD_LENGTH
+
+# What a session holds about its sign-in, besides what Django puts there.
+_SIGNED_IN_AT = "signed_in_at"
+_STAMP = "sign_in_stamp"
 
 
 class Locked(Exception):
@@ -32,6 +40,11 @@ class SignedInPeople(BaseBackend):
 
     def get_user(self, user_id):
         return Person.objects.filter(pk=user_id).first()  # a deleted account is nobody
+
+
+def _visitor(request) -> str:
+    """The visitor's internet address, as the server has it."""
+    return request.META.get("REMOTE_ADDR", "")
 
 
 @sensitive_variables()
@@ -57,7 +70,7 @@ def try_password(request, email: str, password: str) -> Person | None:
     email = tidy_email(email)
     # Counted as wrong before it is checked, so tries at the same moment can't get past the
     # lock. A right password takes its count back.
-    counted = failures.count_try(email, request.META.get("REMOTE_ADDR", ""))
+    counted = failures.count_try(email, _visitor(request))
     if counted is None:
         raise Locked
     try:
@@ -93,3 +106,32 @@ def set_password(person: Person, raw: str, by: Actor, must_change: bool = False)
                 "The password was not changed, because a later change is already stored. "
                 "Check the clock of the computer it came from, then try again."
             )
+
+
+def finish_sign_in(request, person: Person) -> None:
+    """Sign `person` in on this browser, once every step of signing in has passed."""
+    login(request, person)
+    request.session[_SIGNED_IN_AT] = timezone.now().timestamp()
+    request.session[_STAMP] = person.sign_in_stamp
+    failures.clear(person.email, _visitor(request))
+
+
+def sign_in_stands(request) -> bool:
+    """Whether the sign-in of this signed-in request is still good."""
+    signed_in_at = request.session.get(_SIGNED_IN_AT)
+    stamp = request.session.get(_STAMP)
+    if signed_in_at is None or stamp is None:  # not made by finish_sign_in
+        return False
+    if timezone.now().timestamp() - signed_in_at >= settings.SIGN_IN_LASTS.total_seconds():
+        return False
+    return constant_time_compare(stamp, request.user.sign_in_stamp)
+
+
+def end_sign_ins(person: Person, by: Actor) -> None:
+    """Sign `person` out everywhere. Raises Refusal if that did not take effect."""
+    done = save(Update(person, {"sign_in_stamp": new_stamp()}), by=by)
+    if done.superseded:
+        raise Refusal(
+            "They have not been signed out, because a later change is already stored. Check "
+            "the clock of the computer it came from, then try again."
+        )

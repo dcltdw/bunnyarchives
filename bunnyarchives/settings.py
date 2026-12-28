@@ -10,6 +10,7 @@ BUNNY_DEBUG      "1" or "on" while developing. Never on a real site.
 """
 
 import copy
+import datetime
 import os
 from pathlib import Path
 
@@ -54,6 +55,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "people.middleware.SignInLimits",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "django.middleware.csp.ContentSecurityPolicyMiddleware",
 ]
@@ -65,6 +67,10 @@ AUTHENTICATION_BACKENDS = ["people.sign_in.SignedInPeople"]
 SILENCED_SYSTEM_CHECKS = ["auth.W004"]
 # Argon2id is slow to guess, and no other kind of hash is accepted.
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.Argon2PasswordHasher"]
+LOGIN_URL = "sign_in"
+# How long a sign-in lasts from when it was made, however much it is used.
+SIGN_IN_LASTS = datetime.timedelta(days=28)
+SESSION_COOKIE_AGE = int(SIGN_IN_LASTS.total_seconds())
 
 ROOT_URLCONF = "bunnyarchives.urls"
 ASGI_APPLICATION = "bunnyarchives.asgi.application"
@@ -111,6 +117,10 @@ TIME_ZONE = "UTC"
 SECURE_CSP = {
     "default-src": [CSP.SELF],
     "img-src": [CSP.SELF, "data:"],
+    # default-src does not cover these two: where a form may be sent, and what a page's own
+    # <base> may say.
+    "form-action": [CSP.SELF],
+    "base-uri": [CSP.SELF],
 }
 
 SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = not DEBUG

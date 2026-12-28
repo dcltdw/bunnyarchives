@@ -15,6 +15,12 @@ class HomePageTests(BunnyTestCase):
     def test_only_our_own_files_may_load(self):
         self.assertIn("default-src 'self'", self.client.get("/")["Content-Security-Policy"])
 
+    def test_forms_and_addresses_stay_on_our_site(self):
+        # default-src does not cover these two.
+        policy = self.client.get("/")["Content-Security-Policy"]
+        self.assertIn("form-action 'self'", policy)
+        self.assertIn("base-uri 'self'", policy)
+
     def test_page_suits_phones_and_screen_readers(self):
         page = self.client.get("/")
         self.assertContains(page, '<html lang="en">')
