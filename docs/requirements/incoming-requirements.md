@@ -160,6 +160,7 @@ A registration is always in one of these states:
 - **An accepted waiver lasts until a new version is required.** When staff change the required version (P5), older ones stop counting, and players are asked to sign the new one.
 - **Registration goes ahead without a valid waiver**, and tells the player what is missing. **Nobody is checked in until every required waiver is accepted**, which can happen at the door.
 - **Deleting an account makes its waivers void at once.** The documents are still kept forever (below), but they stop counting as on file. **They stay void even if the account is restored**, so a returning player signs again.
+- **Players in the UK or the EU are out of scope.** Keeping waivers and other records after an account is deleted has not been checked against the privacy laws there. A campaign with players there should get qualified advice first.
 
 ### Deletion Model (resolved)
 
@@ -1018,7 +1019,6 @@ Everything not listed as deferred below is in 1.0. This is the order to build it
 
 Questions that still need a decision.
 
-- **Whether any players are in the UK or the EU.** If so, a named person asks someone qualified whether waivers may be kept forever (§5).
 - **Policy defaults still marked *unstated*** (§22): maximum root tag count (P14) and skill category vocabulary (P20).
 - **Tag names still marked †** (§15): suggested, to be finalized on creation.
 

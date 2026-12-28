@@ -72,6 +72,7 @@ starts a fresh one.
   minors (§3, §5, §7). Registration has named states and players can
   cancel. A waiver lasts until a new version is required, and is void once
   its account is deleted. Sign-up asks whether someone is under 18.
+  Players in the UK or the EU are out of scope.
 - `docs/requirements/incoming-requirements.md`: a new Wikis section (§25)
   states what the staff and player wikis must do, with matching tags
   (`WikiPublisher`, `WikiModerator`), policies (P26 to P29) and accepted
