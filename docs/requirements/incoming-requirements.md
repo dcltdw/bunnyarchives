@@ -19,7 +19,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
 - **Players and staff are both people.** One person can be both (staff register for events, run NPCs, may play PCs). Player and staff are facets of a common "Person" concept. **A person is staff if they hold the `Staff` tag** (§15).
 - **IDs are always random GUIDs, and are never reused**, not even after a restore from backup. Seeing a GUID should tell anyone "this is an ID". Names and codes that people read are separate from the ID.
 - **Everyone can use it.** Meaning is never shown by colour alone, every chart has a text or table version, and everything works from a keyboard.
-- **It works in a browser on laptops, tablets and phones.** Personal offline copies are the exception: laptops only in 1.0 (§18).
+- **It works in a browser on laptops, tablets and phones.** Personal offline copies are the exception: laptops only in 1.0 (§18). **1.0 is built and tested on Macs and iPhones.** Windows and Android come later.
 
 
 ## Terminology
@@ -142,7 +142,7 @@ A registration is always in one of these states:
   - *Hidden from you: ask ⟨medical holder⟩*: shown to staff without the tag on **every** profile, whether or not there is data, so the label itself reveals nothing.
 - **Every registration asks the person to confirm or update their medical data**, including the severe-allergy flag and emergency contact. "None" is an answer.
   - **Once an event has been handed to the main laptop (§18), the form also says "tell staff at check-in about any change"**, because later changes may not reach the laptop or the printed sheet. The laptop shows when its medical details were last updated.
-- **Each event has two named medical holders on site**, so there is still one if the other is hurt or away. Each holds the medical tag, and carries an offline copy (§18) and a printed sheet of medical details and emergency contacts. **Printing the sheet needs the medical tag**, and it is destroyed after the event.
+- **Each event has two named medical holders on site**, so there is still one if the other is hurt or away. Each holds the medical tag, and carries a full offline copy (§18) and a printed sheet of medical details and emergency contacts. In 1.0 a full copy needs a Mac; a holder without one uses the main laptop and the printed sheet. **Printing the sheet needs the medical tag**, and it is destroyed after the event.
 - **Minors are allowed.** At registration, every player is checked for **valid waiver(s) on file; which waivers are required is configurable** (P5). See [Waivers](#waivers).
 - **Sign-up asks "are you under 18?"** Yes sets the minor mark at once. The answer is self-reported, and whoever checks the waiver confirms it, or sets the mark if the answer was wrong.
 - **A minor is also asked for the month they turn 18.** Staff are reminded when it arrives, and then clear the mark.
@@ -603,7 +603,7 @@ Who can do what as shipped. "Staff" means any holder of `Staff`. A Draft can be 
 
 ## 18. Offline Support
 
-Events are expected to have internet; one with none is very unusual. The main event laptop is there for when the internet fails, or was never there. **Local wifi is assumed**, and its router is a single point of failure, so bring a spare router.
+Events are expected to have internet; one with none is very unusual. The main event laptop is there for when the internet fails, or was never there. **Local wifi is assumed**, from the campaign's own router. There is no spare. If the router fails, the door uses the main laptop's own screen, and paper.
 
 Offline work has two parts: one **main event laptop** that everyone on the wifi uses, and **personal offline copies** for staff who are out of range.
 
@@ -618,6 +618,7 @@ Offline work has two parts: one **main event laptop** that everyone on the wifi 
 - **Emails wait until the next sync**, because the laptop may have no internet. Staff with `AccountManager` can set a temporary password in person (§15).
 - **Setting up the main laptop needs the medical tag as well as `EventHost`**, because it holds medical data.
 - **The main laptop is trusted (R17).** The online site believes what it sends.
+- **In 1.0 the main laptop and its replacement are Macs** with the current version of Python.
 
 ### Handing an Event Over and Back
 
@@ -628,7 +629,7 @@ Offline work has two parts: one **main event laptop** that everyone on the wifi 
 
 ### If the Main Laptop Fails or Is Lost
 
-- **The backup on the stick can be restored onto any laptop**, which then takes over. This needs the same tags as setting up the main laptop.
+- **The backup on the stick can be restored onto any other Mac that has Python**, which then takes over. The stick carries bunnyarchives itself, so this needs no internet. This needs the same tags as setting up the main laptop.
 - **Someone with `EventHost` can take the event back online without the laptop.** A loud warning says that anything the laptop hasn't synced will be missing.
 - **If the old laptop turns up later, it is no longer in charge.** Changes it still holds go on the list of refused changes below, so staff can approve them.
 
@@ -650,6 +651,7 @@ Offline work has two parts: one **main event laptop** that everyone on the wifi 
 
 ### Personal Offline Copies
 
+- **There are two kinds.** Holders of the medical tag get a **full copy**: bunnyarchives installed on their own Mac. Everyone else gets a **light copy**: one locked file that opens in a browser. The light copy has no medical details except the severe-allergy flags, and no email addresses or phone numbers.
 - **"Download all info for upcoming event"** makes a copy on a laptop for use out of wifi range. It is read-only except for two things: **comments on activities** (§14) and **Activity Closeout writeups** (§24). Check-in, the schedule and statuses change only on the main laptop.
 - **New comments and writeups go to the main laptop when the person is back on the wifi**, or straight to the online site if the event has been handed back.
 - **Each copy belongs to one person** and opens with their own passphrase. Everything done in it is recorded as theirs.
@@ -660,17 +662,18 @@ Offline work has two parts: one **main event laptop** that everyone on the wifi 
 ### Protecting Data on Laptops
 
 - **Every copy is encrypted**: the main laptop, the backup stick and personal copies. The stick is wiped after hand-back.
-- **Medical data and contact details (§5) are removed from every laptop copy a set time after the event (P24).** This needs no internet; if the laptop is off, it happens the next time the copy is opened. **Work that has not synced is never removed**, and the person is told it is waiting. Sign-in details stay until that work has synced, so nobody is locked out of it.
+- **Medical data and contact details (§5) are removed from the main laptop and every full copy a set time after the event (P24).** This needs no internet; if the laptop is off, it happens the next time the copy is opened. **Work that has not synced is never removed**, and the person is told it is waiting. Sign-in details stay until that work has synced, so nobody is locked out of it.
+- **A light copy can't delete anything from itself.** After the same date it refuses to open, and the severe-allergy flags stay inside it, locked, until its owner deletes the file (R19).
 - **The dashboard can be locked.** A Lock button, or a period with no activity (P25), returns the screen to the dashboard, which keeps updating. Doing anything else needs a personal sign-in.
 - **The lock protects only bunnyarchives, not the rest of the computer.** The main laptop should therefore show the dashboard from a restricted computer account, not a Director's own.
 
 ### Test Before Building
 
-None of this has been tried. Test it before planning build step 2:
+None of this has been proven. How it will be built and tested is in the [site and laptop design](../superpowers/specs/2026-12-27-site-and-laptop-design.md).
 
-1. Phones reach the main laptop over the wifi with no security warning, and stay connected although the wifi has no internet.
-2. One full cycle works: hand over, a few check-ins, a sync, and hand back.
-3. An event is restored from the backup stick onto another laptop.
+1. **Before any laptop code is written:** iPhones reach the main laptop over the wifi with no security warning, and stay connected although the wifi has no internet.
+2. **As the first pieces of build step 2, before the rest of it:** one full cycle works (hand over, a few check-ins, a sync, and hand back), and an event is restored from the backup stick onto another Mac.
+3. **When Windows and Android are added:** the same tests again on those.
 
 Later phase: syncing personal copies directly with each other, with no main laptop.
 
@@ -982,6 +985,7 @@ Consolidated register of risks that have been surfaced and **deliberately accept
 | R7 | **At-the-door registration has no offline path** — the flow most exposed to an outage at the worst moment. | §11, §18, §20 | **Accepted.** Fallback: paper at the door, entered after reconnect (§11). Attendance still marks offline for everyone the main event laptop knows. Seam kept for an offline door-reg queue (deferred). |
 | R12 | **Offline copies freeze permissions when they are made.** A tag revoked online on Saturday doesn't reach a personal copy made on Friday, or the main event laptop until it next syncs. **Plots stay readable in a personal copy for good**, even after its owner leaves the staff; only medical and contact details are removed. | §15, §18 | Accepted for reading. Changes are different: permissions are checked again at sync (§18). |
 | R17 | **The main event laptop is trusted.** Whoever controls it can write changes in anyone's name, and the online site believes them. Root mode works on it, and root can be granted there. A lost or stolen laptop stays trusted and can still sync, and nobody is made to change a password. | §15, §18 | Accepted. `EventHost` is therefore a top-tier tag, close to root in what it makes possible. |
+| R19 | **A light offline copy can't delete its own data.** It holds severe-allergy flags, and refuses to open after the P24 date, but they stay inside the locked file until its owner deletes it. | §5, §18 | Accepted. Missing a severe allergy out of wifi range is the greater harm. |
 | R13 | **Changing P28 from *secret* to *public* makes every unmarked secret on the staff wiki publishable at once.** Nothing forces pages to be reviewed again. | §25 | Accepted. The preview still shows what each publish would send. |
 | R18 | **Every DokuWiki security update waits for a volunteer to re-check our plugin.** Until then the wikis run the older version. | §25 | Accepted. |
 | R14 | **A card payment recorded at the door may not have gone through.** The record rests on what the staff member saw. | §8 | Accepted. It is marked *vouched*, and staff follow up. |
@@ -1003,8 +1007,10 @@ Consolidated register of risks that have been surfaced and **deliberately accept
 Everything not listed as deferred below is in 1.0. This is the order to build it in, so that one event can run as early as possible.
 
 1. **One event, online**: accounts, registration, payment, waivers, characters, check-in, documents and PELs. Permissions are the tags and the default Roles, used as simple gates.
-2. **The main event laptop** (§18).
-3. **Everything else**, wikis included.
+2. **The main event laptop, with everything in §18.** That includes plots, activities, the schedule, both dashboards, closeouts, the items and inventory that activities need, and personal offline copies.
+3. **Everything else**, wikis included. Season passes, the community fund, transfers and paying for someone else (§3) are here, not in step 1.
+
+**How steps 1 and 2 are built** is in the [site and laptop design](../superpowers/specs/2026-12-27-site-and-laptop-design.md). **1.0 needs all three steps, on Macs and iPhones.**
 
 **The first real event needs steps 1 and 2 both finished.** Until then the site holds made-up data only (§20).
 
@@ -1031,6 +1037,7 @@ Deliberately not being built yet.
 - Printed labels for storage containers (§19).
 - Batch printing from `.md` and `.txt` files (§19).
 - PEL section → staff-member routing implementation (seam exists now, feature later).
+- Windows laptops and Android phones: support and testing (§18).
 - Syncing personal offline copies directly with each other, with no main event laptop (§18).
 - Correcting for a wrong clock on the main event laptop when comparing times (§12).
 - **⬆ HIGH PRIORITY — Notification seam beyond email**, most likely a Discord server: delivery channel for on-deck alerts and assignment-change events (§16). Dashboard-only until then.
