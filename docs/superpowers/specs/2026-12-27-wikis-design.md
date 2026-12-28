@@ -151,7 +151,7 @@ Publish to player wiki                as: [Amy Chen       v]
                                           [Preview selected]  [Publish]
 ```
 
-- **Who:** holders of the `WikiPublisher`† tag. There is no second approver.
+- **Who:** holders of the `WikiPublisher` tag. There is no second approver.
 - **Nothing starts ticked.** Each row shows who last edited the page and when, so a
   publisher can spot someone else's unfinished work.
 - **Preview:** shows exactly what players will see and what changed since last time.
@@ -267,7 +267,7 @@ audit trail (§15).
   then shows Mira, beside a signature that says Rowan. **So changing a name doesn't hide
   who wrote earlier notes**, and the name-change screen says so. Recording the name used
   for each edit is a later phase.
-- **Holders of `WikiModerator`† can reset someone's wiki name**, for example when it is
+- **Holders of `WikiModerator` can reset someone's wiki name**, for example when it is
   another player's character or a staff member's real name. The person then picks a new
   one.
 - DokuWiki's signature button normally inserts an email address. It is changed to
@@ -292,7 +292,7 @@ audit trail (§15).
   last member leaves, the group closes. Its pages stay readable by staff, and a moderator
   can remove them **(call)**.
 - **Each person can have only a few invitations open at once** **(call)**, and holders of
-  `WikiModerator`† can cancel any invitation. Otherwise an offensive group name could be
+  `WikiModerator` can cancel any invitation. Otherwise an offensive group name could be
   sent to someone again and again.
 - **A group page's address** is a phrase chosen by the creator plus a random ID, as for
   published pages. Group names don't appear in the wiki's page index, so members open
@@ -301,7 +301,7 @@ audit trail (§15).
 
 ### Moderation
 
-- **Holders of `WikiModerator`† can remove player notes and group pages**, either whole
+- **Holders of `WikiModerator` can remove player notes and group pages**, either whole
   pages or single old versions. This is for safety and privacy, for example when
   someone has posted another person's address.
 - **Removal is permanent and includes the page's history.** Deleting a page in DokuWiki

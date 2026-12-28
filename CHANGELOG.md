@@ -91,6 +91,11 @@ starts a fresh one.
   for an activity shown several times. The scheduling chart, container
   labels, the "very helpful" wizard tier and two batch-print formats move
   to a later phase.
+- `docs/requirements/incoming-requirements.md`: the remaining open items
+  are settled. Tag names are final, including three new ones:
+  `MedicalReader`, `AccountRestorer` and `DeletedContentReader`. At most 4
+  people hold root by default, skill categories start empty, and players in
+  the UK or the EU are out of scope.
 - `docs/requirements/incoming-requirements.md`: nine default Roles ship
   with bunnyarchives, and a campaign can change them (§15).
 - `docs/requirements/incoming-requirements.md`: uptime, backups and cost
