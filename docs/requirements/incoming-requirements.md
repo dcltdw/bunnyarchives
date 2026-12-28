@@ -56,12 +56,12 @@ Architecture is out of scope. This document tracks discovered requirements as th
   - Check-in can happen at any time during the event (e.g., a player may check in on Day 2).
   - **Attending any part of a multi-day event counts as having attended it** (relevant to §7, §10).
   - Registering/paying for only part of a multi-day event is **not** needed functionality.
-- **Events have a capacity** — waitlist mechanics in §3.
+- **Events have a capacity** — waitlist mechanics in §3. **It counts players only**; staff don't use up spots.
 
 ## 3. Registration & Payment
 
 - RSVP + payment; payment may be detached from RSVP (e.g., season passes).
-- **Capacity & waitlist**: when a spot frees up, the system waits a short delay (in case the opening was a mistake), then notifies the first person on the waitlist via email and moves them from waitlist to registered-but-unpaid. How registration status is captured is a future design question.
+- **Capacity & waitlist**: when a spot frees up, the system waits a short delay (in case the opening was a mistake), then notifies the first person on the waitlist via email and moves them from waitlist to registered-but-unpaid.
 - **Unpaid spots don't expire.** Staff with `RegistrationManager`† release them by hand. The person is emailed, and the spot goes to the waitlist as above.
 - **Season pass duration is configurable**: either a number of events or a fixed end date. **No grandfathering** — a change applies to outstanding passes; remediation is the existing manual refund/credit path (§22, risk R10).
 - **Missed-event credit**: manual by default (staff-applied per player). Automated/policy-driven credit is a **later-phase feature**.
@@ -76,6 +76,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
   - Balance visibility is a policy (§22). Like all policies it is changed via `PolicyAdmin`; Directors are expected holders of that tag.
   - Donor identity **and donation amounts** are visible only to a dedicated staff tag: **Community Fund Managers**. This tag exists solely for this purpose.
 - **Paying for another player's registration**:
+  - **It works only from a link or code that the player being paid for creates.** There is no box to type a name or email into, because the answer would reveal who plays (§7).
   - Beneficiary always receives confirmation.
   - If a specific person paid, they also receive confirmation.
   - If paid via community fund, confirmation instead routes to Community Fund Managers.
@@ -83,6 +84,27 @@ Architecture is out of scope. This document tracks discovered requirements as th
   - Default: no extra charge regardless of price difference.
   - Overridable by policy (P31), for all events or for one.
   - Some special events may disallow transfers entirely, or require additional payment to transfer in.
+
+### Registration States
+
+A registration is always in one of these states:
+
+| State | Meaning | Uses a spot |
+|---|---|---|
+| **Awaiting approval** | The account is new and staff must approve it first (P9) | No |
+| **Waitlisted** | The event is full | No |
+| **Unpaid** | Has a spot, and payment is still due | Yes |
+| **Paid** | Paid by the player, by someone else, with a season pass, with credit or from the community fund | Yes |
+| **Free** | Staff, with `StaffFreeReg` | Only if they will also play |
+| **Released** | Staff released an unpaid spot | No |
+| **Cancelled** | The player cancelled, or the event was cancelled | No |
+| **Transferred** | Moved to a later event | No |
+
+- **Every change of state is kept**, with who made it and when.
+- **"Plans to pay at the door" is a mark on an unpaid registration.** The player or staff can set it, and it feeds the door-payment list (§16).
+- **A player can cancel their own registration** at any time until they are checked in. Any refund is up to staff, as above. The spot goes to the waitlist.
+- **Someone who is unpaid can still be checked in.** They are flagged as unpaid until the payment is recorded (§8).
+- **Someone who will both play and staff uses a spot**, because they are also a player.
 
 ## 4. Documents (Player-Facing)
 
@@ -109,7 +131,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
 - Fields: name, email, emergency contact, **dietary needs** (one field — quick-flag common items like dairy/gluten plus free text, e.g. kosher; subsumes the former *dietary restrictions* and *food allergies*), notable non-food allergies (separate field). Phone optional. **No address field, ever** (no physical mail use case in the system).
 - **Emergency contact is structured**: name, relation, phone, email.
 - **Non-food allergies**: scope = anything that could induce a reaction requiring an inhaler or, especially, an epi-pen.
-- **Severe-allergy flag**: applies to **any allergy, food or non-food**. The player names the allergen and marks it as epi-pen level, on either field. **These must be flagged/highlighted distinctly as true dangers**, easy for staff to spot quickly. **Severity is self-reported by the player.**
+- **Severe-allergy flag**: applies to **any allergy, food or non-food**. The player names the allergen and marks it as epi-pen level, on either field. **These must be flagged/highlighted distinctly as true dangers**, easy for staff to spot quickly. **Severity is self-reported by the player.** If the flag is not set, its place shows *None declared* or *Not answered* (below), so nobody mistakes silence for "no allergy".
   - **All staff registered for an event see the flag and the allergen** for everyone at that event, with no medical tag needed. The form tells the player this.
 - **All other medical data is tag-gated** (§15): allergy details, dietary needs and the emergency contact. It does **not** generally appear in reports. Any report may opt to include it, but only medical-tag holders see it there.
 - **Medical data goes offline only with a medical-tag holder.** Every offline copy includes the severe-allergy flags. The rest is included only if the person making the copy holds the medical tag (§18).
@@ -118,28 +140,41 @@ Architecture is out of scope. This document tracks discovered requirements as th
   - *Not answered*: the person has not said. A purged field returns to this.
   - *Hidden from you: ask ⟨medical holder⟩*: shown to staff without the tag on **every** profile, whether or not there is data, so the label itself reveals nothing.
 - **Every registration asks the person to confirm or update their medical data**, including the severe-allergy flag and emergency contact. "None" is an answer.
-- **Each event has at least one named medical holder on site.** They hold the medical tag, and they carry an offline copy (§18) and a printed sheet of medical details and emergency contacts. **Printing the sheet needs the medical tag**, and it is destroyed after the event.
-- **Minors are allowed.** At registration, every player is checked for **valid waiver(s) on file; which waivers are required is configurable** — this covers the minor case.
-- **Minors are marked for staff.** Whoever checks the waiver sets the mark, and staff clear it when the person comes of age. All staff can see it; other players can't. A minor is hidden from the player list by default (§7).
+  - **Once an event has been handed to the main laptop (§18), the form also says "tell staff at check-in about any change"**, because later changes may not reach the laptop or the printed sheet. The laptop shows when its medical details were last updated.
+- **Each event has two named medical holders on site**, so there is still one if the other is hurt or away. Each holds the medical tag, and carries an offline copy (§18) and a printed sheet of medical details and emergency contacts. **Printing the sheet needs the medical tag**, and it is destroyed after the event.
+- **Minors are allowed.** At registration, every player is checked for **valid waiver(s) on file; which waivers are required is configurable** (P5). See [Waivers](#waivers).
+- **Sign-up asks "are you under 18?"** Yes sets the minor mark at once. The answer is self-reported, and whoever checks the waiver confirms it, or sets the mark if the answer was wrong.
+- **A minor is also asked for the month they turn 18.** Staff are reminded when it arrives, and then clear the mark.
+- **All staff can see the mark; other players can't.** A minor is hidden from the player list by default (§7).
   - **Showing a minor in the player list needs a guardian's consent.** The minor can't turn it on alone. This covers their name, character and email, and the "let people find me" setting (§7).
+  - **The same consent is needed before a minor can choose a wiki name, write wiki notes, or create or join a group** (§25).
   - **The consent is recorded**: who gave it, when, and either a copy of the guardian's email or the name of the staff member who noted it. The record is kept with the waiver.
   - **If the guardian withdraws consent, the minor is hidden again.** That is recorded the same way.
 - **Reading a waiver needs `WaiverReader`†**, because waivers hold birth dates and guardian details. Other staff see only whether a valid waiver is on file.
+
+### Waivers
+
+- **A waiver gets on file in one of two ways**: signed on paper, and scanned or photographed by staff; or uploaded by the player. Paper originals are kept.
+- **Staff with `WaiverReader`† accept or refuse it.** They check that it is the right version, that the name matches, that it is signed and, for a minor, that a guardian signed it. A refusal gives a reason, and the player is emailed.
+- **An accepted waiver lasts until a new version is required.** When staff change the required version (P5), older ones stop counting, and players are asked to sign the new one.
+- **Registration goes ahead without a valid waiver**, and tells the player what is missing. **Nobody is checked in until every required waiver is accepted**, which can happen at the door.
+- **Deleting an account makes its waivers void at once.** The documents are still kept forever (below), but they stop counting as on file. **They stay void even if the account is restored**, so a returning player signs again.
 
 ### Deletion Model (resolved)
 
 - **Deletion is a "marked for deletion" bit, not removal.** It is fundamentally a **filter**, not a security control — deleted objects drop out of default views and out of reports.
 - **Account deletion** is invokable by the player ("delete my account") or by staff with `AccountDeleter`†. **If staff delete an account, its owner is emailed**, including the date their personal data will be removed. A **deleted account cannot be logged into.**
+- **The confirmation screen lists what is kept**, for everyone: name, attendance and payment history, signed waivers, wiki notes, and entries in the audit log.
 - **PII is hard-deleted. Everything else is soft-deleted.** Character sheets and PELs persist with the delete bit set.
-  - **PII is defined (resolved — blocker cleared): contact channels (email, phone), medical data (dietary needs, allergies, severe-allergy flags, meal selections incl. free text), third-party contact data (emergency contact, all fields), and credentials (password hash).**
+  - **PII is defined (resolved — blocker cleared): contact channels (email, phone), medical data (dietary needs, allergies, severe-allergy flags, meal selections incl. free text), the month a minor turns 18, third-party contact data (emergency contact, all fields), and credentials (password hash).**
   - **Not PII — survives deletion: name, participation record (attendance history, payment facts), waivers, and creative output** (sheets, PELs, comments, annotations — soft-deleted).
-  - **PII purge happens after a 7-day hold.** **Within the hold, undelete is a simple bit-flip** restoring everything, PII included, except staff powers (below).
+  - **PII purge happens after a 7-day hold.** **Within the hold, undelete is a simple bit-flip** restoring everything, PII included, except staff powers (below) and waivers, which stay void.
   - **Financial data splits.** *That a payment occurred* — amount, date, what for — **persists**. **Card details never reach bunnyarchives** (§8), so there are none to delete.
 - **Carve-out: the audit trail retains PII past account deletion.** Hard-delete does not sweep the audit log — otherwise the "who made this change" tracing the log exists for would be destroyed. This is a named exception to the deletion promise, alongside bans.
-- **Carve-out: waivers — like all legal documents — persist forever, unchanged.** The *document* persists even though it contains PII (signature, DOB for minors, guardian info); the corresponding profile *fields* still purge.
-- **Carve-out: a deleted player's wiki notes stay up** under the wiki names they were written with, because others may have edited or relied on them. A moderator can remove them (§25).
+- **Carve-out: waivers — like all legal documents — persist forever, unchanged.** The *document* persists even though it contains PII (signature, DOB for minors, guardian info); the corresponding profile *fields* still purge. **Being kept is not the same as counting**: the waivers of a deleted account are void ([Waivers](#waivers)).
+- **Carve-out: a deleted player's wiki notes stay up** under the person's wiki name, because others may have edited or relied on them. A moderator can remove them (§25).
 - **Undelete after purge:** root, or a holder of the **`Can Undelete Account`** tag (§15), **re-adds an email address to the account, then starts the Forgot Password flow**, which emails the user to set a new password. This is also the returning-player path: staff undelete the old person record and attach the current email, restoring characters and history.
-  - **Staff first confirm who the person is**, in person or against a signed waiver, and record how they did it.
+  - **Staff first confirm who the person is**, in person or against a signed waiver (a void one is fine for this), and record how they did it.
 - **A restored account comes back without staff powers**, within the 7-day hold or after it. No tags or Roles return; they must be granted again.
 - **Restoring an account always needs `Can Undelete Account`**, within the hold or after it.
 - **Cascade:** deleting a parent marks its children deleted. **Undeleting a parent undeletes its children.** Each object also carries its own independent bit, so an object deleted separately before its parent stays deleted when the parent is restored.
@@ -218,6 +253,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
 
 - **Security-motivated**: unauthenticated users see nothing. Even among players, the list is gated to players Staff has marked as having *attended* (not merely registered) at least one event.
 - **No list at all is shown to players who haven't attended an event** — explicitly to prevent a malicious actor from registering just to check whether a specific person (e.g., a stalking target) is registered.
+- **Sign-up and password reset give the same answer whether or not the email is known**, for the same reason.
 - Default visible fields: first name, last name initial, Active PC name (unambiguous — max one Active PC, §6; NPCs never appear here).
 - Players can opt to hide name, character, or both. **Minors (§5) start with both hidden**, and showing either needs a guardian's recorded consent.
 - Hidden entries are omitted from the list, but a **discreet summary line** appears at the bottom (e.g., "+2 more players with hidden info").
@@ -972,7 +1008,7 @@ Everything not listed as deferred below is in 1.0. This is the order to build it
 
 Questions that still need a decision.
 
-- **How registration status is captured** (§3).
+- **Whether any players are in the UK or the EU.** If so, a named person asks someone qualified whether waivers may be kept forever (§5).
 - **Policy defaults still marked *unstated*** (§22): maximum root tag count (P14) and skill category vocabulary (P20).
 - **Tag names still marked †** (§15): suggested, to be finalized on creation.
 

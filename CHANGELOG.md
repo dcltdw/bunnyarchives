@@ -64,6 +64,10 @@ starts a fresh one.
   groups work by invitation, moderators can permanently remove notes, and
   publishers must view a preview before sending. Adds the DokuWiki
   settings, restore steps and tests the design depends on.
+- `docs/requirements/incoming-requirements.md`: registration, waivers and
+  minors (§3, §5, §7). Registration has named states and players can
+  cancel. A waiver lasts until a new version is required, and is void once
+  its account is deleted. Sign-up asks whether someone is under 18.
 - `docs/requirements/incoming-requirements.md`: a new Wikis section (§25)
   states what the staff and player wikis must do, with matching tags
   (`WikiPublisher`, `WikiModerator`), policies (P26 to P29) and accepted
