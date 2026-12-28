@@ -5,13 +5,15 @@ editing has changed. Code with no person waiting uses core.save.save. No excepti
 here may quote a value.
 """
 
+import difflib
+import json
 import uuid
 from dataclasses import dataclass
 
-from django.db import transaction
+from django.db import models, transaction
 
 from core.models import AwaitingMerge
-from core.records import PartKind
+from core.records import PartKind, all_kinds
 from core.save import Actor, Create, Saved, StaleEdit, Update, save
 from core.values import _cleaned, _same, to_log
 
@@ -20,6 +22,12 @@ from core.values import _cleaned, _same, to_log
 class Refused:
     action_id: uuid.UUID  # of the action that was refused
     awaiting: tuple[AwaitingMerge, ...]  # what was kept of it
+
+
+@dataclass(frozen=True)
+class DiffLine:
+    kind: str  # "same", "yours" (only in what was entered) or "current" (only stored now)
+    text: str
 
 
 def save_or_keep(*ops, by: Actor, made_at=None) -> Saved | Refused:
@@ -97,3 +105,40 @@ def _to_keep(ops, refusal, owner_id):
             )
         )
     return tuple(kept)
+
+
+def diff(awaiting: AwaitingMerge) -> list[DiffLine]:
+    """What was entered against what is stored now, line by line. Nothing is kept of it.
+
+    Where both have something in one place, the stored lines come first. A record that has
+    been deleted counts as holding nothing, and so does one that was never created. Who may
+    see this is for the caller to settle.
+    """
+    current, is_json = None, False
+    record_type = all_kinds().get(awaiting.record_kind)
+    part = record_type.parts.get(awaiting.part) if record_type else None
+    if part is not None and part.kind is not PartKind.CREDENTIAL:
+        model_field = record_type._meta.get_field(awaiting.part)
+        is_json = isinstance(model_field, models.JSONField)
+        if record := record_type.objects.filter(pk=awaiting.record_id).first():
+            current = to_log(model_field, getattr(record, model_field.attname))
+    stored, entered = _lines(current, is_json), _lines(awaiting.submitted, is_json)
+    # autojunk would stop matching lines that are common in a long text.
+    matcher = difflib.SequenceMatcher(a=stored, b=entered, autojunk=False)
+    found = []
+    for tag, start, end, entered_start, entered_end in matcher.get_opcodes():
+        if tag == "equal":
+            found += [DiffLine("same", line) for line in stored[start:end]]
+        else:
+            found += [DiffLine("current", line) for line in stored[start:end]]
+            found += [DiffLine("yours", line) for line in entered[entered_start:entered_end]]
+    return found
+
+
+def _lines(value, is_json):
+    """A value, as the change log keeps it, as lines of text."""
+    if value is None:
+        return []
+    if is_json or not isinstance(value, str):  # in a JSON field, "5" and 5 are not the same
+        value = json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True)
+    return value.split("\n") if value else []

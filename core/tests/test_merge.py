@@ -12,7 +12,7 @@ from django.db import connection
 from django.utils import timezone
 
 from core import save as saving
-from core.merge import Refused, save_or_keep
+from core.merge import DiffLine, Refused, diff, save_or_keep
 from core.models import AwaitingMerge, Change
 from core.save import (
     SYSTEM,
@@ -261,6 +261,94 @@ class SaveOrKeepTests(MergeTestCase):
                 save_or_keep(self.stale_title(), by=bea)
         check()
         self.assertEqual(AwaitingMerge.objects.count(), 0)
+
+
+def lines(found):
+    return [(line.kind, line.text) for line in found]
+
+
+class DiffTests(MergeTestCase):
+    def kept_body(self, current, yours):
+        """A refused edit of the body to `yours`, where `current` is now stored."""
+        save(Update(self.note, {"body": current}, versions(self.note)), by=ada)
+        return self.of(self.refused(Update(self.note, {"body": yours}, self.old)), self.note)["body"]
+
+    def test_diff_goes_line_by_line(self):
+        kept = self.kept_body("one\ntwo\nthree\nfour", "one\n2\nthree\nfour\nfive")
+        self.assertEqual(
+            diff(kept),
+            [
+                DiffLine("same", "one"),
+                DiffLine("current", "two"),
+                DiffLine("yours", "2"),
+                DiffLine("same", "three"),
+                DiffLine("same", "four"),
+                DiffLine("yours", "five"),
+            ],
+        )
+
+    def test_diff_is_worked_out_against_the_current_text(self):
+        kept = self.kept_body("theirs", "mine")
+        self.assertEqual(lines(diff(kept)), [("current", "theirs"), ("yours", "mine")])
+        save(Update(self.note, {"body": "mine\nand more"}, versions(self.note)), by=ada)
+        self.assertEqual(lines(diff(kept)), [("same", "mine"), ("current", "and more")])
+
+    def test_a_long_text_that_repeats_itself_is_still_matched(self):
+        current = "\n".join(["*", "a"] * 200)
+        kept = self.kept_body(current, f"{current}\nb")
+        self.assertEqual([line.kind for line in diff(kept)], ["same"] * 400 + ["yours"])
+
+    def test_diff_when_one_side_is_empty(self):
+        self.assertEqual(lines(diff(self.kept_body("theirs", ""))), [("current", "theirs")])
+
+    def test_diff_when_the_record_was_deleted(self):
+        kept = self.kept_body("theirs", "mine\nand more")
+        save(Delete(self.note), by=ada)
+        # What it says now is for those who may read deleted content, so it isn't shown.
+        self.assertEqual(lines(diff(kept)), [("yours", "mine"), ("yours", "and more")])
+
+    def test_diff_when_the_record_was_never_created(self):
+        new = Note(title="Bea's new note")
+        kept = self.of(self.refused(Create(new), self.stale_title()), new)["title"]
+        self.assertEqual(lines(diff(kept)), [("yours", "Bea's new note")])
+
+    def test_diff_of_values_that_are_not_text(self):
+        sample = Sample(count=1, data="5")
+        save(Create(sample), by=ada)
+        values = {"count": 7, "flag": True, "day": datetime.date(2027, 1, 2), "data": 5}
+        kept = self.of(self.refused(Update(sample, values), self.stale_title()), sample)
+        expected = {
+            "count": [("current", "1"), ("yours", "7")],
+            "flag": [("current", "false"), ("yours", "true")],
+            "day": [("yours", "2027-01-02")],
+            "data": [("current", '"5"'), ("yours", "5")],
+        }
+        for part, found in expected.items():
+            with self.subTest(part):
+                self.assertEqual(lines(diff(kept[part])), found)
+
+    def test_diff_once_purged(self):
+        kept = self.kept_body("theirs", "mine")
+        save(Purge(kept, ("submitted",)), by=SYSTEM)
+        self.assertEqual(lines(diff(kept)), [("current", "theirs")])
+
+    def test_diff_of_something_that_no_longer_exists_in_the_program(self):
+        kept = self.kept_body("theirs", "mine")
+        for name, value in {"record_kind": "gone", "part": "gone"}.items():
+            with self.subTest(name), mock.patch.object(kept, name, value):
+                self.assertEqual(lines(diff(kept)), [("yours", "mine")])
+
+    def test_diff_never_shows_a_password(self):
+        kept = self.kept_body("theirs", "mine")
+        save(Update(self.note, {"secret": "hunter2"}), by=ada)
+        kept.part = "secret"  # not one save_or_keep would make
+        self.assertEqual(lines(diff(kept)), [("yours", "mine")])
+
+    def test_diff_stores_nothing(self):
+        kept = self.kept_body("theirs", "mine")
+        check = self.nothing_changes()
+        diff(kept)
+        check()
 
 
 class RealTransactionTests(BunnyTransactionTestCase):
