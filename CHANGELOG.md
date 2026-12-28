@@ -48,6 +48,11 @@ starts a fresh one.
   log records only which ones. When changes arrive out of order, the status or
   deletion made last wins, and the late one is still logged. A change dated more
   than 30 seconds in the future is refused.
+- *Awaiting Merge*. When an edit is refused because someone else changed the
+  same thing first, none of it is applied, and everything the person typed is
+  kept for them, except passwords and other secrets. Each piece can be compared
+  line by line with what is stored now, and marked as dealt with. There are no
+  pages for this yet.
 
 ### Changed
 

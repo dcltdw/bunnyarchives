@@ -99,8 +99,9 @@ class Saved:
 class StaleEdit(Exception):
     """Written content changed since the edit was started. Nothing was saved."""
 
-    def __init__(self, stale):
+    def __init__(self, stale, action_id):
         self.stale = tuple(stale)  # (record kind, record ID, part)
+        self.action_id = action_id  # of the action that was refused
         self.parts = tuple(part for _, _, part in self.stale)
         super().__init__(
             f"Changed or deleted by someone else since it was read: {', '.join(self.parts)}"
@@ -553,7 +554,7 @@ def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
                 case Purge():
                     action.purge(op)
         if action.stale:
-            raise StaleEdit(action.stale)
+            raise StaleEdit(action.stale, action.id)
         kinds = {type(op.record).kind for op in ops}
         kinds |= {change.record_kind for change in action.changes}
         for wanted, check in list(_checks):
