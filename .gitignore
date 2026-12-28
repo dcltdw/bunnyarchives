@@ -1,2 +1,11 @@
 .DS_Store
 .claude/worktrees/
+.venv/
+__pycache__/
+
+# The database and everything else the program writes
+/data/
+
+# Key files and database files, wherever they are put. Never commit either one.
+*keys*.json
+*.sqlite3*

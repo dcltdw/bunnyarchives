@@ -1,0 +1,123 @@
+"""Settings for bunnyarchives.
+
+Set by environment variables:
+
+BUNNY_MODE       how the program runs. Only "site" so far, which is also the default.
+BUNNY_KEYS_FILE  the key file (see bunnyarchives/keys.py).
+BUNNY_DATA_DIR   the folder for the database. Default: data/ in this folder.
+BUNNY_HOSTS      web addresses the site answers to, separated by commas. Default: this computer.
+BUNNY_DEBUG      "1" or "on" while developing. Never on a real site.
+"""
+
+import copy
+import os
+from pathlib import Path
+
+from django.core.exceptions import ImproperlyConfigured
+from django.utils.csp import CSP
+from django.utils.functional import SimpleLazyObject
+from django.utils.log import DEFAULT_LOGGING
+
+from bunnyarchives.keys import get_key
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+MODE = os.environ.get("BUNNY_MODE", "site")
+if MODE != "site":
+    raise ImproperlyConfigured(f"BUNNY_MODE is {MODE!r}. The only mode so far is 'site'.")
+
+_SWITCH = {"": False, "0": False, "off": False, "1": True, "on": True}
+_debug = os.environ.get("BUNNY_DEBUG", "")
+if _debug not in _SWITCH:
+    raise ImproperlyConfigured(f"BUNNY_DEBUG is {_debug!r}. Use 1 or on, or 0 or off.")
+DEBUG = _SWITCH[_debug]
+
+_hosts = os.environ.get("BUNNY_HOSTS") or "localhost,127.0.0.1,[::1]"
+ALLOWED_HOSTS = [host.strip() for host in _hosts.split(",") if host.strip()]
+
+# Lazy, so that loading the settings doesn't read the key file.
+SECRET_KEY = SimpleLazyObject(lambda: get_key("django-secret"))
+
+INSTALLED_APPS = [
+    "django.contrib.contenttypes",
+    "django.contrib.auth",
+    "django.contrib.sessions",
+    "django.contrib.staticfiles",
+    "core",
+]
+
+MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    "bunnyarchives.static_files.StaticFiles",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "django.middleware.csp.ContentSecurityPolicyMiddleware",
+]
+
+ROOT_URLCONF = "bunnyarchives.urls"
+ASGI_APPLICATION = "bunnyarchives.asgi.application"
+
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [BASE_DIR / "templates"],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+            ],
+        },
+    }
+]
+
+STATIC_URL = "/static/"
+STATICFILES_DIRS = [BASE_DIR / "static"]
+# Serve the files from where they are, with no "collectstatic" step, debugging or not.
+WHITENOISE_USE_FINDERS = True
+
+DATA_DIR = Path(os.environ.get("BUNNY_DATA_DIR") or BASE_DIR / "data")
+
+DATABASES = {
+    "default": {
+        "ENGINE": "cipherdb",
+        "NAME": str(DATA_DIR / "bunnyarchives.sqlite3"),
+        "OPTIONS": {
+            # The key's name, never the key.
+            "key_name": "database",
+            # A transaction takes the write lock as it starts, so two saves can't both
+            # read before either writes.
+            "transaction_mode": "IMMEDIATE",
+        },
+    }
+}
+
+USE_TZ = True
+TIME_ZONE = "UTC"
+
+# Our pages may load our own files only. data: is for small pictures written into a page.
+SECURE_CSP = {
+    "default-src": [CSP.SELF],
+    "img-src": [CSP.SELF, "data:"],
+}
+
+SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = not DEBUG
+SESSION_COOKIE_HTTPONLY = True
+CSRF_COOKIE_HTTPONLY = True
+
+# Django's own logging prints nothing unless DEBUG is on, so a failing page would leave no
+# explanation. This adds one thing to it: with DEBUG off, errors (not warnings, such as a
+# page not found) go to standard error. The traceback includes each error's message, so
+# keys and personal data must never be put in one.
+LOGGING = copy.deepcopy(DEFAULT_LOGGING)
+LOGGING["handlers"]["errors_without_debug"] = {
+    "class": "logging.StreamHandler",
+    "level": "ERROR",
+    "filters": ["require_debug_false"],
+}
+LOGGING["loggers"]["django"]["handlers"].append("errors_without_debug")
+
+TEST_RUNNER = "core.testing.Runner"
