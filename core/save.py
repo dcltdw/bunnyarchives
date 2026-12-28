@@ -12,12 +12,44 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
+from django.core.exceptions import ImproperlyConfigured
 from django.db import models, transaction
 from django.utils import timezone
 
 from core.models import Change, PartVersion
 from core.place import here
-from core.records import RECORD_FIELDS, PartKind, Record, UseSave, writing  # noqa: F401
+from core.records import (
+    RECORD_FIELDS,
+    PartKind,
+    Record,
+    UseSave,  # noqa: F401  (part of this module's interface)
+    all_kinds,
+    writing,
+)
+
+# The field types a record may use: those `save` can store and log without altering a value.
+# A type of our own, even one built on these, is not on the list. To add one, give it a
+# field in core_tests.EveryType, which reads each back and compares it with the log.
+FIELD_TYPES = (
+    models.CharField,
+    models.EmailField,
+    models.SlugField,
+    models.URLField,
+    models.TextField,
+    models.IntegerField,  # money is in whole cents, so there is no decimal type
+    models.BigIntegerField,
+    models.SmallIntegerField,
+    models.PositiveIntegerField,
+    models.PositiveBigIntegerField,
+    models.PositiveSmallIntegerField,
+    models.BooleanField,
+    models.UUIDField,
+    models.DateField,
+    models.DateTimeField,
+    models.JSONField,
+    models.ForeignKey,
+    models.OneToOneField,
+)
 
 
 @dataclass(frozen=True)
@@ -73,6 +105,9 @@ def after_save(*kinds: str):
     so read the database to see how things now stand.
     """
 
+    if not kinds or not all(isinstance(kind, str) for kind in kinds):
+        raise ValueError("after_save needs the names of one or more kinds of record.")
+
     def register(check):
         _checks.append((frozenset(kinds), check))
         return check
@@ -80,8 +115,15 @@ def after_save(*kinds: str):
     return register
 
 
+def _check_id(record):
+    # Django's own complaint about a bad ID quotes it.
+    if not isinstance(record.pk, uuid.UUID):
+        raise ValueError(f"A {record.kind}'s ID must be a UUID.")
+
+
 def versions(record: Record) -> dict[str, uuid.UUID | None]:
     """The version of each part: the ID of the last change to it."""
+    _check_id(record)
     found = dict(
         PartVersion.objects.filter(record_kind=record.kind, record_id=record.pk).values_list(
             "part", "change_id"
@@ -100,9 +142,9 @@ def to_log(field: models.Field, value):
         return value
     if isinstance(field, models.DateTimeField):  # before DateField: it is one too
         return value.astimezone(datetime.UTC).isoformat()
-    if isinstance(field, (models.DateField, models.TimeField)):
+    if isinstance(field, models.DateField):
         return value.isoformat()
-    if isinstance(field, (models.UUIDField, models.DecimalField)):
+    if isinstance(field, models.UUIDField):
         return str(value)
     if isinstance(field, models.BooleanField):
         return bool(value)
@@ -124,10 +166,14 @@ def from_log(field: models.Field, stored):
     return field.to_python(stored)
 
 
+def _refusal(record_type, name):
+    return ValueError(f"That is not a value {record_type.kind}.{name} can hold.")
+
+
 def _cleaned(record_type, name, value):
     """`value` as it will be stored. One that would have to be altered is refused."""
     field = record_type._meta.get_field(name)
-    refused = ValueError(f"That is not a value {record_type.kind}.{name} can hold.")
+    refused = _refusal(record_type, name)
     target = field
     if field.is_relation:
         target = field.target_field
@@ -151,10 +197,19 @@ def _cleaned(record_type, name, value):
     if isinstance(target, (models.CharField, models.TextField)):
         if not isinstance(value, str):
             raise refused
+        try:
+            value.encode()  # half of a character pair can't be stored
+        except UnicodeError:
+            raise refused from None
         if record_type.parts[name].kind is PartKind.CREDENTIAL:
             return value
         # A browser sends back "\r\n" line endings, which alone are not an edit.
         return value.replace("\r\n", "\n").replace("\r", "\n")
+    # Django would make an ID out of a number, and a time out of a bare date.
+    if isinstance(target, models.UUIDField) and not isinstance(value, (uuid.UUID, str)):
+        raise refused
+    if isinstance(target, models.DateTimeField) and not isinstance(value, (datetime.datetime, str)):
+        raise refused
     try:
         cleaned = target.to_python(value)
     except Exception:  # Django's message quotes the value
@@ -162,11 +217,38 @@ def _cleaned(record_type, name, value):
     if isinstance(value, (float, Decimal)) and cleaned != value:
         raise refused
     if isinstance(target, models.DateTimeField):
+        # A date alone, even as text, is read as a time with no time zone.
         if timezone.is_naive(cleaned):
             raise refused
-    elif isinstance(target, models.DateField) and isinstance(value, datetime.datetime):
+        try:
+            return cleaned.astimezone(datetime.UTC)
+        except OverflowError:
+            raise refused from None
+    if isinstance(target, models.DateField) and isinstance(value, datetime.datetime):
         raise refused  # the time of day would be dropped
     return cleaned
+
+
+def _check_allowed(record_type, name, value):
+    """Refuse what the field itself forbids: too long, out of range, not one of its choices.
+
+    Only for a value that is new or really changes, so a limit lowered later doesn't block
+    other edits. Blank is left to forms.
+    """
+    field = record_type._meta.get_field(name)
+    if value in field.empty_values:
+        return
+    target = field.target_field if field.is_relation else field
+    try:
+        for each in dict.fromkeys((field, target)):
+            each.run_validators(value)
+    except Exception:  # Django's message can quote the value
+        raise _refusal(record_type, name) from None
+    if field.choices and value not in [choice for choice, _ in field.flatchoices]:
+        raise _refusal(record_type, name)
+    # Django holds a CharField to its max_length, but not a TextField.
+    if isinstance(value, str) and field.max_length and len(value) > field.max_length:
+        raise _refusal(record_type, name)
 
 
 def _same(field, old, new):
@@ -192,6 +274,20 @@ def _check_type(record_type):
             raise ValueError(
                 f"{name}.{field_name}: make a many-to-many link a record type of its own."
             )
+        if type(model_field) not in FIELD_TYPES:
+            raise ValueError(
+                f"{name}.{field_name}: the change log doesn't support a "
+                f"{type(model_field).__name__}. See core.save.FIELD_TYPES."
+            )
+        if (
+            getattr(model_field, "auto_now", False)
+            or getattr(model_field, "auto_now_add", False)
+            or model_field.has_db_default()
+        ):
+            raise ValueError(
+                f"{name}.{field_name}: Django or the database would fill this in behind the "
+                "log's back, so don't use auto_now, auto_now_add or db_default."
+            )
         if model_field.is_relation and model_field.remote_field.on_delete not in (
             models.PROTECT,
             models.RESTRICT,
@@ -215,6 +311,7 @@ class _Action:
         self.stale = []
         self.created = set()  # (kind, ID) of records made here: nobody else has seen them
         self.versions = {}  # (kind, ID) -> versions as this action found them
+        self.written = {}  # (kind, ID, part) -> the version this action gave it
         self.in_memory = []  # (the caller's object, what to set on it once saved)
 
     def create(self, op):
@@ -229,6 +326,8 @@ class _Action:
             )
             for name in record_type.parts
         }
+        for name, value in values.items():
+            _check_allowed(record_type, name, value)
         attributes = {
             record_type._meta.get_field(name).attname: value for name, value in values.items()
         }
@@ -261,19 +360,20 @@ class _Action:
             attributes[model_field.attname] = new
             if _same(model_field, old, new):
                 continue
+            _check_allowed(record_type, name, new)
             based_on = None
-            if part.kind is PartKind.CONTENT and key not in self.created:
-                if name not in op.based_on:
-                    raise ValueError(
-                        f"{record_type.kind}.{name} is written content: say which version "
-                        "the edit was based on."
-                    )
-                based_on = op.based_on[name]
-                if not isinstance(based_on, uuid.UUID | None):  # it would never match
-                    raise ValueError(f"based_on for {record_type.kind}.{name} must be a UUID.")
-                if based_on != found[name]:
-                    self.stale.append((*key, name))
-                    continue
+            if part.kind is PartKind.CONTENT:
+                if key not in self.created:
+                    if name not in op.based_on:
+                        raise ValueError(
+                            f"{record_type.kind}.{name} is written content: say which "
+                            "version the edit was based on."
+                        )
+                    if op.based_on[name] != found[name]:
+                        self.stale.append((*key, name))
+                        continue
+                # What is really replaced: this action may already have changed the part.
+                based_on = self.written.get((*key, name), op.based_on.get(name))
             changed.append((name, model_field.attname, old, new, based_on))
         if changed:
             new_values = {attname: new for _, attname, _, new, _ in changed}
@@ -328,6 +428,7 @@ class _Action:
                     unique_fields=["record_kind", "record_id", "part"],
                     update_fields=["change_id", "made_at"],
                 )
+                self.written[(record_type.kind, record.pk, name)] = change.id
         self.changes.append(change)
 
 
@@ -337,11 +438,24 @@ def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
     Raises StaleEdit if written content changed since it was read, Refusal if a rule says
     no, and ValueError for a value or field that can't be saved. Nothing is written then.
     """
+    if not isinstance(by, Actor):
+        raise TypeError("save() needs to be told who is saving: by=Actor(...).")
+    if not isinstance(by.person_id, uuid.UUID | None):
+        raise ValueError("The person ID of whoever is saving must be a UUID.")
     for op in ops:
         if not isinstance(op, (Create, Update)):
             raise TypeError(f"save() can't do a {type(op).__name__}.")
         if not isinstance(op.record, Record):
             raise TypeError(f"save() writes records, not a {type(op.record).__name__}.")
+        _check_id(op.record)
+        if isinstance(op, Update):
+            for name, version in op.based_on.items():
+                if not isinstance(version, uuid.UUID | None):  # it would never match
+                    raise ValueError(f"based_on for {op.record.kind}.{name} must be a UUID.")
+    if _checks:  # a mistyped kind would otherwise turn its check off without a word
+        wanted = frozenset().union(*(kinds for kinds, _ in _checks))
+        if unknown := sorted(wanted - all_kinds().keys()):
+            raise ImproperlyConfigured(f"after_save names no record type: {', '.join(unknown)}")
     received_at = timezone.now()
     if made_at is None:
         made_at = received_at

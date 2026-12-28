@@ -3,10 +3,12 @@ import json
 import uuid
 from unittest import mock
 
-from django.db import IntegrityError
+from django.core.exceptions import ImproperlyConfigured
+from django.db import IntegrityError, connection
 from django.db.models import F
 
 from core import save as saving
+from core import testing
 from core.models import Change, PartVersion
 from core.save import (
     SYSTEM,
@@ -22,7 +24,7 @@ from core.save import (
     versions,
 )
 from core.testing import BunnyTestCase
-from core.tests.models import Note, Sample
+from core.tests.models import EveryType, Note, Sample
 
 ada = Actor(uuid.uuid4())
 bea = Actor(uuid.uuid4())
@@ -347,14 +349,213 @@ class CheckTests(SaveTestCase):
         def look(ops, by):
             seen.append((ops, by, Note.objects.count(), Change.objects.count()))
 
-        @after_save("role")
+        @after_save("every_type")
         def never(ops, by):
-            self.fail("this action has no role in it")
+            self.fail("this action has none of that kind in it")
 
         ops = (Create(Note()), Create(Sample()))
         save(*ops, by=ada)
         self.assertEqual(len(seen), 1)
         self.assertEqual(seen[0], (ops, ada, 1, Change.objects.count()))
+
+
+    def test_a_check_for_no_kind_is_refused(self):
+        for attempt in (
+            lambda: after_save(),
+            lambda: after_save(print),  # used with no brackets
+        ):
+            self.assertRaises(ValueError, attempt)
+        self.assertEqual(saving._checks, [])
+
+    def test_a_check_for_a_kind_that_does_not_exist_stops_every_save(self):
+        after_save("note", "notes")(lambda ops, by: None)
+        with self.assertRaisesMessage(ImproperlyConfigured, "notes"):
+            save(Create(Sample()), by=ada)
+        self.assertEqual(Change.objects.count(), 0)
+
+
+# Finding 3
+class ReplacedVersionTests(SaveTestCase):
+    def test_two_edits_to_one_part_in_one_action_each_name_what_they_replaced(self):
+        note = self.make()
+        old = versions(note)
+        done = save(
+            Update(note, {"title": "B"}, old), Update(note, {"title": "C"}, old), by=ada
+        )
+        first, second = done.changes
+        self.assertEqual((first.before, first.after, first.based_on), ("A", "B", old["title"]))
+        self.assertEqual((second.before, second.after, second.based_on), ("B", "C", first.id))
+        self.assertEqual(versions(note)["title"], second.id)
+
+    def test_an_edit_after_a_create_in_the_same_action_names_the_create(self):
+        note = Note(title="A")
+        done = save(Create(note), Update(note, {"title": "B", "status": "done"}), by=ada)
+        made = {line.part: line for line in done.changes if line.op == "create"}
+        edits = {line.part: line for line in done.changes if line.op == "update"}
+        self.assertEqual(edits["title"].based_on, made["title"].id)
+        self.assertIsNone(edits["status"].based_on)  # state has no "based on"
+
+
+# Finding 5
+class IdTests(SaveTestCase):
+    def test_ids_must_be_real_uuids_and_are_not_quoted(self):
+        note = self.make()
+        self.remember(note)
+        text = "ada@example.org"
+        as_text = str(uuid.uuid4())
+        with_text_id = self.stored(note)
+        with_text_id.id = str(note.id)
+        attempts = {
+            "record id": lambda: save(Create(Note(id=text)), by=ada),
+            "record id as text": lambda: save(Create(Note(id=as_text)), by=ada),
+            "no record id": lambda: save(Create(Note(id=None)), by=ada),
+            "updated record id": lambda: save(Update(with_text_id, {"status": "x"}), by=ada),
+            "actor": lambda: save(Create(Note()), by=Actor(text)),
+            "actor as text": lambda: save(Create(Note()), by=Actor(as_text)),
+            "actor as a number": lambda: save(Create(Note()), by=Actor(98765)),
+            "based_on": lambda: save(Update(note, {"status": "x"}, {"title": text}), by=ada),
+            "versions": lambda: versions(Note(id=text)),
+        }
+        for name, attempt in attempts.items():
+            with self.subTest(name), self.assertRaisesMessage(ValueError, "UUID") as e:
+                attempt()
+            self.assertNotIn(text, str(e.exception))
+            self.assertNotIn(as_text, str(e.exception))
+        self.assert_unchanged(note)
+        self.assertEqual(Note.all_objects.count(), 1)
+
+    def test_the_actor_must_be_an_actor(self):
+        self.assertRaises(TypeError, save, Create(Note()), by=None)
+
+
+# Finding 2
+class ForbiddenValueTests(SaveTestCase):
+    FORBIDDEN = {
+        "a_char": "penicillin " * 500,
+        "a_text": "penicillin " * 500,
+        "a_choice": "green",
+        "an_email": "penicillin",
+        "a_slug": "two penicillins",
+        "a_url": "penicillin",
+        "an_integer": 2**64,
+        "a_big_integer": -(2**64),
+        "a_positive": -98765,
+        "a_positive_small": -98765,
+    }
+
+    def assert_refused(self, name, value, op):
+        with self.assertRaisesMessage(ValueError, name) as e:
+            save(op, by=ada)
+        self.assertNotIn(str(value), str(e.exception))
+        self.assertNotIn("penicillin", str(e.exception))
+        self.assertTrue(e.exception.__suppress_context__ or not e.exception.__context__)
+
+    def test_a_new_record_cannot_hold_what_its_fields_forbid(self):
+        for name, value in self.FORBIDDEN.items():
+            with self.subTest(name):
+                self.assert_refused(name, value, Create(EveryType(**{name: value})))
+        self.assertEqual(Change.objects.count(), 0)
+
+    def test_an_edit_cannot_put_in_what_the_field_forbids(self):
+        record = EveryType()
+        save(Create(record), by=ada)
+        lines = Change.objects.count()
+        for name, value in self.FORBIDDEN.items():
+            with self.subTest(name):
+                self.assert_refused(name, value, Update(record, {name: value}))
+        self.assertEqual(Change.objects.count(), lines)
+
+    def test_the_limits_in_the_brief_are_enforced(self):
+        for values in ({"title": "x" * 201}, {"status": "x" * 38}):
+            with self.subTest(values=values):
+                self.assertRaises(ValueError, save, Create(Note(**values)), by=ada)
+        self.assertEqual(Change.objects.count(), 0)
+
+    def test_blank_text_and_values_at_the_limit_are_allowed(self):
+        save(Create(Note(title="", status="x" * 20)), by=ada)
+        save(Create(EveryType(a_choice="", a_text="x\r\n" * 20, a_positive=0)), by=ada)
+
+    def test_a_value_left_as_it_is_does_not_block_other_edits(self):
+        note = self.make()
+        too_long = "x" * 201  # as if the limit had been lowered since it was saved
+        with testing.unwatched(), connection.cursor() as cursor:
+            cursor.execute("UPDATE core_tests_note SET title = %s", [too_long])
+        save(Update(note, {"title": too_long, "status": "done"}, versions(note)), by=ada)
+        self.assertEqual(self.stored(note).status, "done")
+
+
+# Finding 1
+class ReadBackTests(SaveTestCase):
+    """What the record holds and what the log says must be the same, for every field type."""
+
+    def values(self, note, other):
+        east = datetime.timezone(datetime.timedelta(hours=9))
+        return {
+            "a_char": "é x",
+            "a_choice": "blue",
+            "an_email": "ada@example.org",
+            "a_slug": "a-slug_2",
+            "a_url": "https://example.org/a?b=1",
+            "a_text": "one\r\ntwo",
+            "an_integer": -(2**31),
+            "a_big_integer": 2**63 - 1,
+            "a_small_integer": -5,
+            "a_positive": 2**31,
+            "a_positive_big": 2**63 - 1,
+            "a_positive_small": 7,
+            "a_flag": True,
+            "a_uuid": "12345678123456781234567812345678",
+            "a_date": "2027-01-02",
+            "a_moment": datetime.datetime(2027, 1, 2, 3, 4, 5, 6, tzinfo=east),
+            "some_json": {"list": [1, 1.5, True, None], "name": "é"},
+            "a_link": note,
+            "an_only_link": other.pk,
+        }
+
+    def assert_log_matches_row(self, record):
+        stored = self.stored(record)
+        # In the order written, so the last line for each part wins.
+        last = {line.part: line for line in Change.objects.filter(record_id=record.pk)}
+        for name in type(record).parts:
+            with self.subTest(name):
+                field = type(record)._meta.get_field(name)
+                held = getattr(stored, field.attname)
+                logged = from_log(field, last[name].after)
+                self.assertEqual(held, logged)
+                self.assertIs(type(held), type(logged))
+                self.assertEqual(getattr(record, field.attname), held)  # the caller's object
+
+    def test_there_is_a_field_here_for_every_supported_type(self):
+        used = {type(EveryType._meta.get_field(name)) for name in EveryType.parts}
+        self.assertEqual(used, set(saving.FIELD_TYPES))
+        self.assertEqual(set(self.values(Note(), Note())), set(EveryType.parts))
+
+    def test_after_creating(self):
+        record = EveryType(**{
+            name: value
+            for name, value in self.values(self.make(), self.make()).items()
+            if name != "an_only_link"
+        })
+        save(Create(record), by=ada)
+        self.assert_log_matches_row(record)
+
+    def test_after_editing(self):
+        record = EveryType()
+        save(Create(record), by=ada)
+        values = self.values(self.make(), self.make())
+        done = save(Update(record, values), by=ada)
+        self.assertEqual(len(done.changes), len(values))
+        self.assert_log_matches_row(record)
+        # The same edit again changes nothing.
+        self.assertEqual(save(Update(record, values), by=ada).changes, ())
+
+    def test_every_shape_of_json(self):
+        record = EveryType()
+        save(Create(record), by=ada)
+        for value in (5, 0, True, False, 1.0, "", "text", [], {}, [[]], None, {"a": {}}):
+            with self.subTest(value=value):
+                save(Update(record, {"some_json": value}), by=ada)
+                self.assert_log_matches_row(record)
 
 
 class TypeTests(SaveTestCase):
@@ -420,6 +621,14 @@ class TypeTests(SaveTestCase):
             (sample, "day", datetime.datetime(2027, 1, 2, 3, 4, tzinfo=datetime.UTC)),
             (sample, "day", "penicillin"),
             (sample, "moment", datetime.datetime(2027, 1, 2, 3, 4)),
+            (sample, "moment", datetime.date(2027, 1, 2)),
+            (sample, "moment", "2027-01-02"),
+            (sample, "ref", 98765),
+            (sample, "note", 98765),
+            (sample, "moment", datetime.datetime.min.replace(
+                tzinfo=datetime.timezone(datetime.timedelta(hours=9))
+            )),
+            (note, "title", "penicillin \udcff"),
             (sample, "data", {"penicillin"}),
             (sample, "data", (98765, 4)),
             (sample, "data", {98765: "penicillin"}),
