@@ -142,3 +142,8 @@ def _lines(value, is_json):
     if is_json or not isinstance(value, str):  # in a JSON field, "5" and 5 are not the same
         value = json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True)
     return value.split("\n") if value else []
+
+
+def settle(awaiting: AwaitingMerge, by: Actor) -> Saved:
+    """The owner has dealt with it. It is kept, and is no longer waiting for them."""
+    return save(Update(awaiting, {"settled": True}), by=by)

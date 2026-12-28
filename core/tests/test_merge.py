@@ -12,7 +12,7 @@ from django.db import connection
 from django.utils import timezone
 
 from core import save as saving
-from core.merge import DiffLine, Refused, diff, save_or_keep
+from core.merge import DiffLine, Refused, diff, save_or_keep, settle
 from core.models import AwaitingMerge, Change
 from core.save import (
     SYSTEM,
@@ -349,6 +349,18 @@ class DiffTests(MergeTestCase):
         check = self.nothing_changes()
         diff(kept)
         check()
+
+
+class SettleTests(MergeTestCase):
+    def test_settled_ones_leave_the_list_but_are_kept(self):
+        edit = Update(self.note, {"title": "C", "body": "second"}, self.old)
+        done_with, other = self.refused(edit).awaiting
+        done = settle(done_with, by=bea)
+        self.assertEqual([(c.part, c.after) for c in done.changes], [("settled", True)])
+        self.assertTrue(done_with.settled)
+        self.assertEqual(list(AwaitingMerge.objects.filter(settled=False)), [other])
+        kept = AwaitingMerge.objects.get(pk=done_with.pk)
+        self.assertEqual((kept.settled, kept.submitted), (True, done_with.submitted))
 
 
 class RealTransactionTests(BunnyTransactionTestCase):
