@@ -3,13 +3,17 @@
 `save` writes records, their lines in the change log and the new version of each part in one
 transaction: all of it happens, or none of it. No exception raised here may quote a value,
 because with debugging off its message goes into the server's log.
+
+Changes can arrive late, such as from a laptop. For written content the first edit in wins.
+For statuses, signals, credentials and deleted marks the change made last wins: the one with
+the later `(made_at, id)`. A late one is logged as `superseded` and nothing else happens.
+Times aren't corrected, so a change dated ahead of this machine's clock by more than
+`MAX_CLOCK_AHEAD` is refused: it would beat everything made after it.
 """
 
 import datetime
-import json
 import uuid
 from dataclasses import dataclass, field
-from decimal import Decimal
 from typing import Any
 
 from django.core.exceptions import ImproperlyConfigured
@@ -19,36 +23,21 @@ from django.utils import timezone
 from core.models import Change, PartVersion
 from core.place import here
 from core.records import (
-    RECORD_FIELDS,
     PartKind,
     Record,
     UseSave,  # noqa: F401  (part of this module's interface)
     all_kinds,
     writing,
 )
-
-# The field types a record may use: those `save` can store and log without altering a value.
-# A type of our own, even one built on these, is not on the list. To add one, give it a
-# field in core_tests.EveryType, which reads each back and compares it with the log.
-FIELD_TYPES = (
-    models.CharField,
-    models.EmailField,
-    models.SlugField,
-    models.URLField,
-    models.TextField,
-    models.IntegerField,  # money is in whole cents, so there is no decimal type
-    models.BigIntegerField,
-    models.SmallIntegerField,
-    models.PositiveIntegerField,
-    models.PositiveBigIntegerField,
-    models.PositiveSmallIntegerField,
-    models.BooleanField,
-    models.UUIDField,
-    models.DateField,
-    models.DateTimeField,
-    models.JSONField,
-    models.ForeignKey,
-    models.OneToOneField,
+from core.values import (
+    FIELD_TYPES,  # noqa: F401  (part of this module's interface)
+    _check_allowed,
+    _check_type,
+    _cleaned,
+    _empty_value,
+    _same,
+    from_log,  # noqa: F401  (part of this module's interface)
+    to_log,
 )
 
 
@@ -59,6 +48,10 @@ class Actor:
 
 
 SYSTEM = Actor(None)  # the program itself
+
+# How far ahead of this machine's clock a change may be dated. The design allows a laptop's
+# clock to be this far off the server's at hand-over.
+MAX_CLOCK_AHEAD = datetime.timedelta(seconds=30)
 
 
 @dataclass(frozen=True)
@@ -75,10 +68,32 @@ class Update:
 
 
 @dataclass(frozen=True)
+class Delete:
+    """Mark a record, and everything under it, as deleted. Nothing is removed."""
+
+    record: Record
+
+
+@dataclass(frozen=True)
+class Restore:
+    """Undo a Delete. What was deleted separately, under the record, stays deleted."""
+
+    record: Record
+
+
+@dataclass(frozen=True)
+class Purge:
+    """Empty the named parts of a record, such as personal data. The log gets names only."""
+
+    record: Record
+    parts: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Saved:
     action_id: uuid.UUID
-    changes: tuple[Change, ...]
-    superseded: tuple[Change, ...]
+    changes: tuple[Change, ...]  # every line written
+    superseded: tuple[Change, ...]  # those of them that arrived late and changed nothing
 
 
 class StaleEdit(Exception):
@@ -87,7 +102,9 @@ class StaleEdit(Exception):
     def __init__(self, stale):
         self.stale = tuple(stale)  # (record kind, record ID, part)
         self.parts = tuple(part for _, _, part in self.stale)
-        super().__init__(f"Changed by someone else since it was read: {', '.join(self.parts)}")
+        super().__init__(
+            f"Changed or deleted by someone else since it was read: {', '.join(self.parts)}"
+        )
 
 
 class Refusal(Exception):
@@ -99,6 +116,9 @@ _checks = []  # (kinds, check)
 
 def after_save(*kinds: str):
     """Run `check(ops, by)` after any save that touches one of these kinds of record.
+
+    That includes records marked deleted or restored along with their parent, which are not
+    in `ops`.
 
     It runs inside the transaction, with everything written, and may raise Refusal to undo
     all of it. The objects in `ops` are not brought up to date until every check has passed,
@@ -132,171 +152,32 @@ def versions(record: Record) -> dict[str, uuid.UUID | None]:
     return {part: found.get(part) for part in record.parts}
 
 
-def to_log(field: models.Field, value):
-    """`value`, as held in `field`, in a form that JSON can keep."""
-    if value is None:
+def _new_change_id():
+    """A change line's ID. It also settles which of two changes made at once is the winner."""
+    return uuid.uuid4()
+
+
+def _marks(deleted, deleted_by_parent):
+    """A record's deleted marks, as the change log keeps them."""
+    return {"deleted": deleted, "deleted_by_parent": deleted_by_parent}
+
+
+def _is_child_type(child_type, record_type):
+    if child_type.parent_field is None:
+        return False
+    link = child_type._meta.get_field(child_type.parent_field)
+    return link.related_model._meta.concrete_model is record_type._meta.concrete_model
+
+
+def _deleted_parent(record_type, parent_id):
+    """What to call the parent with this ID, if it is deleted. Otherwise None."""
+    if record_type.parent_field is None or parent_id is None:
         return None
-    if field.is_relation:
-        field = field.target_field
-    if isinstance(field, models.JSONField):
-        return value
-    if isinstance(field, models.DateTimeField):  # before DateField: it is one too
-        return value.astimezone(datetime.UTC).isoformat()
-    if isinstance(field, models.DateField):
-        return value.isoformat()
-    if isinstance(field, models.UUIDField):
-        return str(value)
-    if isinstance(field, models.BooleanField):
-        return bool(value)
-    if isinstance(field, models.IntegerField):
-        return int(value)
-    if isinstance(field, (models.CharField, models.TextField)):
-        return str(value)
-    raise TypeError(f"The change log can't hold a {type(field).__name__}.")
-
-
-def from_log(field: models.Field, stored):
-    """The opposite of `to_log`."""
-    if stored is None:
-        return None
-    if field.is_relation:
-        field = field.target_field
-    if isinstance(field, models.JSONField):
-        return stored
-    return field.to_python(stored)
-
-
-def _refusal(record_type, name):
-    return ValueError(f"That is not a value {record_type.kind}.{name} can hold.")
-
-
-def _cleaned(record_type, name, value):
-    """`value` as it will be stored. One that would have to be altered is refused."""
-    field = record_type._meta.get_field(name)
-    refused = _refusal(record_type, name)
-    target = field
-    if field.is_relation:
-        target = field.target_field
-        if isinstance(value, models.Model):
-            if not isinstance(value, field.related_model):
-                raise refused
-            value = value.pk
-    if value is None:
-        if not field.null:
-            raise refused
-        return None
-    if isinstance(target, models.JSONField):
-        try:
-            text = json.dumps(value, cls=target.encoder, allow_nan=False)
-            stored = json.loads(text, cls=target.decoder)
-        except (TypeError, ValueError, RecursionError):
-            raise refused from None
-        if stored != value:  # such as a tuple, or a number used as a name
-            raise refused
-        return stored
-    if isinstance(target, (models.CharField, models.TextField)):
-        if not isinstance(value, str):
-            raise refused
-        try:
-            value.encode()  # half of a character pair can't be stored
-        except UnicodeError:
-            raise refused from None
-        if record_type.parts[name].kind is PartKind.CREDENTIAL:
-            return value
-        # A browser sends back "\r\n" line endings, which alone are not an edit.
-        return value.replace("\r\n", "\n").replace("\r", "\n")
-    # Django would make an ID out of a number, and a time out of a bare date.
-    if isinstance(target, models.UUIDField) and not isinstance(value, (uuid.UUID, str)):
-        raise refused
-    if isinstance(target, models.DateTimeField) and not isinstance(value, (datetime.datetime, str)):
-        raise refused
-    try:
-        cleaned = target.to_python(value)
-    except Exception:  # Django's message quotes the value
-        raise refused from None
-    if isinstance(value, (float, Decimal)) and cleaned != value:
-        raise refused
-    if isinstance(target, models.DateTimeField):
-        # A date alone, even as text, is read as a time with no time zone.
-        if timezone.is_naive(cleaned):
-            raise refused
-        try:
-            return cleaned.astimezone(datetime.UTC)
-        except OverflowError:
-            raise refused from None
-    if isinstance(target, models.DateField) and isinstance(value, datetime.datetime):
-        raise refused  # the time of day would be dropped
-    return cleaned
-
-
-def _check_allowed(record_type, name, value):
-    """Refuse what the field itself forbids: too long, out of range, not one of its choices.
-
-    Only for a value that is new or really changes, so a limit lowered later doesn't block
-    other edits. Blank is left to forms.
-    """
-    field = record_type._meta.get_field(name)
-    if value in field.empty_values:
-        return
-    target = field.target_field if field.is_relation else field
-    try:
-        for each in dict.fromkeys((field, target)):
-            each.run_validators(value)
-    except Exception:  # Django's message can quote the value
-        raise _refusal(record_type, name) from None
-    if field.choices and value not in [choice for choice, _ in field.flatchoices]:
-        raise _refusal(record_type, name)
-    # Django holds a CharField to its max_length, but not a TextField.
-    if isinstance(value, str) and field.max_length and len(value) > field.max_length:
-        raise _refusal(record_type, name)
-
-
-def _same(field, old, new):
-    if isinstance(field, models.JSONField):  # where True and 1 are different things
-        return json.dumps(old, sort_keys=True, cls=field.encoder) == json.dumps(
-            new, sort_keys=True, cls=field.encoder
-        )
-    return old == new
-
-
-def _check_type(record_type):
-    """Refuse a record type that could change without the log knowing."""
-    name = record_type.__name__
-    fields = {
-        f.name: f
-        for f in (*record_type._meta.fields, *record_type._meta.many_to_many)
-        if f.name not in RECORD_FIELDS
-    }
-    if wrong := sorted(set(fields) ^ set(record_type.parts)):
-        raise ValueError(f"{name}.parts must list each field it adds, and no other: {wrong}")
-    for field_name, model_field in fields.items():
-        if model_field.many_to_many:
-            raise ValueError(
-                f"{name}.{field_name}: make a many-to-many link a record type of its own."
-            )
-        if type(model_field) not in FIELD_TYPES:
-            raise ValueError(
-                f"{name}.{field_name}: the change log doesn't support a "
-                f"{type(model_field).__name__}. See core.save.FIELD_TYPES."
-            )
-        if (
-            getattr(model_field, "auto_now", False)
-            or getattr(model_field, "auto_now_add", False)
-            or model_field.has_db_default()
-        ):
-            raise ValueError(
-                f"{name}.{field_name}: Django or the database would fill this in behind the "
-                "log's back, so don't use auto_now, auto_now_add or db_default."
-            )
-        if model_field.is_relation and model_field.remote_field.on_delete not in (
-            models.PROTECT,
-            models.RESTRICT,
-            models.DO_NOTHING,
-        ):
-            raise ValueError(
-                f"{name}.{field_name}: the database may not change a record by itself, "
-                "so use on_delete=PROTECT."
-            )
+    link = record_type._meta.get_field(record_type.parent_field)
+    parents = link.related_model.all_objects
+    if parents.filter(**{link.target_field.attname: parent_id}, deleted=True).exists():
+        return link.related_model._meta.verbose_name
+    return None
 
 
 class _Action:
@@ -312,6 +193,7 @@ class _Action:
         self.created = set()  # (kind, ID) of records made here: nobody else has seen them
         self.versions = {}  # (kind, ID) -> versions as this action found them
         self.written = {}  # (kind, ID, part) -> the version this action gave it
+        self.marks = {}  # (kind, ID) -> the deleted marks this action found or gave
         self.in_memory = []  # (the caller's object, what to set on it once saved)
 
     def create(self, op):
@@ -328,6 +210,11 @@ class _Action:
         }
         for name, value in values.items():
             _check_allowed(record_type, name, value)
+        if parent := _deleted_parent(record_type, values.get(record_type.parent_field)):
+            raise Refusal(
+                f"This can't be added, because the {parent} it belongs to has been deleted. "
+                "Restore that one first."
+            )
         attributes = {
             record_type._meta.get_field(name).attname: value for name, value in values.items()
         }
@@ -349,7 +236,7 @@ class _Action:
             raise ValueError(f"{record_type.__name__} has no part called {', '.join(unknown)}.")
         current = record_type.all_objects.get(pk=op.record.pk)
         key = (record_type.kind, current.pk)
-        found = self.versions.setdefault(key, versions(current))
+        found = self.found(current)
         changed, attributes = [], {}
         for name, part in record_type.parts.items():
             if name not in op.values:
@@ -362,6 +249,7 @@ class _Action:
                 continue
             _check_allowed(record_type, name, new)
             based_on = None
+            change_id, superseded = _new_change_id(), False
             if part.kind is PartKind.CONTENT:
                 if key not in self.created:
                     if name not in op.based_on:
@@ -372,29 +260,204 @@ class _Action:
                     if op.based_on[name] != found[name]:
                         self.stale.append((*key, name))
                         continue
+                if current.deleted:  # the editor didn't know
+                    self.stale.append((*key, name))
+                    continue
                 # What is really replaced: this action may already have changed the part.
                 based_on = self.written.get((*key, name), op.based_on.get(name))
-            changed.append((name, model_field.attname, old, new, based_on))
-        if changed:
-            new_values = {attname: new for _, attname, _, new, _ in changed}
+            else:
+                superseded = self.is_late(current, name, change_id)
+            if superseded:
+                attributes[model_field.attname] = old  # what stands
+            elif name == record_type.parent_field:
+                self.check_move(current, new)
+            changed.append((name, model_field.attname, old, new, based_on, change_id, superseded))
+        new_values = {
+            attname: new for _, attname, _, new, _, _, superseded in changed if not superseded
+        }
+        if new_values:
             with writing():
                 record_type.all_objects.filter(pk=current.pk).update(**new_values)
             for attname, value in new_values.items():
                 setattr(current, attname, value)
-            for name, _, old, new, based_on in changed:
-                self.log(current, "update", name, before=old, after=new, based_on=based_on)
+        for name, _, old, new, based_on, change_id, superseded in changed:
+            self.log(
+                current,
+                "update",
+                name,
+                before=old,
+                after=new,
+                based_on=based_on,
+                change_id=change_id,
+                superseded=superseded,
+            )
         self.in_memory.append((op.record, attributes))
 
-    def log(self, record, op, name, *, before=None, after=None, based_on=None):
-        """Add a line to the change log and, for a part, make it the part's version."""
+    def found(self, record):
+        """The versions of `record` as this action found them."""
+        key = (record.kind, record.pk)
+        if key not in self.versions:
+            self.versions[key] = versions(record)
+        return self.versions[key]
+
+    def last_change(self, record, name):
+        """`(made_at, id)` of the change that gave a part, or the mark, its present value."""
+        return (
+            PartVersion.objects.filter(
+                record_kind=record.kind, record_id=record.pk, part=name
+            )
+            .values_list("made_at", "change_id")
+            .first()
+        )
+
+    def is_late(self, record, name, change_id):
+        """Whether what is there now was made after the change this action is making."""
+        if (record.kind, record.pk, name) in self.written:
+            return False  # by this action, whose operations happen in the order given
+        last = self.last_change(record, name)
+        return last is not None and (self.made_at, change_id) < last
+
+    def check_move(self, record, parent_id):
+        """Refuse to put a record under a new parent where its marks would be wrong."""
+        record_type = type(record)
+        if record.deleted_by_parent:
+            link = record_type._meta.get_field(record_type.parent_field)
+            raise Refusal(
+                "This can't be moved, because it was deleted along with the "
+                f"{link.related_model._meta.verbose_name} it belongs to. Restore that one first."
+            )
+        if parent := _deleted_parent(record_type, parent_id):
+            raise Refusal(
+                f"This can't be moved there, because that {parent} has been deleted. "
+                "Restore that one first."
+            )
+
+    def stored(self, record):
+        """The record as the database has it, deleted or not."""
+        record_type = type(record)
+        _check_type(record_type)
+        return record_type.all_objects.get(pk=record.pk)
+
+    def delete(self, op):
+        record = self.stored(op.record)
+        self.marks[(record.kind, record.pk)] = (record.deleted, record.deleted_by_parent)
+        was_live = not record.deleted
+        # Marked even if deleted already. If along with its parent, it is now deleted in its
+        # own right too. If in its own right, this is logged so an older restore can't undo it.
+        if self.mark(record, deleted=True, own=True) and was_live:
+            self.cascade(record, deleted=True)
+
+    def restore(self, op):
+        record = self.stored(op.record)
+        self.marks[(record.kind, record.pk)] = (record.deleted, record.deleted_by_parent)
+        if not record.deleted:  # logged all the same, so an older delete can't undo it
+            self.mark(record, deleted=False, own=True)
+            return
+        change_id = _new_change_id()
+        parent_id = None
+        if record.parent_field is not None:
+            link = type(record)._meta.get_field(record.parent_field)
+            parent_id = getattr(record, link.attname)
+        parent = _deleted_parent(type(record), parent_id)
+        # A late one changes nothing, so there is nothing to refuse: it is only logged.
+        if parent and not self.is_late(record, "", change_id):
+            raise Refusal(
+                f"This can't be restored, because the {parent} it belongs to is still deleted. "
+                "Restore that one first."
+            )
+        if self.mark(record, deleted=False, own=True, change_id=change_id):
+            self.cascade(record, deleted=False)
+
+    def purge(self, op):
+        record = self.stored(op.record)
+        record_type = type(record)
+        if unknown := sorted(set(op.parts) - set(record_type.parts)):
+            raise ValueError(f"{record_type.__name__} has no part called {', '.join(unknown)}.")
+        self.found(record)  # before this changes them
+        names = [name for name in record_type.parts if name in op.parts]
+        attributes = {
+            record_type._meta.get_field(name).attname: _empty_value(record_type, name)
+            for name in names
+        }
+        if attributes:
+            with writing():
+                record_type.all_objects.filter(pk=record.pk).update(**attributes)
+        # A purge applies however late it is. It is logged even if the part is already empty:
+        # the new version shuts out an edit that began before.
+        for name in names:
+            self.log(record, "purge", name)
+        self.in_memory.append((op.record, attributes))
+
+    def cascade(self, parent, *, deleted):
+        """Delete, or restore, what goes along with `parent`, and what goes along with that."""
+        for child_type in all_kinds().values():
+            if not _is_child_type(child_type, type(parent)):
+                continue
+            _check_type(child_type)
+            children = child_type.all_objects.filter(
+                **{child_type.parent_field: parent}, deleted=not deleted
+            )
+            if not deleted:  # what was deleted separately stays so
+                children = children.filter(deleted_by_parent=True)
+            for child in children.order_by("created_at", "pk"):
+                self.mark(child, deleted=deleted, by_parent=deleted)
+                self.cascade(child, deleted=deleted)
+
+    def mark(self, record, *, deleted, by_parent=False, own=False, change_id=None):
+        """Set a record's deleted marks, and log it. False if it came too late to count.
+
+        `own` says that someone deleted or restored this record itself. Only that is
+        compared by when it was made: what goes along with a parent follows the parent.
+        """
+        change_id = change_id or _new_change_id()
+        superseded = own and self.is_late(record, "", change_id)
+        before = _marks(record.deleted, record.deleted_by_parent)
+        after = _marks(deleted, by_parent)
+        if not superseded:
+            with writing():
+                type(record).all_objects.filter(pk=record.pk).update(**after)
+            record.deleted, record.deleted_by_parent = deleted, by_parent
+            self.marks[(record.kind, record.pk)] = (deleted, by_parent)
+        self.log(
+            record,
+            "delete" if deleted else "restore",
+            "",
+            before=before,
+            after=after,
+            own_mark=own,
+            change_id=change_id,
+            superseded=superseded,
+        )
+        return not superseded
+
+    def log(
+        self,
+        record,
+        op,
+        name,
+        *,
+        before=None,
+        after=None,
+        based_on=None,
+        own_mark=False,
+        change_id=None,
+        superseded=False,
+    ):
+        """Add a line to the change log and, unless it is superseded, make it the version.
+
+        With no `name` the line is about the record itself, and `before` and `after` are its
+        deleted marks, if it changes them.
+        """
         record_type = type(record)
         part = record_type.parts.get(name)
-        if part is None or part.kind is PartKind.CREDENTIAL:
-            before = after = None
-        else:
-            model_field = record_type._meta.get_field(name)
-            before, after = to_log(model_field, before), to_log(model_field, after)
+        if part is not None:
+            if part.kind is PartKind.CREDENTIAL:
+                before = after = None
+            else:
+                model_field = record_type._meta.get_field(name)
+                before, after = to_log(model_field, before), to_log(model_field, after)
         change = Change(
+            id=change_id or _new_change_id(),
             action_id=self.id,
             actor_id=self.by.person_id,
             root_mode=self.by.root_mode,
@@ -411,16 +474,20 @@ class _Action:
             after=after,
             medical=part is not None and part.medical,
             always_logged=self.by.root_mode or record_type.always_logged,
+            superseded=superseded,
         )
         with writing():
             Change.objects.bulk_create([change])
-            if name:
+            if (name or own_mark) and not superseded:
+                # A version's time never moves back, or a change made in between would get
+                # in. It would after a late purge, and what follows one in the same action.
+                last = self.last_change(record, name)
                 version = PartVersion(
                     record_kind=record_type.kind,
                     record_id=record.pk,
                     part=name,
                     change_id=change.id,
-                    made_at=self.made_at,
+                    made_at=max(self.made_at, last[0]) if last else self.made_at,
                 )
                 PartVersion.objects.bulk_create(
                     [version],
@@ -435,19 +502,24 @@ class _Action:
 def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
     """Do all of `ops`, and log them, as one action.
 
-    Raises StaleEdit if written content changed since it was read, Refusal if a rule says
-    no, and ValueError for a value or field that can't be saved. Nothing is written then.
+    `made_at` is when the change was made, if that was not just now.
+
+    Raises StaleEdit if written content changed, or its record was deleted, since it was
+    read; Refusal if a rule says no, such as to a `made_at` in the future; and ValueError for a value or field that can't be
+    saved. Nothing is written then.
     """
     if not isinstance(by, Actor):
         raise TypeError("save() needs to be told who is saving: by=Actor(...).")
     if not isinstance(by.person_id, uuid.UUID | None):
         raise ValueError("The person ID of whoever is saving must be a UUID.")
     for op in ops:
-        if not isinstance(op, (Create, Update)):
+        if not isinstance(op, (Create, Update, Delete, Restore, Purge)):
             raise TypeError(f"save() can't do a {type(op).__name__}.")
         if not isinstance(op.record, Record):
             raise TypeError(f"save() writes records, not a {type(op.record).__name__}.")
         _check_id(op.record)
+        if isinstance(op, Purge) and not isinstance(op.parts, tuple):
+            raise TypeError("Purge needs a tuple of part names.")
         if isinstance(op, Update):
             for name, version in op.based_on.items():
                 if not isinstance(version, uuid.UUID | None):  # it would never match
@@ -461,16 +533,29 @@ def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
         made_at = received_at
     elif timezone.is_naive(made_at):
         raise ValueError("made_at needs a time zone.")
+    elif made_at - received_at > MAX_CLOCK_AHEAD:
+        raise Refusal(
+            "This change is dated in the future, so it wasn't saved. Check the clock on the "
+            "computer it was made on, then try again."
+        )
     action = _Action(by, made_at.astimezone(datetime.UTC), received_at)
     with transaction.atomic():
         for op in ops:
-            if isinstance(op, Create):
-                action.create(op)
-            else:
-                action.update(op)
+            match op:
+                case Create():
+                    action.create(op)
+                case Update():
+                    action.update(op)
+                case Delete():
+                    action.delete(op)
+                case Restore():
+                    action.restore(op)
+                case Purge():
+                    action.purge(op)
         if action.stale:
             raise StaleEdit(action.stale)
         kinds = {type(op.record).kind for op in ops}
+        kinds |= {change.record_kind for change in action.changes}
         for wanted, check in list(_checks):
             if wanted & kinds:
                 check(ops, by)
@@ -479,4 +564,8 @@ def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
             setattr(record, attname, value)
         record._state.adding = False
         record._state.db = Change.objects.db
-    return Saved(action.id, tuple(action.changes), ())
+    for op in ops:  # last, as a later operation may have marked an earlier one's record
+        if marks := action.marks.get((type(op.record).kind, op.record.pk)):
+            op.record.deleted, op.record.deleted_by_parent = marks
+    superseded = tuple(change for change in action.changes if change.superseded)
+    return Saved(action.id, tuple(action.changes), superseded)

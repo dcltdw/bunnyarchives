@@ -138,6 +138,7 @@ class Record(Guarded):
 
     kind: ClassVar[str]  # its name in the log, e.g. "role". Never changes
     parts: ClassVar[dict[str, Part]]  # field name -> Part
+    # Its link to the record it is part of, if any: deleting that one deletes this one too.
     parent_field: ClassVar[str | None] = None
     always_logged: ClassVar[bool] = False
 
