@@ -1,0 +1,19 @@
+/* Everything here is our own: no fonts or pictures from other sites. */
+
+:root {
+  color-scheme: light dark;
+}
+
+body {
+  margin: 0 auto;
+  max-width: 40rem;
+  padding: 1rem;
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+}
+
+header {
+  border-bottom: 1px solid;
+  padding-bottom: 0.5rem;
+  font-weight: bold;
+}
