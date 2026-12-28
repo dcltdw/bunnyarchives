@@ -3,6 +3,7 @@
 import os
 import tempfile
 
+from django.conf import settings
 from django.db import connections
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.test.runner import DiscoverRunner
@@ -21,8 +22,14 @@ class Runner(DiscoverRunner):
             PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"]
         )
         self.fast_hashing.enable()
+        # Record types only the tests have. Installed here, they never reach a real database.
+        self.test_apps = override_settings(
+            INSTALLED_APPS=[*settings.INSTALLED_APPS, "core.tests.apps.CoreTestsConfig"]
+        )
+        self.test_apps.enable()
 
     def teardown_test_environment(self, **kwargs):
+        self.test_apps.disable()
         self.fast_hashing.disable()
         super().teardown_test_environment(**kwargs)
 
