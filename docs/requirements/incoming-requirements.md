@@ -14,6 +14,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
   - **Ban records persist**, including their retained PII copy, even after the source account is deleted. Un-banning is reversible; the ban record is not erased (§5).
   - **Legal documents (e.g. waivers) persist forever, unchanged** (§5).
   - **Some wiki content is deleted permanently**: old versions of published pages, pages taken down, and notes removed by a moderator (§25).
+  - **A submitted post-event letter can't be brought back once its author replaces it** (§10).
 - **Notifications go to email.** Keep an abstraction seam so another service could be swapped in — it's an easy barrier to create — but no other implementation is expected.
 - **Players and staff are both people.** One person can be both (staff register for events, run NPCs, may play PCs). Player and staff are facets of a common "Person" concept. **A person is staff if they hold the `Staff` tag** (§15).
 - **IDs are always random GUIDs, and are never reused**, not even after a restore from backup. Seeing a GUID should tell anyone "this is an ID". Names and codes that people read are separate from the ID.
@@ -33,20 +34,19 @@ Architecture is out of scope. This document tracks discovered requirements as th
 - **Awaiting Merge** — a refused edit preserved for manual resolution (§12). Formerly loosely called a "draft".
 - **Activity** — the unified encounter/module/task entity (§14). Encounter vs. module is vocabulary only; task is operational work.
 - **Run** — one showing of an Activity, with its own start time, space and status (§14). An Activity shown three times has three Runs.
-- **Cast Group** — a named, sized role-group within an Activity, carrying its own alert chain (§16). *Not* the Gantt staff filter list.
+- **Cast Group** — a named, sized role-group within an Activity, carrying its own alert chain (§16).
 - **Item** — an in-game printable tag/card; a definition, never stock (§19).
 - **Inventory** — out-of-game physical things with real quantities, owners, and storage designations (§19).
-- **Phase** — a coarse scheduling bucket of the event day, day-qualified for multi-day events (§16). Activities are scheduled to phases; T=0 is the precise start, pinned separately.
+- **Phase** — a coarse scheduling bucket of the event day, day-qualified for multi-day events (§16). Runs are scheduled to phases; T=0 is the precise start, pinned separately.
 ## 1. Character Creation Wizard
 
-- Three tiers: minimal (next field only), somewhat helpful (brief reminders), very helpful (quotes rulebook sections).
+- Two tiers: minimal (next field only) and somewhat helpful (brief reminders). A third, which quotes the rulebook, is a later phase.
 - **The player chooses the tier, and can switch tiers mid-flow.**
-- **Someone will need to manually annotate the rulebook** so the wizard can quote from it — the wizard must never LLM-summarize the rulebook itself.
-- **The system knows which edition of the rulebook it references** — annotations are tied to a rulebook edition.
+- **The wizard must never LLM-summarize the rulebook.**
+- **The system knows which edition of the rulebook it references.**
 - **The current edition is a policy** (P19), changed via `PolicyAdmin`; §22 timing rules govern when a flip takes effect.
-- **On an edition flip: old-edition annotations persist** (tied to their edition); **the new edition's annotation set starts empty.**
-- Unanswered questions route through a query mechanism (email/Discord/other/combination) to humans, **and bunnyarchives tracks the state of that query** (open/answered/ignored), not just fire-and-forget.
-  - Answers may arrive through any mechanism; the tracking ticket is updated to match. **The player can mark a ticket DONE; all other status changes are Staff-only.**
+- Unanswered questions route through a query mechanism (email) to humans, **and bunnyarchives tracks the state of that query** (open/answered/ignored), not just fire-and-forget.
+  - Answers may arrive in other ways, such as in person; the tracking ticket is updated to match. **The player can mark a ticket DONE; all other status changes are Staff-only.**
 
 ## 2. Events
 
@@ -173,7 +173,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
 - **Adding skills is player self-service**; a system for **character advancement** exists.
 - **Character self-service includes a Print option**: outputs player name, character name, event date, and character skills; more fields may be added by configuration.
 - **Speculative PC cap is policy-driven**: default 3, applying to **kind = PC only** (P8). **NPCs are uncapped** — the former staff cap of 10 is removed.
-- **The rulebook is the authoritative source of the skill list; bunnyarchives holds a manually-maintained Skill Catalog mirroring it** (same posture — and plausibly the same people — as the §1 rulebook annotation work). "Defined in the rulebook" means authority, not storage.
+- **The rulebook is the authoritative source of the skill list; bunnyarchives holds a manually-maintained Skill Catalog mirroring it**. "Defined in the rulebook" means authority, not storage.
 - **Character sheets reference catalog entries by identity (picklist) — never free text.** This is what makes the §16 skill-count report, the §9 prep-flag report, self-service adding, and printing work without fragmentation.
 - **Catalog entries are identity-bearing — the label model again (§23):** the UUID is stable across renames; renaming propagates to every sheet; rename collisions are rejected; **a genuinely new skill gets a new UUID** (an edition renaming *Deception* → *Subterfuge* is a rename of the same entry, preserving continuity).
 - **The catalog is validating**: entries carry attributes — name, requires-prep flag (§9), and **prerequisites** — and self-service enforces **the cap and the prerequisites**. (No cost attribute in the shipped system — see Advancement.)
@@ -193,7 +193,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
 - **No re-pricing, ever** — acquisitions are completed historical facts (§22) and are never re-processed. Moot in the shipped system (nothing has a price) but binding on any future currency module.
 - **Creating a custom skill is gated by its own separate tag**, distinct from catalog editing (plot staff and the rules committee may be different people; one-tag-one-thing, §15). **Custom skills go through the §23 lifecycle like any entry** — a mid-event boon takes the quick Draft → Working → Commit hop before it's grantable.
 - **Skill removal from the game = soft-delete of the catalog entry (§5 model).** The delete bit acts as a filter on every character sheet that holds the skill; **undeleting the entry instantly restores it everywhere.** Deleted skills follow the §5 rules: excluded from reports and prints, revealable via `Read Deleted Content`.
-- **Catalog entries follow the §23 lifecycle** (Draft → Working → Committed; entries never reach Issued). **The player-facing picklist shows Committed entries only** — staff stage a new edition's skill changes in Working and commit them when the edition publishes. **While a skill is being revised, players and sheets keep using the committed version** (§23).
+- **Catalog entries follow the §23 lifecycle** (Draft → Working → Committed; entries never reach Issued). **The player-facing picklist shows Committed entries only** — staff stage a new edition's skill changes in Working and commit them when the edition publishes. **Revising a committed skill makes a working copy**; players and sheets keep using the committed version until the copy replaces it (§23).
 - **Custom skills are catalog entries too**, marked custom, each with its own UUID: granting one means **"create a brand-new custom skill, or choose from the picklist of existing custom skills."** Amy's *firewalking* and Bob's *waterwalking* are fundamentally different entries; a later grant of *firewalking* to Carol reuses Amy's entry.
 - **Catalog editing is gated by its own dedicated tag** (one-tag-one-thing, §15).
 - **PC and NPC are one Character entity, distinguished by an immutable `kind` discriminator.** NPCs share the Active/Retired/Speculative status model; all other rules key off kind:
@@ -304,7 +304,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
 
 - **Plots**: long-running threads spanning multiple events.
 - **bunnyarchives 1.0 ships with a staff wiki and a player wiki** for free-form pages (§25). Plots, Activities and Documents stay in bunnyarchives.
-- **Encounters, Modules, and Tasks are one unified entity** — a scheduled **Activity** with a `kind` ∈ {encounter, module, task}. Encounter/module is **staff vocabulary, not behavior** (the terms are largely synonymous in practice). **Task** is an *operational* job — *cook breakfast*, *breakfast cleanup* — scheduled to a phase and staffed like anything else, but not a piece of play: no plot link, no priority. Shared machinery once: schedule, Gantt, dashboards, on-deck alerts, comments, summaries, staffing via Cast Groups (§16), item collections (§19), space occupancy. What actually differs at runtime is **the Space an activity runs in** (exclusive vs. shared — §16) and **its own prep time** (10 minutes for one, an hour for another). **Every activity lists what Items and what Inventory it needs** (§19 collections); inventory needs feed the contention flag (§19).
+- **Encounters, Modules, and Tasks are one unified entity** — a scheduled **Activity** with a `kind` ∈ {encounter, module, task}. Encounter/module is **staff vocabulary, not behavior** (the terms are largely synonymous in practice). **Task** is an *operational* job — *cook breakfast*, *breakfast cleanup* — scheduled to a phase and staffed like anything else, but not a piece of play: no plot link, no priority. Shared machinery once: schedule, dashboards, on-deck alerts, comments, summaries, staffing via Cast Groups (§16), item collections (§19), space occupancy. What actually differs at runtime is **the Space an activity runs in** (exclusive vs. shared — §16) and **its own prep time** (10 minutes for one, an hour for another). **Every activity lists what Items and what Inventory it needs** (§19 collections), **counted for one showing (Run)**; inventory needs feed the contention flag (§19).
 - **Plot linkage is optional for both kinds.** Activities almost always belong to a plot, but need not. (§17 continuity sees only plot-linked activities — an unlinked one is invisible there by construction.)
 - **An Activity may run multiple times within an event** — definition vs. **Run**, the Document/Issuance shape. Typical intent: every player goes on a module at least once; twice is fine if numbers break that way; three times has in-fiction consequences.
   - **Run participation is not tracked by the system — honor system, tracked by players.** If three players miss a module everyone was meant to do, staff handle it through other mechanisms ("note it in your PEL"). Deliberate non-feature.
@@ -316,7 +316,7 @@ Architecture is out of scope. This document tracks discovered requirements as th
   - Priority: P1 (must run) / P2 (should run) / P3 (nice if it runs) / P4 (fine if it doesn't).
   - Scheduled via specific time or general label ("morning," "afternoon," "anytime").
   - Status is described in §16. **Delayed** means rescheduled within the *same* event. **Deferred** means not run this event, and intended for a future one, likely but not necessarily the next.
-  - **Deferred encounters seed the next event's encounter list**, under a section marked "Deferred from last event."
+  - **Deferred encounters seed the next event's encounter list**, under a section marked "Deferred from last event." The copy keeps the text, priority, needs and Cast Groups, but not the people, times or comments. If the next event doesn't exist yet, the copy waits until it does. An Activity with a Run that finished is not carried forward.
   - Reports: "encounters that ran," "...that ran delayed," "...that were deferred."
 - **Modules** (kind): typically run in designated named spaces; may need multiple staff and one or more briefing handouts; have expected duration, **prep time**, setup/strike assignments and timing (scheduled start is T=0 — §16). **Modules share the encounter lifecycle** (§16), including seeding the next event's list.
   - Can be **recurring within a single event** (multiple showings same day) — not recurring across events.
@@ -472,7 +472,7 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 - **A global default alert list is a policy (P15); every activity may override it, and overriding must be easy.** Example defaults: *T-40 reminder; T-20 head to the module building.* A high-makeup module might instead carry *T-60 eat something; T-40 makeup; T-20 head over.*
 - **Worked example** (one encounter, T=0 = farmer walks in): Farmer — T-40 eat, T-20 makeup, T=0 head out. Marauders arrive at the farm T+10 — T-35 eat, T-15 makeup, T+5 head out. Players head out T+20. Satyr appears T+30 — T-35 eat, T-15 makeup (long), T+20 head out.
 - **Rescheduling is changing a Run's T=0, and it must be trivial**: "it's 1pm, Bob and Alice are busy — let's say 3pm"; later, "delays — make it 3:30." **All alerts recompute automatically** because they're relative.
-- **Rescheduling flags conflicts, never blocks**: staff double-booking (John is in this *and* the next thing) and space over-booking (§14) surface as flags. Staff deal with it on the fly, typically by attaching a note via the activity's comments ("John will be late"). **Scheduling is advisory by design — exact detail is not needed because scheduling is too fluid.**
+- **Rescheduling flags conflicts, never blocks**: staff double-booking (John is in this *and* the next thing) and space over-booking (§14) surface as flags. Staff deal with it on the fly, typically by attaching a note via the activity's comments ("John will be late"). For an Activity shown several times, a comment can name the Run it is about. **Scheduling is advisory by design — exact detail is not needed because scheduling is too fluid.**
 - **Alert delivery is the dashboard, period** (live-event and staff-status dashboards, offline-capable §18). An alert is a computed state staff look at, not a message sent. **A notification seam — most likely to a Discord server — is parked, and is among the highest-priority parked items** (deferred list).
 
 ### Cast Groups & Assignment
@@ -481,12 +481,12 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 - **Assignment is person → Cast Group within an Activity**, never person → activity directly. Re-casting a group carries its alert chain to the new person automatically. **An assignment covers every Run unless staff choose a different cast for one of them.**
 - **Assignment changes generate notification events** (delivered via the dashboard for now; the parked seam later):
   - Unassigned: *"You are no longer assigned to the Marauders group in Encounter XYZ."*
-  - Assigned: *"You are assigned to the Marauders group in Encounter XYZ, running in phase ⟨phase⟩; your on-deck time is [unknown | expected to start at 3:20pm]."* On-deck time = T=0 plus the group's earliest alert offset; **unknown when T=0 is not yet pinned.**
+  - Assigned: *"You are assigned to the Marauders group in Encounter XYZ, running in phase ⟨phase⟩; your on-deck time is [unknown | expected to start at 3:20pm]."* On-deck time = T=0 plus the group's earliest alert offset; **unknown when T=0 is not yet pinned.** Someone cast in several Runs gets one message that lists each Run's phase and time.
 - **Phases as coarse scheduling**: **every Run is scheduled to at least a phase (P16); T=0 is optional until staff pin it** (alerts need T=0; the phase alone yields "unknown"). Because phases carry time ranges, **a pinned T=0 outside its planned phase is flagged, not blocked** — that's the *delayed* signal. A phase may hold several parallel encounters *and* a task — *post-breakfast* is breakfast cleanup plus three encounters launching in different spaces.
 
 ### Runtime States, Planned vs. Actual
 
-- **The system captures both what was planned and when things actually happened.** Planned: phase, and optionally a planned T=0. Actual: the time of each status change below. Looking back, "XYZ was planned for *morning* but was Called at 1:10pm" is visible — clearly very delayed.
+- **The system captures both what was planned and when things actually happened.** Planned: phase, and optionally a planned T=0. Actual: the time of each status change below. **Rescheduling changes the current T=0 and keeps the original one**, so a delay stays visible. Looking back, "XYZ was planned for *morning* but was Called at 1:10pm" is visible — clearly very delayed.
 - **Each Run has one status.** All are past-tense events, and each records when it happened:
 
   | Status | Shown on the dashboard as | Meaning |
@@ -500,20 +500,19 @@ One row per tag. Every future "gated by its own tag" statement in this document 
   - **Only the status is stored.** "On Deck" and "Running" are display labels, so the two can never disagree.
   - **A status set by mistake can be put back**, and its time corrected.
 - **"Delayed" is worked out** from planned and actual times, never set by hand.
-- **An Activity's report category (§14) comes from its Runs**: *ran* if at least one Run Finished, *ran delayed* if any of those was delayed, and *deferred* if every Run was Deferred.
+- **An Activity's report category (§14) comes from its Runs**: *ran* if at least one Run Finished, *ran delayed* if any of those was delayed, and *deferred* if every Run was Deferred. **When the Event is closed, a Run still Scheduled or Called counts as Deferred.**
 - **Dashboard emphasis**: **delayed activities must be very obvious; Deferred ones subtle.** Delay is a live problem staff need to see; deferral is a decision already made.
 - **Pinning T=0 happens from the dashboard and must be trivial**: "Oh right, we need to run XYZ, and we're ready — shift it from Scheduled to Called." **Default: set T=0 such that the earliest alert in the activity's chains fires now** — shift at 2:50pm with earliest offset T-20 → T=0 = 3:10pm, entry updated. **Two overrides**, offered at the moment of the shift:
   - *No — set the earliest on-deck alert to start at ⟨time⟩* (T=0 derived from it).
   - *No — set T=0 to ⟨time⟩* directly.
 
-  - **Schedule phases** are configurable by policy (P16). Corrected default list: **setup, pre-breakfast, breakfast, post-breakfast, morning, pre-lunch, lunch, post-lunch, afternoon, pre-dinner, dinner, post-dinner, evening, late night, game off, anytime, strike.** **Each phase carries a time range, set in global config (P16), and the phases tile the entire event** — all time is accounted for (e.g. *late night* 10pm–midnight, *game off* midnight–7am, *pre-breakfast* 7–9am, *breakfast* 9–10am, …). Gaps or overlaps in the configured ranges are rejected with an explanation (§22). *Anytime* is the one non-tiling phase — a wildcard meaning "fit it in somewhere today." In multi-day events every phase except *setup* and *strike* takes a Day prefix (*Sat morning* ≠ *Sun morning*). **Activities are scheduled to phases** — the former "slot" concept is merged here.
+  - **Schedule phases** are configurable by policy (P16). Corrected default list: **setup, pre-breakfast, breakfast, post-breakfast, morning, pre-lunch, lunch, post-lunch, afternoon, pre-dinner, dinner, post-dinner, evening, late night, game off, anytime, strike.** **Each phase carries a time range, set in global config (P16), and the phases tile the entire event** — all time is accounted for (e.g. *late night* 10pm–midnight, *game off* midnight–7am, *pre-breakfast* 7–9am, *breakfast* 9–10am, …). Gaps or overlaps in the configured ranges are rejected with an explanation (§22). *Anytime* is the one non-tiling phase — a wildcard meaning "fit it in somewhere today." In multi-day events every phase except *setup* and *strike* takes a Day prefix (*Sat morning* ≠ *Sun morning*). **One list serves every event**: a phase that an event doesn't need is left empty. **Runs are scheduled to phases** — the former "slot" concept is merged here.
 - Live queries: "my assigned encounters," "current schedule," "my scheduled encounters," "all P#-remaining encounters," "my assigned encounters with no comments yet."
   - **These queries should also be available before the event** (not just live during it) — e.g., a staff member checking "what am I assigned to?" while still prepping.
-- **Gantt-like scheduling chart**: visualizes the schedule of all encounters, optionally filterable by priority, by staff member, by both, and ideally by a **staff filter list** — simply a **list of staff names**, not a tag, and not a Cast Group (that term now means a role-group within an activity; see below).
 - **Overscheduling / double-booking detection**: e.g., John is scheduled 10–11, Becky is scheduled 11–12, and John+Becky are scheduled together 10:30–11:30 — all three overlapping entries should be surfaced together as the conflicting set, not just the pair that directly overlaps.
   - **Space over-booking is flagged too** — not just people. The rule keys off the Space (§14): any overlap in an **exclusive** space, or more parallel runs than a **shared** space's capacity. Flag only, never block — parallel groups in the main hall are by design.
   - **Clashes are checked between Runs**, including two Runs of the same Activity that share a cast.
-  - **Until T=0 is set, Runs in the same phase are compared**, and any clash is labelled *possible*. A Run in the *anytime* phase isn't checked until it has a T=0.
+  - **Until T=0 is set, a clash is flagged only when it can't be avoided**: a person's Runs in one phase are too long to fit in it, or an exclusive space has more Runs than fit. It is labelled *possible*. Otherwise nearly every Run would carry a warning, and staff would stop reading them. A Run in the *anytime* phase isn't checked until it has a T=0.
 - Post-event: PEL reading, gated per the configurable tier policy (§10).
 
 ## 17. Cross-Event Plot Continuity
@@ -577,7 +576,7 @@ Later phase: syncing personal copies directly with each other, with no main lapt
 - **Every Item has a unique, player-friendly code** — human-readable, e.g. a Tier 2 Rogue item called "Hot Tip" → `Rogue2HotTip`. This is what gets printed. Its ID is a GUID, like everything else's.
 - **Printing support**:
   - One-off printing of a single item.
-  - Batch printing driven by an input file — format may be a spreadsheet, `.md`, or `.txt` (multiple input formats to support, not just one).
+  - Batch printing driven by a **spreadsheet**: one row per item, with its code and how many to print. Other file formats are a later phase.
   - **Layout varies by item**: items may print at different sizes/densities per sheet — e.g., some items 2-across × 5-up on 8.5x11, others 1-across × 6-up. Layout is a per-item (or per-item-type) property, not a single fixed template.
 - **Metadata**: each item has an associated **metadata dict field**, starting **empty** by default (no required/predefined keys) — open-ended, to be populated as needs emerge.
 
@@ -596,9 +595,8 @@ Later phase: syncing personal copies directly with each other, with no main lapt
 - **Every Inventory entry has an Owner** — a person, or a **communal designation** (*Staff*). **Communal designations are a policy-managed list (P23)**, seeded with *Staff*. Seams toward first-class communal owners (teams with their own permissions) are welcome **only if they add no complexity**; if they don't survive, that's fine.
 - **Storage designations are label-like** (§23): a picklist that is **easy to add to and modify**; identity-bearing; **soft-deleted**, never hard-deleted. **Moving an entry between designations must be trivial** — add *small blue tote bins*, then move a lantern from *blue tote bins* to it.
 - **Storage designations are scoped under their Owner.** *Blue tote bin* under Owner=Steve and *blue tote bin* under Owner=Staff are **distinct UUIDs** that happen to share a string.
-- **Container labels print from Inventory.** A designation with N containers prints N pages — *"Steve, blue tote bin, 1 of 3"*, *"… 2 of 3"*, *"… 3 of 3"* — each listing the same contents (which bin a given prop is in is *not* specified). To pin contents to a specific container, make the designation specific: *"Steve, blue tote bin #1"* — or, more likely, *"Steve, wigs"*, *"Steve, candles"*.
 - **Activities list both Items needed and Inventory needed** (via collections). **Inventory contention across overlapping activities is flagged, never blocked** (§16 advisory principle): *encounter XYZ, delayed until now, needs 8 lanterns; PQR starts in 30 minutes and also needs 8; only 12 exist* → flag.
-  - **Contention window**: each Run holds the activity's inventory from **the start of prep (T=0 − prep time) through T=0 + expected duration.** Overlapping windows whose summed needs exceed the total quantity are flagged.
+  - **Contention window**: each Run holds the activity's inventory from **the start of prep (T=0 − prep time) through T=0 + expected duration.** Overlapping windows whose summed needs exceed the total quantity are flagged. Runs of the same Activity one after another reuse the same units, so the second Run's prep time doesn't count against the first.
 - **Quantity adjustments carry a reason — Broken, Consumed, or Other/Correction.** During an event they are **proposed through Closeouts (§24) and applied only on the Event Closeout's commit** — nothing decrements from staff answers directly. Outside closeouts they are ordinary audited edits (*12 → 11*, before/after logged, §15).
 - **Post-event report: broken and consumed**, per event, produced from the committed Event Closeout (§24): *"1 small red lantern was broken"*, *"12 white 6" taper candles were used"*, with any reconciliation flags.
 - **In-game Items are not tracked at closeout** — definitions only, never stock.
@@ -731,7 +729,7 @@ One row per policy. Every future "configurable" or "policy-driven" statement in 
 - **Statuses drive behavior; labels never do.** Status is a first-class field with a small fixed value set — not implemented as labels.
 - **Not all content is collaborative** — PEL submissions are single-author (their *templates* are collaborative). The chain is universal; which transitions a type uses may vary.
 - **Mutability per state**: **Draft and Working are freely editable. Committed is immutable — fixing it means demoting to Working**, itself an audited status transition. **Issued is immutable forever**; supersession only (§4).
-  - **Catalog entries (skills §6, Items §19) stay in use while they are revised.** Players and sheets keep the committed version until the new one is committed.
+  - **Catalog entries (skills §6, Items §19) stay in use while they are revised.** Revising one makes a separate working copy, with its own Status. Committing the copy replaces the original, which keeps its ID. Players and sheets see the committed version throughout.
   - **Live event data is never locked, whatever the Activity's Status.** This covers scheduling, casting, runtime status, comments and working notes.
 - **Working → Committed is gated by its own dedicated tag** (`Committer`†, one-tag-one-thing, §15); likely rolled into a Role.
 - **Issued is entered automatically on first issuance** of a Committed document — not a precondition staff set by hand.
@@ -753,10 +751,10 @@ One row per policy. Every future "configurable" or "policy-driven" statement in 
 
 ### Activity Closeout
 
-- **Closeout is per Activity, not per Run** (a module run three times gets one closeout: "across all runs, how many candles?"). **Closing an activity produces Closeout Writeups — one per contributing staff member.** Each writeup is **owned by its author** (feeds their staff PEL, §10) and carries **required notes**.
+- **Closeout is per Activity, not per Run** (a module run three times gets one closeout). It opens when the first Run finishes. **If there were several Runs, the inventory questions are asked for each one**, and people answer only for the Runs they worked on. **Closing an activity produces Closeout Writeups — one per contributing staff member.** Each writeup is **owned by its author** (feeds their staff PEL, §10) and carries **required notes**.
 - **The writeup prompts inventory questions from the activity's inventory needs**: *"6 white candles were marked to be used — were they all?"* Answers are **proposed** quantity changes with a reason (Consumed / Broken / Other).
 - **Any contributor may skip all inventory questions** — someone else is tasked with answering; skipping must be one action.
-- **Reconciliation across contributors, no double-counting**: three staff each say 6 candles used → one proposed decrement of 6. **Disagreement** (6, 6, 5) → **all answers are kept and the entry is flagged** for the Event Closeout audit; nothing is applied yet.
+- **Reconciliation across contributors, no double-counting**: three staff from the same Run each say 6 candles used → one proposed decrement of 6. **Counts from different Runs are added up**: 6 used in each of two Runs → 12. **Disagreement** (6, 6, 5) → **all answers are kept and the entry is flagged** for the Event Closeout audit; nothing is applied yet.
 - **Writeups can be written offline**, on the main event laptop or in a personal copy (§18). **A writeup that arrives after the Event is committed is kept and flagged to the auditor**; it changes no quantities by itself.
 
 ### Event Closeout
@@ -883,6 +881,10 @@ Questions that still need a decision.
 Deliberately not being built yet.
 
 - Automated missed-event credit logic.
+- The "very helpful" wizard tier, which quotes the rulebook (§1). It needs someone to annotate the rulebook by hand first, once for each edition.
+- A chart of the whole schedule, filtered by priority or staff member (§16).
+- Printed labels for storage containers (§19).
+- Batch printing from `.md` and `.txt` files (§19).
 - PEL section → staff-member routing implementation (seam exists now, feature later).
 - Syncing personal offline copies directly with each other, with no main event laptop (§18).
 - **⬆ HIGH PRIORITY — Notification seam beyond email**, most likely a Discord server: delivery channel for on-deck alerts and assignment-change events (§16). Dashboard-only until then.
