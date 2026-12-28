@@ -44,6 +44,7 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.staticfiles",
     "core",
+    "people",
 ]
 
 MIDDLEWARE = [
@@ -56,6 +57,14 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "django.middleware.csp.ContentSecurityPolicyMiddleware",
 ]
+
+# Accounts are records, in people. See people/sign_in.py for why Django's own backend is not used.
+AUTH_USER_MODEL = "people.Person"
+AUTHENTICATION_BACKENDS = ["people.sign_in.SignedInPeople"]
+# Django wants the email unique for every account. Ours is unique among those that have one.
+SILENCED_SYSTEM_CHECKS = ["auth.W004"]
+# Argon2id is slow to guess, and no other kind of hash is accepted.
+PASSWORD_HASHERS = ["django.contrib.auth.hashers.Argon2PasswordHasher"]
 
 ROOT_URLCONF = "bunnyarchives.urls"
 ASGI_APPLICATION = "bunnyarchives.asgi.application"

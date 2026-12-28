@@ -150,6 +150,10 @@ class Record(Guarded):
         # What Django itself uses to follow a link to a record must see deleted ones too.
         base_manager_name = "all_objects"
 
+    def __str__(self):
+        # Never a name or an email: this ends up in error messages and logs.
+        return f"{self.kind} {self.pk}"
+
     def event_id_for_log(self) -> uuid.UUID | None:
         """The event this record belongs to. None unless a type says otherwise."""
         return None
@@ -174,7 +178,6 @@ NOT_RECORDS = {
     "contenttypes.ContentType": "Django's own list of model names, rebuilt by migrate",
     "auth.Permission": "Django's own, not used: our permissions come from tags",
     "auth.Group": "Django's own, not used: we have Roles",
-    "auth.User": "Django's own, not used: people.Person replaces it in the accounts task",
     "sessions.Session": "who is signed in just now, which is nothing to audit or sync",
     "core.Change": "the change log itself",
     "core.PartVersion": "worked out from the change log: the last change to each part",
