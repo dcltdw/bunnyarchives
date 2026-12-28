@@ -42,6 +42,11 @@ starts a fresh one.
   as the change itself. Passwords and other secrets are never written into the
   log, and an edit to text that someone else has changed in the meantime is
   refused. Trying to save any other way is refused too.
+- Deleting, restoring and purging. Deleting only marks a record, and whatever
+  belongs to it, so it can be restored; anything deleted separately stays
+  deleted. Purging empties chosen fields, such as personal details, and the
+  log records only which ones. When changes arrive out of order, the status or
+  deletion made last wins, and the late one is still logged.
 
 ### Changed
 

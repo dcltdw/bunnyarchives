@@ -38,6 +38,7 @@ from core.values import (
     to_log,
 )
 
+
 @dataclass(frozen=True)
 class Actor:
     person_id: uuid.UUID | None
