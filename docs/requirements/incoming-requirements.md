@@ -440,7 +440,7 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 | Medical-data tag | Seeing medical data and emergency contacts (except the severe-allergy flag); taking them offline (with `OfflineCopy`†); printing the medical sheet | §5, §18 |
 | `KitchenReader`† | Seeing dietary needs only, for people at the event. Exists only while meals are turned on (P17) | §21 |
 | `WikiPublisher`† | Publishing to the player wiki. Any staff member can take a page down | §25 |
-| `WikiModerator`† | Permanently removing player notes and group pages | §25 |
+| `WikiModerator`† | Permanently removing player notes and group pages; resetting wiki names; cancelling group invitations | §25 |
 | `OfflineCopy`† | Making a personal offline copy | §18 |
 | `EventHost`† | Handing an event to the main laptop, restoring its backup onto another laptop, handing it back, and taking it back without the laptop. Setting up or restoring a laptop also needs the medical-data tag. **A top-tier tag** (R17) | §18 |
 
@@ -853,6 +853,7 @@ One row per policy. Every future "configurable" or "policy-driven" statement in 
 | P29 | Player wiki contact people | list of at least 2 | empty | Global | Shown on every player wiki page. §25 |
 | P30 | New player registration enabled | boolean | off | Global | §7a |
 | P31 | Charge for transferring a registration | amount | none | Global + per-event override | §3 |
+| P32 | How often the wikis re-check access | duration | 15 minutes | Global | §25 |
 
 ## 23. Content Lifecycle & Labels
 
@@ -913,7 +914,7 @@ What the wikis must do. How they do it, including the DokuWiki settings and what
 - **bunnyarchives 1.0 ships with two separate DokuWiki installs**: a **staff wiki** and a **player wiki**. Each has its own admin and root login. They are clearly different to look at, and the staff wiki always says that players can't see it.
 - **Both are optional and off by default** (P26, P27). bunnyarchives must work fully with no wiki, or when a wiki is down. All wiki access goes through one seam.
 - **Wiki admins never need to work with a database.**
-- **The wikis hold free-form pages**, such as setting information, news and player notes. Documents (§4), plots and Activities (§14) stay in bunnyarchives.
+- **The wikis hold free-form pages**, such as setting information and player notes. Documents (§4), plots and Activities (§14) stay in bunnyarchives.
 - **Wiki pages are outside the content lifecycle** (§23). They have no Draft, Committed or Issued state, and published pages can be updated.
 
 ### Who Can Do What
@@ -925,10 +926,13 @@ What the wikis must do. How they do it, including the DokuWiki settings and what
 | Staff | Read and write | Read | Read | Read |
 | Not signed in | No access | No access | No access | No access |
 
+- **Staff who also play can write notes and join groups as players.** Attending as staff counts as attending (§9).
+- **A minor needs a guardian's recorded consent (§5)** before choosing a wiki name, writing notes, or creating or joining a group.
+
 ### Signing In
 
-- **One sign-in covers bunnyarchives and both wikis.** People have no separate wiki password. Only each wiki's root login is local.
-- **Someone who loses access in bunnyarchives loses it on the wikis at the next re-check**, every 15 minutes by default. This covers bans, deleted accounts, leaving the staff and leaving a group. A new sign-in is refused at once.
+- **One sign-in covers bunnyarchives and both wikis.** People have no separate wiki password. The only logins local to a wiki are its root login, held by two named people, and the one bunnyarchives uses.
+- **Someone who loses access in bunnyarchives loses it on the wikis at the next re-check**, every 15 minutes by default (P32). This covers bans, deleted accounts, leaving the staff and leaving a group. A new sign-in is refused at once. The exception is a change made on the main event laptop, which reaches the wikis only after the laptop syncs (§18).
 - **The wikis never hold real email addresses.** They ask bunnyarchives for the address each time they send a page-change email, and get one only if that person may still use that wiki.
 
 ### Publishing
@@ -936,7 +940,7 @@ What the wikis must do. How they do it, including the DokuWiki settings and what
 - **Staff with `WikiPublisher`† publish pages from the staff wiki to the player wiki**, one or many at a time, as new pages or updates.
 - **Staff mark blocks of a page as public or secret**, and the two look clearly different. P28 decides how unmarked text is treated.
 - **The publisher must view the preview of every page before sending it.** The preview shows exactly what players will see.
-- **A page is blocked** if its markers are broken or misspelt, if it links to a page players don't have, or if it pulls in content from another page.
+- **A page is blocked** if its markers are broken or misspelt, if it links to a page players don't have, or if it pulls in content from another page. These checks don't look inside PDFs.
 - **Images and PDFs can be published.** Hidden details are removed from images. PDFs go out as they are (R15). Other files can't be published.
 - **Old versions of a published page are deleted, not just hidden**, each time it is updated. A publish counts as done only when they are gone.
 - **Any staff member can take down a published page.** If public text is removed on the staff wiki, bunnyarchives warns that players can still see it until the page is published again or taken down.
@@ -945,17 +949,17 @@ What the wikis must do. How they do it, including the DokuWiki settings and what
 
 ### Players' Notes and Groups
 
-- **Players pick a wiki name and can change it.** Past edits and signatures keep the name used at the time. A used name is never given to someone else.
+- **Players pick a wiki name and can change it.** Signatures keep the name used at the time, but page history shows the current one, so changing a name doesn't hide who wrote earlier notes. A used name is never given to someone else.
 - **Any player who has attended an event can create a private group.** People join only by accepting an invitation, through a link or a search by wiki name.
 - **The search shows wiki names only.** It gives the same answer for someone who is hidden, someone who hasn't attended yet, and someone who doesn't exist.
-- **If a group's creator leaves, the longest-standing member takes over.**
+- **If a group's creator leaves, the longest-standing member takes over.** When the last member leaves, the group closes, and staff can still read its pages.
 - **Group pages say that staff can read them, including staff who also play.**
-- **Staff with `WikiModerator`† can permanently remove notes and group pages**, or single old versions of them. bunnyarchives records who did it and why, but not the text.
+- **Staff with `WikiModerator`† can permanently remove notes and group pages**, or single old versions of them. They can also reset someone's wiki name and cancel an invitation. Open invitations are limited per person. bunnyarchives records who did it and why, but not the text.
 - **Every player wiki page shows how to contact at least two named people** (P29).
 
 ### Restoring
 
-- **After a wiki is restored from a backup, it stays closed until bunnyarchives has brought it up to date**: groups, published pages, take-downs and moderator removals.
+- **After a wiki is restored from a backup, it refuses sign-ins until bunnyarchives confirms that it is up to date**: groups, published pages, take-downs and moderator removals.
 
 ---
 
@@ -978,6 +982,7 @@ Consolidated register of risks that have been surfaced and **deliberately accept
 | R12 | **Offline copies freeze permissions when they are made.** A tag revoked online on Saturday doesn't reach a personal copy made on Friday, or the main event laptop until it next syncs. **Plots stay readable in a personal copy for good**, even after its owner leaves the staff; only medical and contact details are removed. | §15, §18 | Accepted for reading. Changes are different: permissions are checked again at sync (§18). |
 | R17 | **The main event laptop is trusted.** Whoever controls it can write changes in anyone's name, and the online site believes them. Root mode works on it, and root can be granted there. A lost or stolen laptop stays trusted and can still sync, and nobody is made to change a password. | §15, §18 | Accepted. `EventHost`† is therefore a top-tier tag, close to root in what it makes possible. |
 | R13 | **Changing P28 from *secret* to *public* makes every unmarked secret on the staff wiki publishable at once.** Nothing forces pages to be reviewed again. | §25 | Accepted. The preview still shows what each publish would send. |
+| R18 | **Every DokuWiki security update waits for a volunteer to re-check our plugin.** Until then the wikis run the older version. | §25 | Accepted. |
 | R14 | **A card payment recorded at the door may not have gone through.** The record rests on what the staff member saw. | §8 | Accepted. It is marked *vouched*, and staff follow up. |
 | R15 | **Published PDFs can hold hidden details**, such as the author's name. bunnyarchives doesn't check or remove them. | §25 | Accepted. Checking a PDF is the publisher's responsibility, and the preview says so. |
 | R16 | **Losing the whole hosting account would lose the site and its backups together**, because one account may hold both. | §20 | Accepted. Backups can't be deleted early, the account needs a second sign-in step, and at least two people have access. |
@@ -1037,4 +1042,6 @@ Deliberately not being built yet.
 - Permissions set on a single record or a single field, and the screens to edit them (§15). 1.0 ships defaults for each kind of record, plus the named rules for medical fields and post-event letter sections.
 - Side-by-side in-app merge/resolution UI for refused edits (§12).
 - Full per-object edit-history viewing (current state + audit trail only, for now; audit prunes per §15 retention).
+- A News page on the player wiki that gathers several items, newest first (§25).
+- Showing the wiki name that was in use at the time of each past wiki edit (§25).
 - **LLM assistance (staff-facing)** — deferred wholesale; this set of ideas needs refinement before it's actionable. As sketched: an optional LLM tool reads PELs and suggests which sections should route to which plots; it **never auto-applies** (each individual suggestion requires explicit staff approval); approved suggestions are tagged in metadata as applied "via AI agent" (mirroring the metadata convention for staff-moved PEL info, §17).

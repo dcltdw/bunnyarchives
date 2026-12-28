@@ -1,8 +1,8 @@
 # Staff and player wikis (design)
 
 **Date:** 2026-12-27
-**Status:** approved 2026-12-27, then revised after a design review; not yet built
-**Issues:** #10, #16, #18
+**Status:** approved 2026-12-27, then revised after two design reviews; not yet built
+**Issues:** #10, #16, #18, #31
 **Requirements:** §25
 
 Section numbers (§) refer to
@@ -70,12 +70,12 @@ can see a secret because of an easy mistake.
 - If a wiki is down, nothing else in bunnyarchives is affected. Every change meant for
   that wiki waits and is retried, **removals first**. It shows as "not yet applied"
   until the wiki confirms it.
-- The wikis are online only. An event with no internet uses the read-only copy of the
+- The wikis are online only. An event with no internet uses the nightly export of the
   staff wiki described in [At an event](#at-an-event).
 - All wiki access goes through one part of bunnyarchives (the seam in §25).
 
 **What goes where:** bunnyarchives keeps Documents, plots and encounters. The wikis
-hold free-form, linked pages such as setting information, news and player notes.
+hold free-form, linked pages such as setting information and player notes.
 
 ## Who can do what
 
@@ -92,6 +92,9 @@ hold free-form, linked pages such as setting information, news and player notes.
 - **Staff** means holders of the `Staff` tag (§15). Someone who is both staff and a
   player (a normal case, see Cross-Cutting Principles) can also write notes and join
   groups as a player **(call)**.
+- **Attending as staff counts as attending** (§9) **(call)**.
+- **A minor (§5) needs a guardian's recorded consent** before choosing a wiki name,
+  writing notes, or creating or joining a group.
 - **Removing pages:** any staff member can take down a published page. Removing player
   notes and group pages needs its own tag; see [Moderation](#moderation).
 
@@ -144,7 +147,6 @@ Publish to player wiki                as: [Amy Chen       v]
 
  [ ] Duke Harrow          Amy, 1 hour ago   as: [Captain Voss v]  updated
  [ ] Event 12: The Siege  Amy, today        as: [Amy Chen     v]  new page
- [ ] News                 Bob, today        as: [Amy Chen     v]  3 new items
      Northern Trade       BLOCKED: links to a staff-only page
                                           [Preview selected]  [Publish]
 ```
@@ -175,9 +177,10 @@ Publish to player wiki                as: [Amy Chen       v]
 - **Links to pages players don't have.** The link name alone can give something away.
   This includes full web addresses that point to the staff wiki. Links to pages in the
   same batch are fine **(call)**.
-- **Content pulled in from another page** inside a public block, because the preview
-  can't vouch for it **(call)**.
-- **Attached files other than images and PDFs** inside a public block **(call)**.
+- **Content pulled in from another page**, in text that would be published, because the
+  preview can't vouch for it **(call)**.
+- **Attached files other than images and PDFs**, in text that would be published
+  **(call)**.
 
 A block never stops a page from being taken down.
 
@@ -196,13 +199,15 @@ page they are on. The random ID means nobody can guess the address of another pa
 
 ### Images and PDFs
 
-- Images and PDFs in public blocks are copied across. Images appear in the preview
-  **(call)**, and PDFs can be opened from it.
+- Images and PDFs in text that would be published are copied across. Images appear in
+  the preview **(call)**, and PDFs can be opened from it.
 - Each copy gets a random name, because a file name can give away a secret.
 - Hidden details inside an image, such as captions, dates and location, are removed.
 - **PDFs are published exactly as they are.** They can hold hidden details, such as the
   author's name, and bunnyarchives doesn't check or remove them. The preview says so.
-  **Accepted risk (R15):** checking a PDF is the publisher's responsibility.
+  The checks for links and pulled-in content don't look inside PDFs either, so a PDF can
+  carry a link to a staff wiki page. **Accepted risk (R15):** checking a PDF is the
+  publisher's responsibility.
 - After each publish or take-down, images and PDFs that no published page uses are
   deleted from the player wiki, including DokuWiki's stored old copies.
 
@@ -210,8 +215,6 @@ page they are on. The random ID means nobody can guess the address of another pa
 
 - One staff page becomes one player page: its public blocks, in order, with no sign
   that anything was left out.
-- **News** is the exception. Staff point several items at one page and they appear
-  newest first. Correcting an item later updates it in place **(call)**.
 - Players can't edit published pages, so an update never overwrites a player's
   writing.
 - **Old versions of published pages are deleted, not just hidden.** DokuWiki keeps
@@ -259,10 +262,14 @@ audit trail (§15).
   been shown are not refused, because that would tell a player that a secret NPC exists.
 - If a player picks a character name they have hidden from the player list (§7), they
   are warned that it can identify them.
-- **Signatures and page history both keep the name used at the time.** If a player
-  writes as Rowan in May and as Mira in August, the page history shows Rowan for the
-  May edit and Mira for the August one. A signature is just text on the page, so it
-  never changes. For page history, our plugin records the name with each edit.
+- **Page history shows a person's current wiki name; signatures keep the old one.** If a
+  player signs as Rowan in May and becomes Mira in August, the history of the May edit
+  then shows Mira, beside a signature that says Rowan. **So changing a name doesn't hide
+  who wrote earlier notes**, and the name-change screen says so. Recording the name used
+  for each edit is a later phase.
+- **Holders of `WikiModerator`† can reset someone's wiki name**, for example when it is
+  another player's character or a staff member's real name. The person then picks a new
+  one.
 - DokuWiki's signature button normally inserts an email address. It is changed to
   name and date only.
 
@@ -281,7 +288,12 @@ audit trail (§15).
 - Someone who hasn't attended an event can accept an invitation, but sees the group's
   pages only after their first event **(call)**.
 - The creator manages members, and anyone can leave **(call)**. If the creator leaves,
-  is banned or deletes their account, the longest-standing member takes over.
+  is banned or deletes their account, the longest-standing member takes over. When the
+  last member leaves, the group closes. Its pages stay readable by staff, and a moderator
+  can remove them **(call)**.
+- **Each person can have only a few invitations open at once** **(call)**, and holders of
+  `WikiModerator`† can cancel any invitation. Otherwise an offensive group name could be
+  sent to someone again and again.
 - **A group page's address** is a phrase chosen by the creator plus a random ID, as for
   published pages. Group names don't appear in the wiki's page index, so members open
   their groups from bunnyarchives.
@@ -302,8 +314,8 @@ audit trail (§15).
 
 ### When an account is deleted
 
-The person can no longer sign in and gets no more email. Their notes stay up, with the
-wiki names they were written under, and a moderator can remove them, history included
+The person can no longer sign in and gets no more email. Their notes stay up under their
+last wiki name, and a moderator can remove them, history included
 **(call)**. This differs from §5, which hides a deleted player's other writing, because
 notes on a shared wiki may have been edited or relied on by others.
 
@@ -320,12 +332,17 @@ notes on a shared wiki may have been edited or relied on by others.
 - **So losing access works the same way for everyone**: a ban, a deleted account, leaving
   the staff, or leaving a group. A new sign-in is refused at once. Someone already on a
   wiki keeps their access until it re-checks them, which is every 15 minutes by default
-  and can be made shorter.
+  and can be made shorter (P32). Changes made on the main event laptop wait for its next
+  sync first (§18).
 - **People can't have a separate wiki password.** The wikis' own password, token,
   registration and profile pages are switched off. Otherwise someone could save a
   password, be banned, and sign back in with it.
 - Each wiki's root login is local to that wiki, so its admin can still get in when
-  bunnyarchives is down. **It is changed whenever an admin leaves.**
+  bunnyarchives is down. **Two named people hold it for each wiki**, and it is changed
+  whenever one of them leaves. It can read every private group and edit published pages,
+  and what it does is not in the audit trail (§15).
+- **bunnyarchives compares each published page with what it last sent**, and tells
+  publishers if they differ. That shows when someone has changed a page directly.
 - **If bunnyarchives is down, nobody else can sign in, and people already on a wiki are
   signed out at their next re-check.** DokuWiki saves drafts as people type, so most
   unsaved writing should still be there when they return.
@@ -369,11 +386,13 @@ People can still ask DokuWiki to email them when a page changes.
 
 ## At an event
 
-- The main event laptop and personal offline copies (§18) include a **read-only copy of
-  the staff wiki**, so staff can look up setting information without internet.
-- Only staff can open it. It is encrypted like the rest of the copy.
-- If the staff wiki is off or can't be reached when the copy is made, the rest of the copy
-  still works and says that the wiki part is missing.
+- **Every night the staff wiki's pages are exported as plain files**, and the main event
+  laptop (§18) carries the latest export, so staff can look up setting information without
+  internet. The files show the text as typed, not as DokuWiki would display it. Personal
+  offline copies don't include it.
+- Only staff can open it. It is encrypted like the rest of the laptop's data.
+- If the staff wiki is off or the export failed, hand-over still works and says that the
+  wiki part is missing or out of date.
 - Publishing, notes and groups need the internet. Tag changes made on the main laptop reach
   the wikis after the next sync.
 
@@ -393,7 +412,8 @@ One plugin, installed on both wikis, does what DokuWiki and existing plugins don
 **For people**
 - looks up the real email address at sending time
 - receives name changes from bunnyarchives
-- records the wiki name used for each edit, and shows it in page history
+- refuses every sign-in except root after a restore, until bunnyarchives confirms that the
+  wiki is up to date
 - sets group access when bunnyarchives asks. DokuWiki's own API needs full admin
   rights for this, and bunnyarchives shouldn't hold an admin login **(call)**
 - permanently removes notes, group pages or single versions when a moderator asks
@@ -401,12 +421,13 @@ One plugin, installed on both wikis, does what DokuWiki and existing plugins don
 **For the admin**
 - provides the email template settings
 
-It has to be checked against each new DokuWiki release.
+It has to be checked against each new DokuWiki release. **So every DokuWiki security
+update waits for a volunteer to re-check it. Accepted risk (R18).**
 
 ## Running it
 
 - DokuWiki stores its pages, history and settings as files. Backing up means copying
-  its folder.
+  its folder, on the same schedule as the rest of the site (§20).
 - **Treat wiki backups as secrets.** They hold sign-in keys and password hashes.
 - bunnyarchives uses one account per wiki: read-only on the staff wiki, and limited
   to published pages on the player wiki. Their credentials live in the secret layer
@@ -423,13 +444,16 @@ It has to be checked against each new DokuWiki release.
 A backup can hold text that has since been taken down, and access that has since been
 removed. So:
 
-1. Put the copy on a fresh install, and **keep the wiki closed to everyone but its
-   admin**.
+1. Put the copy on a fresh install. **The wiki refuses every sign-in except root until
+   bunnyarchives confirms that it is up to date**, so nobody has to remember to close it.
 2. Replace the wiki's sign-in key, so old sign-ins stop working.
 3. In bunnyarchives, choose **Resync**. It sends the current groups and names. On the
-   player wiki it also sends every published page again, and repeats every take-down and
-   moderator removal made since the backup.
-4. Open the wiki once the resync is complete.
+   player wiki it also sends every published page again, and repeats **every take-down and
+   moderator removal ever made**, so nobody has to know the date of the backup.
+4. bunnyarchives checks the result and opens the wiki.
+
+If bunnyarchives was restored as well, its own removals and page updates are repeated
+first (§5).
 
 bunnyarchives keeps the exact text last published for each page so that it can do this.
 Notes that players wrote after the backup was made are lost.
@@ -450,13 +474,17 @@ yet.** Test them on a throwaway install, with the settings above:
 7. A plugin can delete a published page's old versions, and unused images and PDFs,
    leaving nothing readable and not affecting any other page. Repeating it is safe, and
    the number left is reported correctly.
-8. A plugin can record a name with each edit and show it in page history, and a changed
-   name reaches the wiki. The wiki ID shows nowhere.
+8. A changed name reaches the wiki and shows in page history. The wiki ID shows nowhere.
 9. DokuWiki's parser can pick out public and secret blocks, including nested and misspelt
    ones, and unsaved text can be previewed.
 10. The Wrap plugin can show our colours and labels, including for unmarked text.
 11. Group names don't show to people outside the group.
-12. A restored backup is brought up to date by a resync.
+12. A restored backup refuses sign-ins until a resync has brought it up to date.
+13. A plugin can take over sending email, so the wiki hands each message to bunnyarchives
+    and never sees a real address. **If this works, it replaces the address lookup**
+    described under [Email](#email). A wiki that has been broken into could then no longer
+    collect everyone's address, and would need no mail settings of its own.
+14. Each wiki's root login can require a second sign-in step.
 
 ## Left to the builder
 
