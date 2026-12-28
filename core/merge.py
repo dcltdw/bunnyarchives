@@ -1,25 +1,40 @@
 """Refused edits, kept as *Awaiting Merge* (§12).
 
-A page saves with `save_or_keep`, so that nothing a person typed is lost when what they were
-editing has changed. Code with no person waiting uses core.save.save. No exception raised
-here may quote a value.
+A page saves with `save_or_keep`, so that an edit refused because what it changes had changed
+is kept for the person who made it. Only that is kept: on Refusal or ValueError nothing is, so
+the caller still has to hold on to what was typed. Code with no person waiting uses
+core.save.save. No exception raised here may quote a value.
 """
 
+import bisect
+import datetime
 import difflib
 import json
 import uuid
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, field
 
 from django.db import models, transaction
+from django.utils import timezone
 
 from core.models import AwaitingMerge
 from core.records import PartKind, all_kinds
 from core.save import Actor, Create, Saved, StaleEdit, Update, save
 from core.values import _cleaned, _same, to_log
 
+# The most work difflib may do for one diff, counted as lines looked at plus pairs of equal
+# lines compared. Without a limit, repeated lines such as blank ones can make it take minutes.
+MATCHING_BUDGET = 5_000_000
+
 
 @dataclass(frozen=True)
 class Refused:
+    """An action of which none was applied.
+
+    Its passwords, deletes, restores and purges are simply undone and aren't listed, so
+    `awaiting` can be empty.
+    """
+
     action_id: uuid.UUID  # of the action that was refused
     awaiting: tuple[AwaitingMerge, ...]  # what was kept of it
 
@@ -27,7 +42,7 @@ class Refused:
 @dataclass(frozen=True)
 class DiffLine:
     kind: str  # "same", "yours" (only in what was entered) or "current" (only stored now)
-    text: str
+    text: str = field(repr=False)  # may be medical
 
 
 def save_or_keep(*ops, by: Actor, made_at=None) -> Saved | Refused:
@@ -122,17 +137,7 @@ def diff(awaiting: AwaitingMerge) -> list[DiffLine]:
         is_json = isinstance(model_field, models.JSONField)
         if record := record_type.objects.filter(pk=awaiting.record_id).first():
             current = to_log(model_field, getattr(record, model_field.attname))
-    stored, entered = _lines(current, is_json), _lines(awaiting.submitted, is_json)
-    # autojunk would stop matching lines that are common in a long text.
-    matcher = difflib.SequenceMatcher(a=stored, b=entered, autojunk=False)
-    found = []
-    for tag, start, end, entered_start, entered_end in matcher.get_opcodes():
-        if tag == "equal":
-            found += [DiffLine("same", line) for line in stored[start:end]]
-        else:
-            found += [DiffLine("current", line) for line in stored[start:end]]
-            found += [DiffLine("yours", line) for line in entered[entered_start:entered_end]]
-    return found
+    return _compare(_lines(current, is_json), _lines(awaiting.submitted, is_json))
 
 
 def _lines(value, is_json):
@@ -144,6 +149,103 @@ def _lines(value, is_json):
     return value.split("\n") if value else []
 
 
+def _compare(stored, entered):
+    """Two lists of lines as DiffLines, in a bounded time.
+
+    Lines found just once in each are matched first, as far as they come in the same order,
+    which cuts an ordinary text into short stretches. difflib compares what lies between.
+    """
+    matcher = _LimitedMatcher()
+    found, old_done, new_done = [], 0, 0
+    for old, new in [*_anchors(stored, entered), (len(stored), len(entered))]:
+        found += _between(matcher, stored[old_done:old], entered[new_done:new])
+        found += [DiffLine("same", line) for line in stored[old : old + 1]]  # none at the end
+        old_done, new_done = old + 1, new + 1
+    return found
+
+
+def _anchors(stored, entered):
+    """Where to find, in each, the most lines that are once in each and in the same order."""
+    in_stored, in_entered = Counter(stored), Counter(entered)
+    where = {line: new for new, line in enumerate(entered) if in_entered[line] == 1}
+    pairs = [
+        (old, where[line])
+        for old, line in enumerate(stored)
+        if in_stored[line] == 1 and line in where
+    ]
+    # The longest rising run of the second numbers.
+    lowest = []  # lowest[n]: the lowest number that a run of n + 1 pairs can end on
+    last = []  # last[n]: which pair that is
+    previous = []  # for each pair, the one before it in its run
+    for index, (_, new) in enumerate(pairs):
+        length = bisect.bisect_left(lowest, new)
+        previous.append(last[length - 1] if length else None)
+        lowest[length : length + 1] = [new]
+        last[length : length + 1] = [index]
+    run, index = [], last[-1] if last else None
+    while index is not None:
+        run.append(pairs[index])
+        index = previous[index]
+    return run[::-1]
+
+
+def _between(matcher, old, new):
+    """DiffLines for a stretch with no anchor in it."""
+    # What both start and end with needs no matching.
+    shorter = min(len(old), len(new))
+    start = 0
+    while start < shorter and old[start] == new[start]:
+        start += 1
+    end = 0
+    while end < shorter - start and old[-1 - end] == new[-1 - end]:
+        end += 1
+    old_rest, new_rest = old[start : len(old) - end], new[start : len(new) - end]
+
+    opcodes = [("replace", 0, len(old_rest), 0, len(new_rest))]
+    if old_rest and new_rest:
+        matcher.set_seqs(old_rest, new_rest)
+        try:
+            opcodes = matcher.get_opcodes()
+        except _TooMuchWork:
+            pass  # shown as one block of each
+    found = [DiffLine("same", line) for line in old[:start]]
+    for tag, old_start, old_end, new_start, new_end in opcodes:
+        if tag == "equal":
+            found += [DiffLine("same", line) for line in old_rest[old_start:old_end]]
+        else:
+            found += [DiffLine("current", line) for line in old_rest[old_start:old_end]]
+            found += [DiffLine("yours", line) for line in new_rest[new_start:new_end]]
+    found += [DiffLine("same", line) for line in old[len(old) - end :]]
+    return found
+
+
+class _TooMuchWork(Exception):
+    pass
+
+
+class _LimitedMatcher(difflib.SequenceMatcher):
+    """A SequenceMatcher that gives up rather than do more than MATCHING_BUDGET in all."""
+
+    def __init__(self):
+        # autojunk would stop matching lines that are common in a long text.
+        super().__init__(autojunk=False)
+        self.budget = MATCHING_BUDGET
+
+    def find_longest_match(self, alo, ahi, blo, bhi):
+        pairs = sum(len(self.b2j.get(line, ())) for line in self.a[alo:ahi])
+        if ahi - alo + pairs > self.budget:
+            raise _TooMuchWork
+        self.budget -= ahi - alo + pairs
+        return super().find_longest_match(alo, ahi, blo, bhi)
+
+
 def settle(awaiting: AwaitingMerge, by: Actor) -> Saved:
-    """The owner has dealt with it. It is kept, and is no longer waiting for them."""
-    return save(Update(awaiting, {"settled": True}), by=by)
+    """The owner has dealt with it. It is kept, and is no longer waiting for them.
+
+    Like diff, this does not check who is asking: the caller must.
+    """
+    # The edit may be dated a little ahead of this clock (see save), and a settling dated
+    # no later than that could count as late and change nothing.
+    after_it = awaiting.created_at + datetime.timedelta(microseconds=1)
+    made_at = max(timezone.now(), after_it)
+    return save(Update(awaiting, {"settled": True}), by=by, made_at=made_at)

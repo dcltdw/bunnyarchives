@@ -1,9 +1,11 @@
 """Refused edits, kept as *Awaiting Merge* (§12)."""
 
 import datetime
+import itertools
 import json
 import time
 import uuid
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from unittest import mock
@@ -298,6 +300,43 @@ class DiffTests(MergeTestCase):
         kept = self.kept_body(current, f"{current}\nb")
         self.assertEqual([line.kind for line in diff(kept)], ["same"] * 400 + ["yours"])
 
+    def diff_of_lines(self, current, entered):
+        found = diff(self.kept_body("\n".join(current), "\n".join(entered)))
+        # Every line of both, in order, however they were matched.
+        self.assertTrue([line.text for line in found if line.kind != "yours"] == current)
+        self.assertTrue([line.text for line in found if line.kind != "current"] == entered)
+        return Counter(line.kind for line in found), found
+
+    def test_a_line_that_was_moved(self):
+        count, _ = self.diff_of_lines(["a", "b", "c", "d"], ["c", "a", "b", "d"])
+        self.assertEqual(count, {"same": 3, "current": 1, "yours": 1})
+
+    def test_text_too_repetitive_to_match_is_shown_as_two_blocks(self):
+        # Each "*" could pair with hundreds of others. Matched to the end, some are "same".
+        current = ["head", *["*", "a"] * 500, "foot"]
+        entered = ["head", *["b", "*"] * 500, "foot"]
+        count, found = self.diff_of_lines(current, entered)
+        self.assertEqual(count, {"same": 2, "current": 1000, "yours": 1000})
+        self.assertEqual(
+            [kind for kind, _ in itertools.groupby(line.kind for line in found)],
+            ["same", "current", "yours", "same"],
+        )
+
+    def test_a_long_text_in_paragraphs_is_still_compared_line_by_line(self):
+        current = [line for n in range(2000) for line in (f"Paragraph {n}.", "")]
+        entered = [f"{line} Edited." if i % 40 == 0 else line for i, line in enumerate(current)]
+        count, _ = self.diff_of_lines(current, entered)
+        self.assertEqual(count, {"same": 3900, "current": 100, "yours": 100})
+
+    def test_one_edit_in_a_huge_repetitive_text_is_found(self):
+        current = ["x", ""] * 20000
+        entered = [*current[:20000], "y", *current[20001:]]
+        count, _ = self.diff_of_lines(current, entered)
+        self.assertEqual(count, {"same": 39999, "current": 1, "yours": 1})
+
+    def test_a_line_of_a_diff_keeps_its_text_out_of_its_repr(self):
+        self.assertNotIn("nuts", repr(DiffLine("yours", "nuts")))  # it may be medical
+
     def test_diff_when_one_side_is_empty(self):
         self.assertEqual(lines(diff(self.kept_body("theirs", ""))), [("current", "theirs")])
 
@@ -361,6 +400,21 @@ class SettleTests(MergeTestCase):
         self.assertEqual(list(AwaitingMerge.objects.filter(settled=False)), [other])
         kept = AwaitingMerge.objects.get(pk=done_with.pk)
         self.assertEqual((kept.settled, kept.submitted), (True, done_with.submitted))
+
+
+    def test_an_edit_dated_ahead_of_this_clock_can_be_settled_at_once(self):
+        ahead = timezone.now() + datetime.timedelta(seconds=20)
+        (kept,) = self.refused(self.stale_title(), made_at=ahead).awaiting
+        self.assertEqual(settle(kept, by=bea).superseded, ())
+        self.assertTrue(AwaitingMerge.objects.get().settled)
+
+    def test_it_can_be_settled_in_the_instant_it_was_made(self):
+        (kept,) = self.refused(self.stale_title()).awaiting
+        same_instant = mock.patch.object(timezone, "now", return_value=kept.created_at)
+        loses_a_tie = mock.patch.object(saving, "_new_change_id", return_value=uuid.UUID(int=0))
+        with same_instant, loses_a_tie:
+            settle(kept, by=bea)
+        self.assertTrue(AwaitingMerge.objects.get().settled)
 
 
 class RealTransactionTests(BunnyTransactionTestCase):
