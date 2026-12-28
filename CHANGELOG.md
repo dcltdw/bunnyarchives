@@ -25,8 +25,17 @@ starts a fresh one.
   and a nightly export replaces the offline copy. The News page and
   per-edit wiki names move to a later phase.
 
+- `docs/superpowers/specs/2026-12-27-site-and-laptop-design.md`: design for
+  the online site and the main event laptop (build steps 1 and 2): what
+  they are built with, storage, sign-in, sync, the backup stick, hosting
+  and cost, the order to build in, and what to test first.
+
 ### Changed
 
+- `docs/requirements/incoming-requirements.md`: changes that follow from the
+  site and laptop design. 1.0 is built for Macs and iPhones, with Windows and
+  Android later. There is no spare router. Personal offline copies come in
+  two kinds, full and light (R19). Build step 2 includes everything in §18.
 - `docs/requirements/incoming-requirements.md`: now holds the content of
   the former `incoming-requirements.final.md` — the last checkpoint
   (`20260901T045556`), which resolved the registry defaults, settled P22
