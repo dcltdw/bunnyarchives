@@ -193,7 +193,7 @@ So one log serves as the audit trail, the list of things to sync, and the source
   for 15 minutes **(call)**. Counting both means a stranger can't lock a Director out from
   somewhere else.
 - **Sign-up and password reset answer the same way** whether or not the email is known.
-- Sign-ins last 14 days online and 12 hours on the laptop **(call)**. A ban, a deletion or a
+- Sign-ins last 28 days online and 24 hours on the laptop. A ban, a deletion or a
   temporary password ends them at once. Tags are checked on every page, so losing one takes
   effect at once too.
 - **Root mode** asks for the password again, changes the look of every page, and ends after an
