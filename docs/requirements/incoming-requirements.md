@@ -281,10 +281,10 @@ Architecture is out of scope. This document tracks discovered requirements as th
 ## 12. Staff-Only Character Notes
 
 - Section headings (e.g., "for next event," "archive," "to do," "potential ideas," "lines & veils," "plots") are **configurable via global policy**, not by individual staff members.
-- **Edit conflict handling**: **first-one-in wins**, where **"first in" means first to reach the server** — not first by wall-clock. An offline edit made earlier but synced later loses. Deliberate; write it down because someone at an event will feel wronged by it. During an event run from a main laptop (§18), edits made there are settled there first, and again against the online site when the laptop syncs.
+- **Edit conflict handling**: **first-one-in wins**, where **"first in" means first to reach the server** — not first by wall-clock. An offline edit made earlier but synced later loses. Deliberate; write it down because someone at an event will feel wronged by it. While an event is run from the main laptop, its records can be edited only there (§18), so nobody online can get in first. Anything else edited on the laptop is settled when it syncs.
 - **The versioned unit is declared per object type**, fine-grained by default: the **section** for sectioned objects (working-knowledge notes), the **field** for form-like objects (character sheets). Edits to *different* units of the same object never conflict.
 - **Content vs. state rule**: **content edits are first-one-in-wins; state transitions and signals are last-in-wins** (idempotent where possible) — status flips, availability marks (§11), check-in marks, staff status, and schedule changes including T=0 (§16). Refusing a status flip because someone else flipped it first is nonsense.
-- **For state, "last in" means last *made*, not last to arrive.** Every change stores both when it was made and when it was received, corrected for any error in the laptop's clock. If an older change arrives late, the newer one stands and staff are shown the late one.
+- **For state, "last in" means last *made*, not last to arrive.** Every change stores both when it was made and when it was received. If an older change arrives late, the newer one stands and staff are shown the late one.
 - **A refused edit is preserved as an *Awaiting Merge* record, scoped to its owner.** It stores: owner, target unit, **the base revision it was made against, and the complete submitted content**. **Diffs are derived on demand — never stored as the source of truth.** (A stored patch can fail to apply once the base moves on; stored full content diffs cleanly against anything, at any time.)
 - **On refusal, the owner is notified by email — notice plus link only, no content.** The diff (submitted vs. current, derived on demand) is viewed in-app, keeping edit content inside the permission system (resolves R11). **The refusal also shows on screen at save or sync, and each person has a list of their edits awaiting merge.**
 - **Side-by-side in-app merge/resolution UI is deferred.** Minimum viable resolution: the in-app diff plus ordinary editing.
@@ -387,7 +387,7 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 | `WikiPublisher`† | Publishing to the player wiki. Any staff member can take a page down | §25 |
 | `WikiModerator`† | Permanently removing player notes and group pages | §25 |
 | `OfflineCopy`† | Making a personal offline copy | §18 |
-| `EventHost`† | Handing an event to the main laptop, switching to the spare, handing it back | §18 |
+| `EventHost`† | Handing an event to the main laptop, restoring its backup onto another laptop, handing it back, and taking it back without the laptop. Setting up or restoring a laptop also needs the medical-data tag. **A top-tier tag** (R17) | §18 |
 
 ### Default Roles
 
@@ -523,44 +523,74 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 
 ## 18. Offline Support
 
-An event site may have no internet, but **local wifi is assumed**. Offline work has two parts: one **main event laptop** that everyone on the wifi uses, and **personal offline copies** for staff who are out of range.
+Events are expected to have internet; one with none is very unusual. The main event laptop is there for when the internet fails, or was never there. **Local wifi is assumed**, and its router is a single point of failure, so bring a spare router.
+
+Offline work has two parts: one **main event laptop** that everyone on the wifi uses, and **personal offline copies** for staff who are out of range.
 
 ### Main Event Laptop
 
 - **The main laptop runs its own copy of bunnyarchives.** Staff open it in a browser over the local wifi, from a laptop, tablet or phone. No internet is needed.
-- **Staff sign in as themselves, with their normal permissions.** The connection is encrypted, because sign-ins and medical details cross it. The laptop holds sign-in details for staff accounts only.
-- **Before the event, staff hand the event to the main laptop.** From then until it is handed back, the main laptop owns that event's check-in, schedule, activity statuses and staff status. **The online site shows them read-only.** An event that is never handed over runs from the online site.
-- **It covers everything staff need on site**: a read-only copy of the staff wiki (§25); check-in (§9); the live-event and staff-status dashboards (§11, §16); reading, printing and editing plots and activities; comments and closeouts (§24); medical lookup for tag holders (§5); and the **full historical plot archive**, since staff may be asked about anything at any time.
-- **Accounts, tags, Roles and policies can be changed on the main laptop too**, by the same people who can change them online. The change takes effect on site at once, and on the online site at the next sync. This lets staff react on the day: give a volunteer a tag, or set up a new staff account.
+- **Staff sign in as themselves, with their normal permissions.** The laptop holds sign-in details only for staff and for anyone else who holds a tag, such as a medic who isn't staff. Other players can't sign in to it.
+- **The connection is encrypted, and browsers show no security warning.** Staff are told never to continue past one, because a warning could mean a fake copy of the sign-in page.
+- **It covers everything staff need on site**: check-in (§9); the live-event and staff-status dashboards (§11, §16); reading, printing and editing plots and activities; comments and closeouts (§24); medical lookup for tag holders (§5); and the **full historical plot archive**, since staff may be asked about anything at any time.
+- **It carries a copy of the staff wiki as plain files**, exported every night (§25).
 - **New registrations are the exception**: they need the online site, or paper (§11).
 - **Emails wait until the next sync**, because the laptop may have no internet. Staff with `AccountManager`† can set a temporary password in person (§15).
-- **A spare laptop gets regular copies over the wifi and can take over.** Only one machine is in charge at a time. If the first laptop returns, it is read-only, and any work the spare didn't have is merged by the §12 rules.
-- **Setting up the main laptop or the spare needs the medical tag as well as `EventHost`†**, because both hold medical data.
+- **Setting up the main laptop needs the medical tag as well as `EventHost`†**, because it holds medical data.
+- **The main laptop is trusted (R17).** The online site believes what it sends.
+
+### Handing an Event Over and Back
+
+- **Handing over is the event lead's choice for each event.** An event that is not handed over runs from the online site, and on paper if the internet fails.
+- **Hand-over is refused unless the laptop is saving backups to a USB stick.** It saves an encrypted copy of everything every few minutes.
+- **From hand-over until hand-back, the main laptop owns the event.** That means check-in, staff status, and everything belonging to the event's Activities and Runs: schedule, statuses, text, cast, notes, comments, closeouts and where inventory was last seen. **Online these are read-only**, under a banner such as "Run from the main laptop since Friday 6pm".
+- **Handing the event back** makes the online site live again. The hand-back screen lists the personal copies that have not synced yet. **The Event Closeout is committed online, after hand-back** (§24).
+
+### If the Main Laptop Fails or Is Lost
+
+- **The backup on the stick can be restored onto any laptop**, which then takes over. This needs the same tags as setting up the main laptop.
+- **Someone with `EventHost`† can take the event back online without the laptop.** A loud warning says that anything the laptop hasn't synced will be missing.
+- **If the old laptop turns up later, it is no longer in charge.** Changes it still holds go on the list of refused changes below, so staff can approve them.
+
+### Changing People's Access on Site
+
+- **Staff can give or remove a person's Roles and tags on the main laptop, and create staff accounts there**, if they can do so online. The change takes effect on site at once, and online at the next sync. **A ban made on site doesn't work online until then either.**
+- **What a Role contains, permission settings and policies are changed online only.**
+- **A password set or changed on the laptop works only there**, and is dropped at hand-back. Online passwords come down at each sync. Nothing about passwords is ever sent up.
+- **An account created on the laptop is provisional.** At sync, its tags and work move to the online account with the same email. If there is none, one is created, and the person is emailed to choose a password.
 
 ### Syncing
 
-- **When internet is available, a single sync from the main laptop sends up everything staff have done and brings down new registrations and other online changes.** Nobody else on the wifi has to sync. If a sync is interrupted, running it again is safe and records nothing twice.
+- **The laptop syncs by itself whenever it can reach the internet.** Each sync sends up everything staff have done and brings down new registrations and other online changes. Nobody else on the wifi has to sync. If a sync is interrupted, running it again is safe and records nothing twice.
 - **Conflicts follow §12.** Every change stays in the name of the person who made it, so a refused edit goes to its author, not to whoever ran the sync.
-- **Permissions are checked again at sync.** If someone's permission had already been removed when they made a change, the change is not applied and staff are shown it. Tag and Role changes sync first, so work done with a tag granted that day is kept.
-- **If a person's tag was given in one place and removed in the other, the sync shows the conflict and asks which to keep. The default is removal.** It shows who made each change and when. Only someone who can grant that tag may choose. Until they do, the tag stays removed and the rest of the sync carries on. This is an exception to "most recent wins" (§12), so a sync can never quietly give access back. The minimum number of root holders (P14) still applies.
-- **If an account created on the laptop has the same email as one online, staff decide whether to join them.** Nothing is joined automatically.
-- **Handing the event back** makes the online site live again. The hand-back screen lists the personal copies that have not synced yet.
+- **Permissions are checked again at sync.** If someone's permission had already been removed when they made a change, the change is not applied. **It goes on a list of refused changes, and someone who may make that change can approve the list in one step.** Tag and Role changes sync first, so work done with a tag granted that day is kept.
+- **If a person's Role or single tag was given in one place and removed in the other, the sync shows the conflict and asks which to keep. The default is removal.** It shows who made each change and when. Only someone who can grant that Role or tag may choose. Until they do, it stays removed and the rest of the sync carries on. This is an exception to "most recent wins" (§12), so a sync can never quietly give access back.
+  - The rule compares whole Roles and single tags given directly. It never takes one tag out of a Role.
+- **If two removals together would leave too few root holders (P14), neither is applied until a root holder chooses.**
 
 ### Personal Offline Copies
 
 - **"Download all info for upcoming event"** makes a copy on a laptop for use out of wifi range. It is read-only except for two things: **comments on activities** (§14) and **Activity Closeout writeups** (§24). Check-in, the schedule and statuses change only on the main laptop.
 - **New comments and writeups go to the main laptop when the person is back on the wifi**, or straight to the online site if the event has been handed back.
 - **Each copy belongs to one person** and opens with their own passphrase. Everything done in it is recorded as theirs.
-- **The copy holds only what that person could see when it was made** (R12). Medical data follows the rule in §5. For staff, it includes a read-only copy of the staff wiki (§25).
+- **The copy holds only what that person could see when it was made** (R12). Medical data follows the rule in §5. The staff wiki is not included; it is on the main laptop only.
 - **A freshness indicator** shows when the copy was made (e.g. "data from Friday 6:00 PM") and marks the schedule and statuses as possibly out of date.
 - **1.0 supports personal copies on laptops only.** Phones and tablets use the main laptop or the online site.
 
 ### Protecting Data on Laptops
 
-- **Every copy is encrypted**: main, spare and personal.
-- **Medical data and contact details (§5) are removed from every copy a set time after the event (P24).** This needs no internet; if the laptop is off, it happens the next time the copy is opened. **Work that has not synced is never removed**, and the person is told it is waiting. Sign-in details stay until that work has synced, so nobody is locked out of it.
+- **Every copy is encrypted**: the main laptop, the backup stick and personal copies. The stick is wiped after hand-back.
+- **Medical data and contact details (§5) are removed from every laptop copy a set time after the event (P24).** This needs no internet; if the laptop is off, it happens the next time the copy is opened. **Work that has not synced is never removed**, and the person is told it is waiting. Sign-in details stay until that work has synced, so nobody is locked out of it.
 - **The dashboard can be locked.** A Lock button, or a period with no activity (P25), returns the screen to the dashboard, which keeps updating. Doing anything else needs a personal sign-in.
 - **The lock protects only bunnyarchives, not the rest of the computer.** The main laptop should therefore show the dashboard from a restricted computer account, not a Director's own.
+
+### Test Before Building
+
+None of this has been tried. Test it before planning build step 2:
+
+1. Phones reach the main laptop over the wifi with no security warning, and stay connected although the wifi has no internet.
+2. One full cycle works: hand over, a few check-ins, a sync, and hand back.
+3. An event is restored from the backup stick onto another laptop.
 
 Later phase: syncing personal copies directly with each other, with no main laptop.
 
@@ -766,6 +796,8 @@ One row per policy. Every future "configurable" or "policy-driven" statement in 
 - **The commit audit walks Inventory entry by entry** — *white 6" candles*: here is every proposed change and who proposed it. The auditor **soft-deletes duplicates** (*"6 candles, broken when stepped on"* and *"6 candles, stepped on"* are one event, not two), **resolves flagged disagreements**, and commits. **Commit applies the adjustments** (§19) and produces the post-event broken/consumed report.
 - **Until commit, quantities do not change.** Last-seen locations (§19) update on run regardless — that is a fact about where things went, not a count.
 - **Each adjustment is applied only once.** If a closeout is reopened and committed again, only the difference is applied. Reopening a closeout doesn't make the event live again.
+- **Adjustments are stored as differences** ("minus 6"), not as new totals, so a stock edit made meanwhile isn't overwritten.
+- **If the event ran from the main laptop, the Event Closeout is committed online after hand-back** (§18).
 
 ---
 
@@ -838,7 +870,8 @@ Consolidated register of risks that have been surfaced and **deliberately accept
 | R6 | **Epi-pen-level allergy severity is self-reported.** Staff act on player-supplied data for potentially life-threatening conditions. | §5 | **Accepted — confirmed.** Self-report is the only viable mechanism; no alternative exists. Highest-consequence accepted risk in the document. |
 | R10 | **No policy grandfathering.** A policy change (e.g. shortening season pass duration) can retroactively alter goods people already paid for. | §3, §22 | Accepted. Remediation is the existing manual refund/credit path; no new system machinery. |
 | R7 | **At-the-door registration has no offline path** — the flow most exposed to an outage at the worst moment. | §11, §18, §20 | **Accepted.** Fallback: paper at the door, entered after reconnect (§11). Attendance still marks offline for everyone the main event laptop knows. Seam kept for an offline door-reg queue (deferred). |
-| R12 | **Offline copies freeze permissions when they are made.** A tag revoked online on Saturday doesn't reach a personal copy made on Friday, or the main event laptop until it next syncs. | §15, §18 | Accepted for reading. Changes are different: permissions are checked again at sync (§18). |
+| R12 | **Offline copies freeze permissions when they are made.** A tag revoked online on Saturday doesn't reach a personal copy made on Friday, or the main event laptop until it next syncs. **Plots stay readable in a personal copy for good**, even after its owner leaves the staff; only medical and contact details are removed. | §15, §18 | Accepted for reading. Changes are different: permissions are checked again at sync (§18). |
+| R17 | **The main event laptop is trusted.** Whoever controls it can write changes in anyone's name, and the online site believes them. Root mode works on it, and root can be granted there. A lost or stolen laptop stays trusted and can still sync, and nobody is made to change a password. | §15, §18 | Accepted. `EventHost`† is therefore a top-tier tag, close to root in what it makes possible. |
 | R13 | **Changing P28 from *secret* to *public* makes every unmarked secret on the staff wiki publishable at once.** Nothing forces pages to be reviewed again. | §25 | Accepted. The preview still shows what each publish would send. |
 | R14 | **A card payment recorded at the door may not have gone through.** The record rests on what the staff member saw. | §8 | Accepted. It is marked *vouched*, and staff follow up. |
 | R15 | **Published PDFs can hold hidden details**, such as the author's name. bunnyarchives doesn't check or remove them. | §25 | Accepted. Checking a PDF is the publisher's responsibility, and the preview says so. |
@@ -857,8 +890,11 @@ Consolidated register of risks that have been surfaced and **deliberately accept
 
 Everything not listed as deferred below is in 1.0. This is the order to build it in, so that one event can run as early as possible.
 
-1. **What one event needs**: accounts and permissions, registration, payment, waivers, characters, check-in, documents and PELs.
-2. **Everything else.**
+1. **One event, online**: accounts, registration, payment, waivers, characters, check-in, documents and PELs. Permissions are the tags and the default Roles, used as simple gates.
+2. **The main event laptop** (§18).
+3. **Everything else**, wikis included.
+
+**The first real event needs steps 1 and 2 both finished.** Until then the site holds made-up data only (§20).
 
 **If time runs short, these can slip:**
 - Automatic updates to where inventory was last seen (§19). Staff can still update it by hand.
@@ -885,6 +921,7 @@ Deliberately not being built yet.
 - Automated missed-event credit logic.
 - PEL section → staff-member routing implementation (seam exists now, feature later).
 - Syncing personal offline copies directly with each other, with no main event laptop (§18).
+- Correcting for a wrong clock on the main event laptop when comparing times (§12).
 - **⬆ HIGH PRIORITY — Notification seam beyond email**, most likely a Discord server: delivery channel for on-deck alerts and assignment-change events (§16). Dashboard-only until then.
 - **Offline door-registration queue** (parked mitigation for R7): identity creation, ban-flag matching, and payment recording folded into the offline sync model (§11, §18). Accepted fallback for now is paper at the door; keep the seam.
 - Per-tag granter lists (v1: single `TagAdmin`; §15).
