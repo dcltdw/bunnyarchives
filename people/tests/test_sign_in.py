@@ -23,6 +23,7 @@ from people.tests.helpers import (
     WRONG,
     at,
     counting_hashes,
+    every_turn_taken,
     make_person,
     ours,
     weaker,
@@ -206,6 +207,67 @@ class SignInPageTests(SignInTestCase):
             device = self.device()
             self.assertEqual(self.signed_in_as(device), self.ada)
         self.assertIn("m=102400", Person.objects.get(pk=self.ada.pk).password)
+
+
+class BusyTests(SignInTestCase):
+    def test_busy_is_answered_the_same_whether_or_not_the_account_exists(self):
+        def look(email, password):
+            with every_turn_taken(), self.assertLogs("django.request", "ERROR"):
+                response = self.sign_in(email, password)
+            page = response.content.decode().replace(email, "EMAIL")
+            page = re.sub(r'name="csrfmiddlewaretoken" value="\w+"', "TOKEN", page)
+            return response.status_code, page
+
+        known = look(ADA, RIGHT)
+        self.assertEqual(known, look("nobody@example.org", WRONG))
+        self.assertEqual(known, look(ADA, WRONG))
+        self.assertEqual(known[0], 503)
+        self.assertIn("The site is busy just now. Wait a moment, then try again.", known[1])
+        self.assertFalse(FailedSignIn.objects.exists())
+        self.assertSignedIn(self.sign_in(ADA, RIGHT))
+
+
+class LongEmailPageTests(SignInTestCase):
+    def test_an_over_long_email_is_not_sent_back(self):
+        response = self.sign_in("x" * 400_000, WRONG)
+        self.assertContains(response, NO_MATCH)
+        self.assertNotContains(response, "x" * 255)
+        self.assertLess(len(response.content), 5_000)
+        self.assertEqual(FailedSignIn.objects.count(), 1)
+
+    def test_the_box_takes_no_more_than_an_account_can_have(self):
+        self.assertContains(self.client.get("/sign-in/"), 'maxlength="254"')
+
+
+class NotKeptByTheBrowserTests(SignInTestCase):
+    def assert_no_store(self, response):
+        self.assertIn("no-store", response.get("Cache-Control", ""))
+
+    def test_nothing_sent_to_a_signed_in_person_may_be_stored(self):
+        device = self.device()
+        self.assert_no_store(device.get("/"))
+        self.assert_no_store(device.get("/no-such-page/"))
+        self.assert_no_store(device.get("/sign-out/"))  # refused, still to a signed-in person
+        self.assert_no_store(device.post("/sign-out/"))
+
+    def test_nor_what_is_sent_as_someone_signs_in(self):
+        self.assert_no_store(self.sign_in(ADA, RIGHT))
+
+    def test_an_error_page_for_a_signed_in_person(self):
+        device = self.device()
+        device.raise_request_exception = False
+        with (
+            mock.patch("core.views.home.render", side_effect=RuntimeError("broke")),
+            self.assertLogs("django.request", "ERROR"),
+        ):
+            response = device.get("/")
+        self.assertEqual(response.status_code, 500)
+        self.assert_no_store(response)
+
+    def test_our_files_may_still_be_kept(self):
+        response = self.device().get("/static/site.css")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("no-store", response.get("Cache-Control", ""))
 
 
 class SignOutTests(SignInTestCase):

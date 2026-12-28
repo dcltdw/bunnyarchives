@@ -1,5 +1,6 @@
 """What the tests of accounts and sign-in share."""
 
+import contextlib
 from contextlib import contextmanager
 from unittest import mock
 
@@ -13,6 +14,7 @@ from django.utils import timezone
 
 from bunnyarchives import settings as our_settings
 from core.save import SYSTEM, Create, save
+from people import hashing
 from people.models import Person
 
 RIGHT = "correct horse battery"
@@ -42,6 +44,15 @@ def make_person(email, password=RIGHT, **values):
 def at(moment):
     """The clock reads `moment`."""
     with mock.patch.object(timezone, "now", return_value=moment):
+        yield
+
+
+@contextmanager
+def every_turn_taken():
+    """As many hashes are being worked out as may be, and nobody waits long for one to end."""
+    with mock.patch.object(hashing, "WAIT_SECONDS", 0.01), contextlib.ExitStack() as turns:
+        for _ in range(hashing.HASHES_AT_ONCE):
+            turns.enter_context(hashing.turn())
         yield
 
 

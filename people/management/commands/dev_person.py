@@ -3,10 +3,10 @@
 import secrets
 
 from django.conf import settings
-from django.contrib.auth.hashers import make_password
 from django.core.management import BaseCommand, CommandError
 
 from core.save import SYSTEM, Create, save
+from people.hashing import hash_password
 from people.models import Person, tidy_email
 
 
@@ -26,8 +26,9 @@ class Command(BaseCommand):
         if Person.all_objects.filter(email=email).exists():
             raise CommandError("There is already an account with that email.")
         password = secrets.token_urlsafe(16)
+        hashed = hash_password(password)
         try:
-            save(Create(Person(email=email, password=make_password(password))), by=SYSTEM)
+            save(Create(Person(email=email, password=hashed)), by=SYSTEM)
         except ValueError:
             raise CommandError("That is not an email address.") from None
         self.stdout.write("Made an account.")

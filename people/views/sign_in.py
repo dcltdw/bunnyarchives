@@ -8,7 +8,8 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from django.views.decorators.http import require_POST
 
-from people.sign_in import Locked, finish_sign_in, try_password
+from people.models import MAX_EMAIL_LENGTH
+from people.sign_in import Busy, Locked, finish_sign_in, try_password
 
 NO_MATCH = "That email and password don't match."
 LOCKED = "Too many wrong tries. Wait 15 minutes, then try again."
@@ -19,21 +20,24 @@ LOCKED = "Too many wrong tries. Wait 15 minutes, then try again."
 @never_cache
 def sign_in(request):
     next_address = _our_address(request, request.POST.get("next") or request.GET.get("next"))
-    email, error = "", ""
+    email, error, status = "", "", 200
     if request.method == "POST":
         email = request.POST.get("email", "")
         try:
             person = try_password(request, email, request.POST.get("password", ""))
         except Locked:
             error = LOCKED
+        except Busy as busy:
+            error, status = str(busy), 503
         else:
             if person:
                 finish_sign_in(request, person)
                 return redirect(next_address or reverse("home"))
             error = NO_MATCH
-    return render(
-        request, "sign_in.html", {"email": email, "error": error, "next": next_address}
-    )
+    if len(email) > MAX_EMAIL_LENGTH:
+        email = ""  # not sent back
+    context = {"email": email, "error": error, "next": next_address}
+    return render(request, "sign_in.html", context, status=status)
 
 
 def _our_address(request, address):

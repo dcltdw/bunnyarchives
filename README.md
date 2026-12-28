@@ -30,7 +30,7 @@ and these commands typed in a terminal, in this folder.
 
    ```sh
    python manage.py migrate
-   BUNNY_DEBUG=1 uvicorn bunnyarchives.asgi:application
+   BUNNY_DEBUG=1 uvicorn --no-proxy-headers bunnyarchives.asgi:application
    ```
 
    Open <http://127.0.0.1:8000>. Press Ctrl+C to stop.

@@ -4,8 +4,6 @@ No password or hash is put in a message here, and `sensitive_variables` keeps th
 error reports.
 """
 
-import unicodedata
-
 from django.conf import settings
 from django.contrib.auth import login
 from django.contrib.auth.backends import BaseBackend
@@ -17,11 +15,13 @@ from django.views.decorators.debug import sensitive_variables
 
 from core.save import Actor, Refusal, Update, save
 from people import failures
-from people.models import Person, new_stamp, tidy_email
-
-MAX_PASSWORD_LENGTH = 200
-# No text longer than this can come down to MAX_PASSWORD_LENGTH in the standard form.
-_MAX_TYPED_LENGTH = 4 * MAX_PASSWORD_LENGTH
+from people.hashing import (
+    Busy,  # noqa: F401  (part of this module's interface)
+    hash_password,
+    tidy_password,
+    turn,
+)
+from people.models import MAX_EMAIL_LENGTH, Person, new_stamp, tidy_email
 
 # What a session holds about its sign-in, besides what Django puts there.
 _SIGNED_IN_AT = "signed_in_at"
@@ -48,64 +48,67 @@ def _visitor(request) -> str:
 
 
 @sensitive_variables()
-def tidy_password(text: str) -> str:
-    """The one form a password is hashed in, so accents match between devices.
-
-    Raises ValueError for one that is too long.
-    """
-    if len(text) <= _MAX_TYPED_LENGTH:
-        text = unicodedata.normalize("NFKC", text)
-    if len(text) > MAX_PASSWORD_LENGTH:
-        raise ValueError(f"A password can be {MAX_PASSWORD_LENGTH} characters at the most.")
-    return text
-
-
-@sensitive_variables()
 def try_password(request, email: str, password: str) -> Person | None:
     """The person with this email, if this is their password.
 
-    Raises Locked without looking, after too many wrong tries. This does not sign anyone in:
-    finish_sign_in does. Call it outside any transaction (see failures.count_try).
+    Raises Locked without looking, after too many wrong tries, and Busy if too many hashes
+    are being worked out. This does not sign anyone in: finish_sign_in does. Call it outside
+    any transaction (see failures.count_try).
     """
-    email = tidy_email(email)
+    # An address longer than any account's matches nothing, and isn't worth tidying.
+    email = tidy_email(email) if len(email) <= MAX_EMAIL_LENGTH else ""
     # Counted as wrong before it is checked, so tries at the same moment can't get past the
-    # lock. A right password takes its count back.
+    # lock. A try that turns out not to be wrong takes its count back.
     counted = failures.count_try(email, _visitor(request))
     if counted is None:
         raise Locked
+    try:
+        person = _whose(email, password)
+    except Exception:  # Busy, or something broke: nothing was found to be wrong
+        failures.withdraw(counted)
+        raise
+    if person is not None:
+        failures.withdraw(counted)
+    return person
+
+
+@sensitive_variables()
+def _whose(email: str, password: str) -> Person | None:
+    """The person with this tidied email, if this is their password."""
     try:
         password = tidy_password(password)
     except ValueError:
         return None
     person = Person.objects.filter(email=email).first() if email else None
     if person is None:
-        make_password(password)  # takes as long as a check, so the time doesn't tell
+        with turn():
+            make_password(password)  # takes as long as a check, so the time doesn't tell
         return None
-    if not person.check_password(password):
-        return None
-    failures.withdraw(counted)
-    return person
+    return person if person.check_password(password) else None
 
 
 @sensitive_variables()
 def set_password(person: Person, raw: str, by: Actor, must_change: bool = False) -> None:
     """Give `person` a new password, which ends their sign-ins.
 
-    Raises ValueError for an empty or over-long one, and Refusal if it did not take effect.
-    Whether it is a good enough password is for the caller to check.
+    Raises ValueError for an empty or over-long one, Busy, and Refusal if it did not take
+    effect. Whether it is a good enough password is for the caller to check.
     """
-    if not raw:
-        raise ValueError("A password can't be empty.")
-    hashed = make_password(tidy_password(raw))  # before the database is locked
-    with transaction.atomic():
-        done = save(
-            Update(person, {"password": hashed, "must_change_password": must_change}), by=by
-        )
-        if done.superseded:
-            raise Refusal(
-                "The password was not changed, because a later change is already stored. "
-                "Check the clock of the computer it came from, then try again."
+    hashed = hash_password(raw)  # before the database is locked
+    try:
+        with transaction.atomic():
+            done = save(
+                Update(person, {"password": hashed, "must_change_password": must_change}), by=by
             )
+            if done.superseded:
+                raise Refusal(
+                    "The password was not changed, because a later change is already stored. "
+                    "Check the clock of the computer it came from, then try again."
+                )
+    except Refusal:
+        # save had already put what was then undone on the object.
+        person.refresh_from_db(fields=["password", "must_change_password"])
+        raise
 
 
 def finish_sign_in(request, person: Person) -> None:

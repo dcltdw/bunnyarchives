@@ -6,8 +6,8 @@ import time
 from unittest import mock
 
 from asgiref.sync import async_to_sync
-from django.contrib.auth.hashers import Argon2PasswordHasher
-from django.db import connection
+from django.contrib.auth.hashers import Argon2PasswordHasher, MD5PasswordHasher
+from django.db import OperationalError, connection
 from django.test import Client, RequestFactory
 from django.utils import timezone
 
@@ -15,7 +15,8 @@ from core.models import Change
 from core.save import SYSTEM, Actor, Delete, Purge, Refusal, Update, save
 from core.testing import BunnyTestCase, BunnyTransactionTestCase
 from people import failures
-from people.models import FailedSignIn, Person
+from people.hashing import Busy
+from people.models import FailedSignIn, Person, tidy_email
 from people.sign_in import Locked, set_password, tidy_password, try_password
 from people.tests.helpers import (
     RIGHT,
@@ -85,6 +86,79 @@ class TryPasswordTests(BunnyTestCase):
             self.assertEqual(len(worked_out), 1)
 
 
+class ErrorDuringATryTests(BunnyTestCase):
+    def setUp(self):
+        self.ada = make_person(ADA)
+
+    def test_an_unexpected_error_does_not_count_as_a_wrong_try(self):
+        broken = mock.patch.object(MD5PasswordHasher, "verify", side_effect=RuntimeError("broke"))
+        with broken:
+            for _ in range(6):
+                with self.assertRaisesMessage(RuntimeError, "broke"):
+                    attempt(ADA, RIGHT)
+        self.assertFalse(FailedSignIn.objects.exists())
+        self.assertEqual(attempt(ADA, RIGHT), self.ada)
+
+    def assert_signs_in_without_upgrading(self, failing):
+        with weaker:
+            set_password(self.ada, RIGHT, by=SYSTEM)
+        before = Person.objects.get(pk=self.ada.pk).password
+        with ours, failing, self.assertLogs("people", "WARNING") as logged:
+            for _ in range(6):
+                person = attempt(ADA, RIGHT)
+                self.assertEqual(person, self.ada)
+                self.assertEqual(person.password, before)  # as the database still has it
+        self.assertEqual(Person.objects.get(pk=self.ada.pk).password, before)
+        self.assertFalse(FailedSignIn.objects.exists())
+        self.assertNotIn(RIGHT, "".join(logged.output))
+        self.assertNotIn(before, "".join(logged.output))
+        return "".join(logged.output)
+
+    def test_a_failed_upgrade_does_not_block_the_sign_in(self):
+        error = OperationalError("database is locked")
+        logged = self.assert_signs_in_without_upgrading(
+            mock.patch("people.models.save", side_effect=error)
+        )
+        self.assertIn("OperationalError", logged)
+
+    def test_nor_does_one_that_fails_after_the_new_hash_is_on_the_person(self):
+        def save_then_fail(*ops, by):
+            save(*ops, by=by)
+            raise OperationalError("disk I/O error")
+
+        self.assert_signs_in_without_upgrading(
+            mock.patch("people.models.save", side_effect=save_then_fail)
+        )
+
+    def test_nor_does_an_upgrade_that_gets_no_turn(self):
+        self.assert_signs_in_without_upgrading(
+            mock.patch("people.models.hash_password", side_effect=Busy())
+        )
+
+
+class LongEmailTests(BunnyTestCase):
+    def test_one_longer_than_any_account_has_matches_nothing(self):
+        make_person(ADA)
+        with mock.patch("people.sign_in.tidy_email", wraps=tidy_email) as tidied:
+            with counting_hashes() as worked_out:
+                self.assertIsNone(attempt(ADA + " " * 300, RIGHT))
+        for call in tidied.call_args_list:  # it isn't even tidied
+            self.assertLessEqual(len(call.args[0]), 254)
+        self.assertEqual((len(worked_out), FailedSignIn.objects.count()), (1, 1))
+
+    def test_they_lock_like_any_other_wrong_email(self):
+        for _ in range(5):
+            self.assertIsNone(attempt("x" * 400_000, WRONG))
+        with self.assertRaises(Locked):
+            attempt("y" * 255, WRONG)
+
+    def test_the_longest_an_account_can_have_still_signs_in(self):
+        longest = "a" * 64 + "@" + ".".join(["b" * 63, "c" * 63, "d" * 57, "org"])
+        self.assertEqual(len(longest), 254)
+        person = make_person(longest)
+        self.assertEqual(attempt(longest, RIGHT), person)
+
+
 class StandardFormTests(BunnyTestCase):
     def setUp(self):
         self.ada = make_person(ADA)
@@ -143,6 +217,17 @@ class SetPasswordTests(BunnyTestCase):
             set_password(self.ada, "a brand new password", by=SYSTEM, must_change=True)
         self.assertNotIn("brand new", str(raised.exception))
         self.assertEqual(self.stored(), ("as made later", False))  # all of it, or none
+        self.assertEqual((self.ada.password, self.ada.must_change_password), self.stored())
+
+    def test_after_a_refusal_the_person_is_as_the_database_has_them(self):
+        ahead = timezone.now() + datetime.timedelta(seconds=20)
+        # Only this part is newer, so the password itself is written and then undone.
+        save(Update(self.ada, {"must_change_password": True}), by=SYSTEM, made_at=ahead)
+        before = self.stored()
+        with self.assertRaises(Refusal):
+            set_password(self.ada, "a brand new password", by=SYSTEM)
+        self.assertEqual(self.stored(), before)
+        self.assertEqual((self.ada.password, self.ada.must_change_password), before)
 
 
 class HashUpgradeTests(BunnyTestCase):
