@@ -1,7 +1,8 @@
-"""people's tables: accounts."""
+"""people's tables: accounts, and the recent wrong tries at signing in."""
 
 import secrets
 import unicodedata
+import uuid
 
 from django.contrib.auth.base_user import AbstractBaseUser
 from django.core.exceptions import ValidationError
@@ -55,3 +56,15 @@ class Person(Record, AbstractBaseUser):
                 fields=["email"], condition=~models.Q(email=""), name="one_account_per_email"
             )
         ]
+
+
+class FailedSignIn(models.Model):
+    """One wrong try, or one still being checked. See people/failures.py."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    email_hash = models.CharField(max_length=64)  # keyed, so the email can't be read back
+    address = models.CharField(max_length=50)
+    at = models.DateTimeField()
+
+    class Meta:
+        indexes = [models.Index(fields=["email_hash", "address", "at"], name="failed_sign_in")]
