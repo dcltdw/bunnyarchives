@@ -1,2 +1,7 @@
 .DS_Store
 .claude/worktrees/
+.venv/
+__pycache__/
+
+# The database and everything else the program writes
+/data/
