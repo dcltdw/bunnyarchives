@@ -57,6 +57,7 @@ def _change(request, current_password, new_password) -> bool:
         # when the answer is "busy".
         request.session[HASH_SESSION_KEY] = person.get_session_auth_hash()
         request.session.save()
-    set_password(person, new_password, by=Actor(person.pk))
+    # Only if nobody has changed it since it was checked, such as by setting a temporary one.
+    set_password(person, new_password, by=Actor(person.pk), verified_hash=person.password)
     update_session_auth_hash(request, person)  # the other sign-ins end, and this one stays
     return True

@@ -63,10 +63,13 @@ starts a fresh one.
 - Signing up and changing a password. A new password needs at least 12
   characters and may not be a common one. The sign-up page is closed for now.
   When open, it answers the same way whether or not the email already has an
-  account, and does not sign anyone in. Changing a password takes the current
-  one, keeps you signed in where you are and signs you out everywhere else.
-  Someone with a temporary password has to choose their own, different one
-  before they can use any other page.
+  account, and does not sign anyone in. A name with control characters, with
+  characters that turn the direction of writing round, or with nothing to see
+  is refused. Changing a password takes the current one, keeps you signed in
+  where you are and signs you out everywhere else; if the password was changed
+  elsewhere in the meantime, the change is not made. Someone with a temporary
+  password has to choose their own, different one before they can use any other
+  page.
 - The site's pages may only send forms to the site itself.
 
 ### Changed

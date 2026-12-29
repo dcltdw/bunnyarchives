@@ -32,6 +32,36 @@ def check_tidy_email(value):
         raise ValidationError("Write the email address in small letters, with no spaces around it.")
 
 
+# These turn the direction of writing round, so that a name can be made to read as another.
+_TURN_WRITING_ROUND = frozenset(map(chr, (*range(0x202A, 0x202F), *range(0x2066, 0x206A))))
+# Letters and a symbol that show as a blank.
+_SHOW_AS_BLANK = frozenset("\u115f\u1160\u2800\u3164\uffa0")
+
+
+def check_name(value):
+    """Refuse a name that would be altered, would mislead or can't be seen.
+
+    Other hidden characters are left alone, as some names are spelled with them. No message
+    here quotes the name.
+    """
+    if any(unicodedata.category(character) == "Cc" for character in value):
+        raise ValidationError(
+            "A name can't have tabs, line breaks or other control characters in it."
+        )
+    if _TURN_WRITING_ROUND.intersection(value):
+        raise ValidationError(
+            "A name can't have characters that turn the direction of writing round."
+        )
+    # Letters, numbers, punctuation and symbols can be seen.
+    if not any(
+        unicodedata.category(character)[0] in "LNPS" and character not in _SHOW_AS_BLANK
+        for character in value
+    ):
+        raise ValidationError(
+            "A name needs at least one letter, number or symbol that can be seen."
+        )
+
+
 def new_stamp() -> str:
     """A value that no sign-in has seen, for Person.sign_in_stamp."""
     return secrets.token_hex(16)
@@ -40,7 +70,7 @@ def new_stamp() -> str:
 class Person(Record, AbstractBaseUser):
     """An account. `objects` leaves out deleted ones, and Django's sign-in code uses it."""
 
-    name = models.CharField(max_length=200, blank=True)
+    name = models.CharField(max_length=200, blank=True, validators=[check_name])
     email = models.EmailField(
         max_length=MAX_EMAIL_LENGTH, blank=True, validators=[check_tidy_email]
     )

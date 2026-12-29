@@ -12,6 +12,7 @@ from django.views.debug import ExceptionReporter
 from core.models import Change
 from core.save import SYSTEM, Update, save
 from core.testing import BunnyTestCase
+from people import sign_in
 from people.models import FailedSignIn, Person
 from people.sign_in import Busy, set_password
 from people.tests.helpers import (
@@ -30,6 +31,9 @@ TEMPORARY = "made-up-temporary-one"
 NOT_CURRENT = "That is not your current password."
 MUST_DIFFER = "Choose a password that is different from your current one."
 CHANGED = "Your password has been changed."
+ELSEWHERE = (
+    "Your password was changed elsewhere in the meantime, so this change was not made."
+)
 
 
 class PasswordTestCase(BunnyTestCase):
@@ -216,6 +220,65 @@ class ChangePasswordTests(PasswordTestCase):
         self.assertIn("RuntimeError", reports[0])
         self.assertNotIn("a password to hide", reports[0])
         self.assertNotIn(RIGHT, reports[0])
+
+
+class ChangedMeanwhileTests(PasswordTestCase):
+    """The password is changed by someone else while a change is being made."""
+
+    def change_while(self, client, meanwhile):
+        """Send the form, and do `meanwhile` after the current password has been checked."""
+        real, done = sign_in.hash_password, []
+
+        def hash_after(raw):
+            hashed = real(raw)
+            if not done:
+                done.append(True)
+                meanwhile()
+            return hashed
+
+        with mock.patch("people.sign_in.hash_password", side_effect=hash_after):
+            response = self.change(client)
+        self.assertTrue(done)
+        return response
+
+    def test_a_temporary_password_set_meanwhile_stands(self):
+        client = self.device()
+
+        def reset():
+            person = Person.objects.get(pk=self.ada.pk)
+            set_password(person, TEMPORARY, by=SYSTEM, must_change=True)
+
+        response = self.change_while(client, reset)
+        self.assertContains(response, ELSEWHERE)
+        person = Person.objects.get(pk=self.ada.pk)
+        self.assertTrue(person.check_password(TEMPORARY))
+        self.assertTrue(person.must_change_password)
+        self.assertFalse(self.signed_in(client))
+
+    def test_a_change_made_in_another_browser_meanwhile_stands(self):
+        first, second = self.device(), self.device()
+        owners, answers = "the owner made this up", []
+
+        def change_in_the_other():
+            answers.append(self.change(second, new=owners))
+
+        response = self.change_while(first, change_in_the_other)
+        self.assertEqual(answers[0].status_code, 302)
+        self.assertContains(response, ELSEWHERE)
+        self.assertTrue(Person.objects.get(pk=self.ada.pk).check_password(owners))
+        self.assertTrue(self.signed_in(second))
+        self.assertFalse(self.signed_in(first))
+
+    def test_making_an_old_hash_again_does_not_refuse_the_change(self):
+        with weaker:
+            set_password(self.ada, RIGHT, by=SYSTEM)
+            client = self.device()
+        lines = Change.objects.filter(record_id=self.ada.pk, part="password")
+        before = lines.count()
+        with ours:
+            self.assert_changed(client, self.change(client))
+            self.assertTrue(self.signed_in(client))
+        self.assertEqual(lines.count(), before + 2)  # the upgrade, then the change
 
 
 class TemporaryPasswordTests(PasswordTestCase):

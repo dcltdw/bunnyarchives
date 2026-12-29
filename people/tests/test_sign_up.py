@@ -8,6 +8,7 @@ from django.conf import settings
 from django.core.signals import got_request_exception
 from django.db import IntegrityError
 from django.test import Client, override_settings
+from django.utils.html import escape
 from django.views.debug import ExceptionReporter
 
 from core.models import Change
@@ -22,6 +23,9 @@ CHOSEN = "a made up passphrase"
 ANSWER = "If this email is new here, your account is ready. Sign in to continue."
 TOO_SHORT = "This password is too short. It must contain at least 12 characters."
 TOO_COMMON = "This password is too common."
+CONTROL = "A name can't have tabs, line breaks or other control characters in it."
+DIRECTION = "A name can't have characters that turn the direction of writing round."
+UNSEEN = "A name needs at least one letter, number or symbol that can be seen."
 
 
 class SignUpTestCase(BunnyTestCase):
@@ -135,6 +139,46 @@ class SignUpTests(SignUpTestCase):
         self.assertContains(self.sign_up(NEW, password="zq7 zq7 zq7 "), ANSWER)
         person = Person.objects.get(email=NEW)
         self.assertTrue(person.check_password("zq7 zq7 zq7 "))  # spaces and all
+
+    def assert_name_refused(self, name, reason):
+        with self.subTest(ascii(name)):
+            self.assertContains(self.sign_up(NEW, name=name), escape(reason))
+            self.assert_no_account_was_made()
+
+    def test_control_characters_in_a_name_are_refused(self):
+        for name in ("a\r\nb", "a\rb", "a\nb", "a\tb", "a\x07b", "a\x85b", "a\x7fb"):
+            self.assert_name_refused(name, CONTROL)
+        for name in ("Cy\n", "\tCy", "Cy\x1c"):  # at an end they are not quietly trimmed
+            self.assert_name_refused(name, CONTROL)
+
+    def test_characters_that_turn_writing_round_are_refused(self):
+        for number in (*range(0x202A, 0x202F), *range(0x2066, 0x206A)):
+            self.assert_name_refused(f"Cy{chr(number)}dy", DIRECTION)
+
+    def test_a_name_with_nothing_to_see_is_refused(self):
+        for name in (
+            "\u200b",  # a zero-width space
+            "\u200d\u200c\ufeff",
+            "   ",
+            "\u3164",  # a letter that shows as a blank
+            "\u2800",  # a symbol that does
+            "\u034f\ufe0f",  # marks with nothing to sit on
+        ):
+            self.assert_name_refused(name, UNSEEN)
+
+    def test_other_characters_in_a_real_name_are_kept(self):
+        names = [
+            "\u0639\u0644\u06cc\u200c\u0631\u0636\u0627",  # with a zero-width non-joiner
+            "Cy \U0001f469\u200d\U0001f680",  # with a zero-width joiner
+            "Zo\u00eb O\u2019Brien-Lee",
+            "\u200fCy",  # a mark of direction, which turns nothing round
+            "7",
+        ]
+        for number, name in enumerate(names):
+            with self.subTest(ascii(name)):
+                email = f"n{number}@example.org"
+                self.assertContains(self.sign_up(email, name=name), ANSWER)
+                self.assertEqual(Person.objects.get(email=email).name, name)
 
     def test_an_email_no_account_could_have_is_refused(self):
         for email in (

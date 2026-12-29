@@ -48,8 +48,12 @@ it**, so keep a second copy of the key file somewhere safe, such as a password m
 
 ### An account to try it with
 
-The sign-up page is closed for now: campaigns can't open it yet. This makes an account and shows
-its password, once:
+The sign-up page is closed for now: campaigns can't open it yet. It is not ready to be opened on a
+real site. Someone can still learn whether an email has an account, by signing in afterwards with
+the password they chose (until email addresses are confirmed) or by timing the answer, and nothing
+limits how many sign-ups come from one address.
+
+This makes an account and shows its password, once:
 
 ```sh
 BUNNY_DEBUG=1 python manage.py dev_person ada@example.org

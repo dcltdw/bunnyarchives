@@ -1,6 +1,13 @@
 """Making your own account.
 
-Nothing here says whether an email already has an account.
+The answer here says nothing about whether an email already has an account. Even so, this is
+not ready to be opened on a real site:
+
+* Anyone can still find out, by signing in afterwards with the password they chose. That
+  lasts until an email address has to be confirmed (piece 12).
+* The time taken gives it away too: about 62 ms for a new email and 52 ms for a known one,
+  as only a new one is written to the database.
+* Nothing limits the number of sign-ups from one address.
 """
 
 from django.conf import settings

@@ -7,7 +7,7 @@ from django import forms
 from django.contrib.auth.password_validation import validate_password
 
 from people.hashing import tidy_password
-from people.models import Person, tidy_email
+from people.models import Person, check_name, tidy_email
 
 MUST_DIFFER = "Choose a password that is different from your current one."
 
@@ -57,6 +57,8 @@ class SignUpForm(_Form):
     name = forms.CharField(
         label="Name",
         max_length=Person._meta.get_field("name").max_length,
+        strip=False,  # or a tab or line break at an end would be dropped, not refused
+        validators=[check_name],
         widget=forms.TextInput(attrs={"autocomplete": "name", "autofocus": True}),
     )
     email = forms.EmailField(
@@ -65,6 +67,9 @@ class SignUpForm(_Form):
         widget=forms.EmailInput(attrs={"autocomplete": "username"}),
     )
     password = new_password_field("Password")
+
+    def clean_name(self):
+        return self.cleaned_data["name"].strip()  # only spaces can be left to take off
 
     def clean_email(self):
         email = tidy_email(self.cleaned_data["email"])
