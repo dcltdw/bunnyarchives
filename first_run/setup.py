@@ -191,11 +191,7 @@ def _in_time(state: SetupState) -> bool:
 
 
 def _write_state(values: dict) -> None:
-    """Change the one record of setup, making it if there is none. In a transaction.
-
-    It counts however the clock has moved since the record was last written (see
-    SetupState.last_save_wins).
-    """
+    """Change the one record of setup, making it if there is none. In a transaction."""
     state = state_now()
     if state is None:
         save(Create(SetupState(**values)), by=SYSTEM)

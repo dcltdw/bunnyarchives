@@ -24,7 +24,7 @@ from core.models import Role
 from core.names import folded
 from core.pages import page
 from core.roles import DEFAULT_ROLES, put_back_default
-from core.save import Create, Delete, Update, now_or_after, save, versions
+from core.save import Create, Delete, Update, save, versions
 from core.tags import TAGS
 from core.views.warning import (
     CONFIRMATION,
@@ -365,8 +365,7 @@ class RoleDelete(_OfOneRole):
         return ""
 
     def change(self):
-        role = self.stored()
-        save(Delete(role), by=self.by, made_at=now_or_after(role, ""))
+        save(Delete(self.stored()), by=self.by)
 
     def shown(self):
         return {"headline": f"Delete the Role “{self.stored().name}”", "deleting": True}

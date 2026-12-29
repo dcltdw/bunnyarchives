@@ -7,10 +7,16 @@ because with debugging off its message goes into the server's log.
 Changes can arrive late, such as from a laptop. For written content the first edit in wins.
 For statuses, signals, credentials and deleted marks the change made last wins: the one with
 the later `(made_at, id)`. A late one is logged as `superseded` and nothing else happens.
-Times aren't corrected, so a change dated ahead of this machine's clock by more than
-`MAX_CLOCK_AHEAD` is refused: it would beat everything made after it. What was saved while
-the clock was itself wrong stays dated ahead, so it wins until that date, except for a record
-type that says `last_save_wins`.
+
+Only a change that carries a time from elsewhere, given as `made_at`, can be late. Times
+aren't corrected, so one dated more than `MAX_CLOCK_AHEAD` ahead of this machine's clock is
+refused: it would beat everything made after it.
+
+A change made now, on this machine, is never late, however far ahead of the clock what it
+replaces is dated, as after the clock has been wrong. Its whole action is then dated just
+after the latest of what it replaces. So it may be recorded with a date ahead of the real
+time, but not with one before what it replaced, which the history (core.grants.tags_at) and
+core.tidy go by.
 
 What is done in root mode is written to the root log as well (core.root_log).
 
@@ -25,7 +31,7 @@ from typing import Any
 
 from django.core.exceptions import ImproperlyConfigured
 from django.db import models, transaction
-from django.db.models import Max, OuterRef, QuerySet, Subquery
+from django.db.models import OuterRef, QuerySet, Subquery
 from django.utils import timezone
 
 from core.models import Change, PartVersion, PolicyValue
@@ -61,6 +67,9 @@ SYSTEM = Actor(None)  # the program itself
 # How far ahead of this machine's clock a change may be dated. The design allows a laptop's
 # clock to be this far off the server's at hand-over.
 MAX_CLOCK_AHEAD = datetime.timedelta(seconds=30)
+
+# As a value in an Update: the time that the action is dated, which save() settles.
+WHEN_MADE = object()
 
 
 @dataclass(frozen=True)
@@ -182,20 +191,6 @@ def value_and_version(records: QuerySet, part: str) -> tuple[Any, uuid.UUID | No
     return records.annotate(version=Subquery(version)).values_list(part, "version").first()
 
 
-def now_or_after(record: Record, *parts: str) -> datetime.datetime:
-    """When to date a change made now to `parts` (or, for "", the deleted marks) so it counts.
-
-    That is now, unless what is there was dated later, a little ahead of this clock (see
-    MAX_CLOCK_AHEAD): then a change dated now would be superseded.
-    """
-    _check_id(record)
-    last = PartVersion.objects.filter(
-        record_kind=record.kind, record_id=record.pk, part__in=parts
-    ).aggregate(Max("made_at"))["made_at__max"]
-    now = timezone.now()
-    return now if last is None else max(now, last + datetime.timedelta(microseconds=1))
-
-
 def _new_change_id():
     """A change line's ID. It also settles which of two changes made at once is the winner."""
     return uuid.uuid4()
@@ -233,12 +228,14 @@ def _deleted_parent(record_type, parent_id):
 class _Action:
     """Everything one call of `save` does."""
 
-    def __init__(self, by, made_at, received_at, root_id):
+    def __init__(self, by, made_at, received_at, root_id, made_now):
         self.id = uuid.uuid4()
         self.by = by
         self.root_id = root_id  # whom the root log puts this under. None: it isn't for that log
         self.logging_off = False  # as it was before this action
         self.made_at = made_at
+        self.made_now = made_now  # here and just now, so it is never late
+        self.replaced = None  # the latest date of what a change made now has replaced
         self.received_at = received_at
         self.changes = []
         self.stale = []
@@ -294,7 +291,8 @@ class _Action:
             if name not in op.values:
                 continue
             model_field = record_type._meta.get_field(name)
-            new = _cleaned(record_type, name, op.values[name])
+            given = op.values[name]
+            new = _cleaned(record_type, name, self.made_at if given is WHEN_MADE else given)
             old = getattr(current, model_field.attname)
             attributes[model_field.attname] = new
             if _same(model_field, old, new):
@@ -364,7 +362,7 @@ class _Action:
 
     def is_late(self, record, name, change_id):
         """Whether what is there now was made after the change this action is making."""
-        if type(record).last_save_wins:
+        if self.made_now:
             return False
         if (record.kind, record.pk, name) in self.written:
             return False  # by this action, whose operations happen in the order given
@@ -535,6 +533,14 @@ class _Action:
             superseded=superseded,
             while_logging_off=self.logging_off,
         )
+        key = (record_type.kind, record.pk, name)
+        last = None
+        # What goes along with a parent has no version of its own to write, but it does
+        # replace the mark that the record had.
+        if not superseded and (name or own_mark or op in ("delete", "restore")):
+            last = self.last_change(record, name)
+            if self.made_now and last and key not in self.written:
+                self.replaced = max(self.replaced or last[0], last[0])
         with writing():
             Change.objects.bulk_create([change])
             if self.root_id is not None:
@@ -542,7 +548,6 @@ class _Action:
             if (name or own_mark) and not superseded:
                 # A version's time never moves back, or a change made in between would get
                 # in. It would after a late purge, and what follows one in the same action.
-                last = self.last_change(record, name)
                 version = PartVersion(
                     record_kind=record_type.kind,
                     record_id=record.pk,
@@ -556,18 +561,21 @@ class _Action:
                     unique_fields=["record_kind", "record_id", "part"],
                     update_fields=["change_id", "made_at"],
                 )
-                self.written[(record_type.kind, record.pk, name)] = change.id
+                self.written[key] = change.id
         self.changes.append(change)
 
 
 def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
     """Do all of `ops`, and log them, as one action.
 
-    `made_at` is when the change was made, if that was not just now.
+    Leave `made_at` out for a change being made now: it always counts, and is dated now, or
+    just after what it replaces if that is dated later. Give it for a change made earlier or
+    elsewhere: it is then late if something newer is stored. An Update may give WHEN_MADE as
+    a value, for a part that records when the action was.
 
     Raises StaleEdit if written content changed, or its record was deleted, since it was
-    read; Refusal if a rule says no, such as to a `made_at` in the future; and ValueError for a value or field that can't be
-    saved. Nothing is written then.
+    read; Refusal if a rule says no, such as to a `made_at` in the future; and ValueError for
+    a value or field that can't be saved. Nothing is written then.
     """
     if not isinstance(by, Actor):
         raise TypeError("save() needs to be told who is saving: by=Actor(...).")
@@ -600,7 +608,8 @@ def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
         if unknown := sorted(wanted - all_kinds().keys()):
             raise ImproperlyConfigured(f"after_save names no record type: {', '.join(unknown)}")
     received_at = timezone.now()
-    if made_at is None:
+    made_now = made_at is None
+    if made_now:
         made_at = received_at
     elif timezone.is_naive(made_at):
         raise ValueError("made_at needs a time zone.")
@@ -609,32 +618,43 @@ def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
             "This change is dated in the future, so it wasn't saved. Check the clock on the "
             "computer it was made on, then try again."
         )
-    action = _Action(by, made_at.astimezone(datetime.UTC), received_at, root_id)
-    with transaction.atomic():
-        action.logging_off = _logging_is_off()
-        checks = [(*entry, entry[2] and entry[2](ops)) for entry in _checks]
-        for op in ops:
-            match op:
-                case Create():
-                    action.create(op)
-                case Update():
-                    action.update(op)
-                case Delete():
-                    action.delete(op)
-                case Restore():
-                    action.restore(op)
-                case Purge():
-                    action.purge(op)
-        if action.stale:
-            raise StaleEdit(action.stale, action.id)
-        kinds = {type(op.record).kind for op in ops}
-        kinds |= {change.record_kind for change in action.changes}
-        for wanted, check, before, stood in checks:
-            if wanted & kinds:
-                if before:
-                    check(ops, by, stood)
-                else:
-                    check(ops, by)
+    made_at = made_at.astimezone(datetime.UTC)
+    while True:
+        action = _Action(by, made_at, received_at, root_id, made_now)
+        with transaction.atomic():
+            action.logging_off = _logging_is_off()
+            checks = [(*entry, entry[2] and entry[2](ops)) for entry in _checks]
+            for op in ops:
+                match op:
+                    case Create():
+                        action.create(op)
+                    case Update():
+                        action.update(op)
+                    case Delete():
+                        action.delete(op)
+                    case Restore():
+                        action.restore(op)
+                    case Purge():
+                        action.purge(op)
+            # Something it replaces is dated no earlier than it is: undo it all, and do it
+            # again dated after that. Before the checks, which go by the dates.
+            too_early = action.replaced is not None and action.replaced >= action.made_at
+            if too_early:
+                transaction.set_rollback(True)
+            else:
+                if action.stale:
+                    raise StaleEdit(action.stale, action.id)
+                kinds = {type(op.record).kind for op in ops}
+                kinds |= {change.record_kind for change in action.changes}
+                for wanted, check, before, stood in checks:
+                    if wanted & kinds:
+                        if before:
+                            check(ops, by, stood)
+                        else:
+                            check(ops, by)
+        if not too_early:
+            break
+        made_at = action.replaced + datetime.timedelta(microseconds=1)
     for record, attributes in action.in_memory:
         for attname, value in attributes.items():
             setattr(record, attname, value)

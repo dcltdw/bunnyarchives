@@ -15,6 +15,7 @@ from core import policies
 from core.models import Change, Grant, PartVersion, Role
 from core.roles import DEFAULT_ROLES
 from core.save import (
+    WHEN_MADE,
     Actor,
     Create,
     Delete,
@@ -22,7 +23,6 @@ from core.save import (
     Restore,
     Update,
     after_save,
-    now_or_after,
     save,
     versions,
 )
@@ -249,9 +249,8 @@ def remove_all_staff_access(person_id, by: Actor) -> None:
 
 
 def _remove(grants, by):
-    when = max(now_or_after(grant, "removed_at", "removed_by") for grant in grants)
-    removal = {"removed_by": by.person_id, "removed_at": when}
-    save(*(Update(grant, removal) for grant in grants), by=by, made_at=when)
+    removal = {"removed_by": by.person_id, "removed_at": WHEN_MADE}
+    save(*(Update(grant, removal) for grant in grants), by=by)
 
 
 def _tags_from(grants) -> dict[uuid.UUID, frozenset[str]]:

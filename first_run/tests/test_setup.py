@@ -28,7 +28,7 @@ from first_run.tests.helpers import (
     undone_afterwards,
 )
 from people import second_step
-from people.models import Authenticator
+from people.models import Authenticator, Person
 from people.temporary import set_temporary_password
 from people.tests.helpers import at
 
@@ -340,11 +340,11 @@ class ClockPutRightTests(NewSiteTestCase):
                 self.wizard(client)  # but a new one is to be had at once
                 self.assertContains(client.get(SITE), 'value="Stoneharbor"')
 
-    def test_only_the_record_of_setup_is_dealt_with_this_way(self):
+    def test_the_accounts_made_meanwhile_can_be_changed_too(self):
         with self.while_ahead(datetime.timedelta(days=30)):
             ada = self.root_holder(ADA, app=False)
-        with self.assertRaisesMessage(Refusal, "later change"):
-            set_temporary_password(ada, SYSTEM)
+        password = set_temporary_password(ada, SYSTEM)
+        self.assertTrue(Person.objects.get(pk=ada.pk).check_password(password))
 
 
 class AtTheSameMomentTests(BunnyTransactionTestCase):

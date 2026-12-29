@@ -21,6 +21,7 @@ from people.sign_in import Locked, set_password, tidy_password, try_password
 from people.tests.helpers import (
     RIGHT,
     WRONG,
+    at,
     counting_hashes,
     make_person,
     ours,
@@ -210,25 +211,12 @@ class SetPasswordTests(BunnyTestCase):
                 set_password(self.ada, bad, by=SYSTEM)
         self.assertEqual(self.stored(), before)
 
-    def test_it_does_not_pretend_when_a_later_change_is_stored(self):
-        ahead = timezone.now() + datetime.timedelta(seconds=20)  # such as a fast laptop clock
-        save(Update(self.ada, {"password": "as made later"}), by=SYSTEM, made_at=ahead)
-        with self.assertRaises(Refusal) as raised:
-            set_password(self.ada, "a brand new password", by=SYSTEM, must_change=True)
-        self.assertNotIn("brand new", str(raised.exception))
-        self.assertEqual(self.stored(), ("as made later", False))  # all of it, or none
-        self.assertEqual((self.ada.password, self.ada.must_change_password), self.stored())
-
-    def test_after_a_refusal_the_person_is_as_the_database_has_them(self):
-        ahead = timezone.now() + datetime.timedelta(seconds=20)
-        # Only this part is newer, so the password itself is written and then undone.
-        save(Update(self.ada, {"must_change_password": True}), by=SYSTEM, made_at=ahead)
-        before = self.stored()
-        with self.assertRaises(Refusal):
-            set_password(self.ada, "a brand new password", by=SYSTEM)
-        self.assertEqual(self.stored(), before)
-        self.assertEqual((self.ada.password, self.ada.must_change_password), before)
-
+    def test_it_takes_effect_over_a_change_dated_days_ahead(self):
+        with at(timezone.now() + datetime.timedelta(days=3)):  # as when the clock was wrong
+            save(Update(self.ada, {"password": "as made then"}), by=SYSTEM)
+        set_password(self.ada, "a brand new password", by=SYSTEM, must_change=True)
+        self.assertEqual(self.stored(), (self.ada.password, True))
+        self.assertTrue(self.ada.check_password("a brand new password"))
 
     def test_given_a_verified_hash_it_changes_only_that_one(self):
         verified = self.ada.password

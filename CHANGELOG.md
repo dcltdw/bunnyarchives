@@ -190,6 +190,14 @@ starts a fresh one.
   existing development database is closed after `manage.py migrate` until it is set up; the README
   says how.
 
+### Fixed
+
+- A change made on the server now counts even if what it replaces was saved while the server's
+  clock was ahead. Before, once the clock was corrected, such a password couldn't be changed, access
+  given meanwhile couldn't be taken away, and deleting such an account silently did nothing. The
+  change is dated just after what it replaces, so the history can show a date later than the real
+  one. Changes that carry their own time, as a laptop's will, follow the old rules.
+
 ### Changed
 
 - `docs/superpowers/specs/2026-12-27-site-and-laptop-design.md`: marked as

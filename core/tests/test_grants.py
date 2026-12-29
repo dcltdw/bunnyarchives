@@ -659,3 +659,71 @@ class PastTests(GrantTestCase):
     def test_tags_at_needs_a_time_zone(self):
         with self.assertRaisesMessage(ValueError, "time zone"):
             tags_at(self.person.pk, datetime.datetime(2027, 1, 1))
+
+
+class ClockPutRightTests(GrantTestCase):
+    """Access given while the clock was days ahead can be taken back once it is corrected."""
+
+    def setUp(self):
+        self.person = make_person()
+        self.plot = make_role("Plot", "Committer")
+        with on(9):  # days ahead of everything that follows
+            self.grants = [
+                give(self.person.pk, role=self.plot, by=ada),
+                give(self.person.pk, tag="Staff", by=ada),
+                give(self.person.pk, tag="root", by=root_mode),
+            ]
+            # So that root may be taken from the person above: two are the fewest there may be.
+            for _ in range(2):
+                give(make_person().pk, tag="root", by=root_mode)
+
+    def assert_removed(self, grant, by):
+        found = stored(grant)
+        self.assertEqual(found.removed_by, by.person_id)
+        self.assertGreater(found.removed_at, found.created_at)
+        line = Change.objects.get(record_id=grant.pk, part="removed_at", op="update")
+        self.assertEqual((line.made_at, line.superseded), (found.removed_at, False))
+
+    def test_take_away(self):
+        with on(6):
+            for grant, by in zip(self.grants, (ada, ada, root_mode)):
+                take_away(grant, by)
+                self.assert_removed(grant, by)
+                self.assertEqual(grant.removed_at, stored(grant).removed_at)
+            self.assertEqual(tags_of(self.person.pk), frozenset())
+
+    def test_remove_all_staff_access(self):
+        with on(6):
+            remove_all_staff_access(self.person.pk, ada)
+            for grant in self.grants[:2]:
+                self.assert_removed(grant, ada)
+            self.assertEqual(tags_of(self.person.pk), {"root"})
+
+    def test_what_they_held_at_a_past_moment_goes_by_the_recorded_times(self):
+        with on(6):
+            take_away(self.grants[1], ada)
+        after = stored(self.grants[1]).removed_at
+        self.assertEqual(tags_at(self.person.pk, moment(9)), {"Committer", "Staff", "root"})
+        self.assertEqual(tags_at(self.person.pk, after), {"Committer", "root"})
+        self.assertEqual(tags_at(self.person.pk, moment(20)), {"Committer", "root"})
+
+    def test_a_grant_deleted_and_restored_meanwhile(self):
+        with on(9):
+            save(Delete(self.grants[1]), by=ada)
+            save(Restore(self.grants[1]), by=ada)
+        with on(6):
+            save(Delete(self.grants[1]), by=ada)
+            self.assertNotIn("Staff", tags_of(self.person.pk))
+            self.assertNotIn("Staff", tags_at(self.person.pk, moment(20)))
+
+    def test_the_account_can_be_deleted_and_restored(self):
+        other = make_person()  # holds no root, which would keep the account from being deleted
+        with on(9):
+            give(other.pk, tag="Staff", by=ada)
+            save(Delete(other), by=ada)
+            save(Restore(other), by=ada)
+        with on(6):
+            done = save(Delete(other), by=ada)
+            self.assertEqual(done.superseded, ())
+            self.assertEqual(tags_of(other.pk), frozenset())
+            self.assertEqual(tags_at(other.pk, moment(20)), frozenset())

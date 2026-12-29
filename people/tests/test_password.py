@@ -18,6 +18,7 @@ from people.sign_in import Busy, set_password
 from people.tests.helpers import (
     RIGHT,
     WRONG,
+    at,
     counting_hashes,
     every_turn_taken,
     make_person,
@@ -190,19 +191,18 @@ class ChangePasswordTests(PasswordTestCase):
         with ours:
             self.assertTrue(self.signed_in(client))
 
-    def test_it_does_not_report_success_when_a_later_change_is_stored(self):
-        # The same password, stored by a change dated ahead, as from a fast laptop clock.
+    def test_it_takes_effect_over_a_change_dated_days_ahead(self):
+        # The same password, stored by a change dated ahead, as when the clock was wrong.
         hashed = self.ada.password
-        for seconds, value in ((19, hashed + "x"), (20, hashed)):
-            ahead = timezone.now() + datetime.timedelta(seconds=seconds)
-            save(Update(self.ada, {"password": value}), by=SYSTEM, made_at=ahead)
+        with at(timezone.now() + datetime.timedelta(days=3)):
+            save(Update(self.ada, {"password": hashed + "x"}), by=SYSTEM)
+            save(Update(self.ada, {"password": hashed}), by=SYSTEM)
         client = self.device()
-        before = self.stored()
         response = self.change(client)
-        self.assertContains(response, "The password was not changed")
-        self.assertEqual(self.stored(), before)
+        self.assertRedirects(response, "/change-password/", fetch_redirect_response=False)
+        self.assertNotEqual(self.stored()[0], hashed)
+        self.assertContains(client.get("/change-password/"), CHANGED)
         self.assertTrue(self.signed_in(client))
-        self.assertNotContains(client.get("/change-password/"), CHANGED)
 
     def test_an_error_report_shows_neither_password(self):
         reports = []

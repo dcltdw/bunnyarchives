@@ -57,7 +57,6 @@ YOUR_OWN = "This is your own account. To change your password, use Change passwo
 DELETED = "That account has been deleted, so there is nothing to change."
 NO_EMAIL = "This account has no email address, so nobody can sign in to it."
 CHANGED_SINCE = "The password has been changed since that page was opened"
-NOT_STORED = "The password was not changed, because a later change is already stored."
 STILL_TEMPORARY = "This account still has a temporary password"
 PASSWORD_CHANGED = (
     "The stored password of someone who would gain this changed after you were shown the "
@@ -243,26 +242,15 @@ class SignInsEndTests(StaffTestCase):
             ],
         )
 
-    def test_it_is_not_reported_as_done_when_a_later_change_is_stored(self):
-        for part, value in (
-            ("password", stored(self.bea)["password"] + "x"),
-            ("sign_in_stamp", "made later"),
-        ):
-            with self.subTest(part):
-                ahead = timezone.now() + datetime.timedelta(seconds=20)
-                save(Update(self.bea, {part: value}), by=SYSTEM, made_at=ahead)
-                before = stored(self.bea)
-                response = self.reset(self.bea)
-                self.assertContains(response, NOT_STORED)
-                self.assertNotRegex(response.content.decode(), SHAPE)
-                self.assertEqual(stored(self.bea), before)
-                with self.assertRaisesMessage(Refusal, NOT_STORED):
-                    temporary.set_temporary_password(self.bea, by=self.by_ada())
-                self.assertEqual(stored(self.bea), before)
-                # The object is left as the database has it.
-                self.assertEqual(self.bea.password, before["password"])
-                self.assertEqual(self.bea.sign_in_stamp, before["sign_in_stamp"])
-
+    def test_it_takes_effect_over_a_change_dated_days_ahead(self):
+        with mock.patch.object(
+            timezone, "now", return_value=timezone.now() + datetime.timedelta(days=3)
+        ):  # as when the clock was wrong
+            save(Update(self.bea, {"sign_in_stamp": "made then"}), by=SYSTEM)
+        response = self.reset(self.bea)
+        password = shown_password(response)
+        self.assertTrue(signs_in(BEA, password))
+        self.assertNotEqual(stored(self.bea)["sign_in_stamp"], "made then")
 
 class PowerfulAccountTests(StaffTestCase):
     """Who may set one for an account that could do more than the one setting it."""

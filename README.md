@@ -91,10 +91,11 @@ Check each email address as you type it: the wizard can't change it. If one is w
 one (raising the maximum first if you are at it), and once the site is open take root from the wrong
 one, in root mode.
 
-**If the server's clock was wrong** while you were setting up, correct it and run `start_setup`
-again. Accounts are different: one made while the clock was ahead can't have its password changed
-until that time comes round. Add another root holder in its place (raising the maximum first if you
-are at it), or, on a site that isn't open yet, delete the `data` folder and start again.
+**If the server's clock was wrong**, correct it, and if you are still setting up, run `start_setup`
+again for a new code. What was saved while the clock was wrong can still be changed once it is
+right: passwords can be changed, access given meanwhile can be taken away, and accounts can be
+deleted. A change to something that is dated ahead is recorded just after that date, so the history
+can show a later date than the day it was really made.
 
 **Writing the answers in advance.** Copy [docs/setup-file.example.toml](docs/setup-file.example.toml)
 to somewhere outside this folder, as it will hold people's names and email addresses, edit it, and
