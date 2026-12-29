@@ -223,17 +223,29 @@ def _remove(grants, by):
     save(*(Update(grant, removal) for grant in grants), by=by, made_at=when)
 
 
+def _tags_from(grants) -> dict[uuid.UUID, frozenset[str]]:
+    """What each person has now from these grants, in one query."""
+    tags = {}
+    grants = grants.filter(person__deleted=False, removed_at=None)
+    for grant in grants.select_related("role"):
+        held = tags.setdefault(grant.person_id, set())
+        if grant.role is None:
+            held.add(grant.tag)
+        elif not grant.role.deleted:
+            held.update(grant.role.tags)
+    return {person_id: frozenset(held) for person_id, held in tags.items()}
+
+
 def tags_of(person_id) -> frozenset[str]:
     """The tags a person has now: their own, and those of their Roles."""
     _check_person_id(person_id)
-    grants = Grant.objects.filter(person_id=person_id, person__deleted=False, removed_at=None)
-    tags = set()
-    for grant in grants.select_related("role"):
-        if grant.role is None:
-            tags.add(grant.tag)
-        elif not grant.role.deleted:
-            tags.update(grant.role.tags)
-    return frozenset(tags)
+    found = _tags_from(Grant.objects.filter(person_id=person_id))
+    return found.get(person_id, frozenset())
+
+
+def tags_by_person() -> dict[uuid.UUID, frozenset[str]]:
+    """What `tags_of` would say for everyone. Someone with no grant in force is left out."""
+    return _tags_from(Grant.objects.all())
 
 
 def tags_at(person_id, moment: datetime.datetime) -> frozenset[str]:

@@ -1,0 +1,6 @@
+{% if role_now.deleted %}
+  <p>This Role has been deleted{% if role_now.name %} (it shipped as “{{ role_now.name }}”){% endif %}.</p>
+{% else %}
+  <p>Name: {{ role_now.name }}</p>
+  {% if role_now.tags %}{% include "_tags.html" with tags=role_now.tags %}{% else %}<p>No tags.</p>{% endif %}
+{% endif %}

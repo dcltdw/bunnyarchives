@@ -1,5 +1,12 @@
 from django.urls import path
 
+from people.views.access import (
+    access_list,
+    give_access,
+    person_access,
+    remove_access,
+    take_away_access,
+)
 from people.views.password import change_password
 from people.views.root_mode import enter as enter_root_mode
 from people.views.root_mode import leave as leave_root_mode
@@ -8,6 +15,15 @@ from people.views.sign_in import sign_in, sign_out
 from people.views.sign_up import sign_up
 
 urlpatterns = [
+    path("access/", access_list, name="access_list"),
+    path("access/<uuid:person_id>/", person_access, name="person_access"),
+    path("access/<uuid:person_id>/give/", give_access, name="give_access"),
+    path(
+        "access/<uuid:person_id>/take-away/<uuid:grant_id>/",
+        take_away_access,
+        name="take_away_access",
+    ),
+    path("access/<uuid:person_id>/remove-all/", remove_access, name="remove_access"),
     path("sign-in/", sign_in, name="sign_in"),
     path("sign-out/", sign_out, name="sign_out"),
     path("sign-up/", sign_up, name="sign_up"),

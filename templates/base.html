@@ -24,6 +24,10 @@
       {% if not request.code_due %}
         <a href="{% url 'awaiting_list' %}">My edits awaiting merge</a>
         <a href="{% url 'change_password' %}">Change password</a>
+        {% if request.viewer.root_mode or "TagAdmin" in request.viewer.active %}
+          <a href="{% url 'role_list' %}">Roles</a>
+          <a href="{% url 'access_list' %}">People's access</a>
+        {% endif %}
         {% if request.viewer.root_mode or "RootLogReader" in request.viewer.active %}
           <a href="{% url 'root_log' %}">Root log</a>
         {% endif %}

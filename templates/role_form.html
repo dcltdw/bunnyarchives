@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+
+{% block title %}{% if role %}Change a Role{% else %}Add a Role{% endif %} – bunnyarchives{% endblock %}
+
+{% block content %}
+  <h1>{% if role %}Change the Role “{{ role.name }}”{% else %}Add a Role{% endif %}</h1>
+  <p><a href="{% url 'role_list' %}">All Roles</a></p>
+  {% if errors %}
+    <ul class="errorlist" role="alert">
+      {% for error in errors %}<li>{{ error }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+  <p>You will be shown who gains and loses access before anything is saved.</p>
+  <form method="post" action="{% if role %}{% url 'edit_role' role.pk %}{% else %}{% url 'new_role' %}{% endif %}">
+    {% csrf_token %}
+    {% if role %}<input type="hidden" name="state" value="{{ state }}">{% endif %}
+    <div class="field">
+      <label for="name">Name</label>
+      <input type="text" id="name" name="name" value="{{ name }}" autocomplete="off">
+    </div>
+    <fieldset>
+      <legend>Tags</legend>
+      {% for tag in tags %}
+        <label class="check"><input type="checkbox" name="tags" value="{{ tag.name }}"{% if tag.name in chosen %} checked{% endif %}> <span><strong>{{ tag.name }}</strong>: {{ tag.gates }}</span></label>
+      {% endfor %}
+    </fieldset>
+    <p><button type="submit">Check the change</button></p>
+  </form>
+  {% if role %}
+    {% if role.default_key %}
+      <h2>Put back</h2>
+      <p>This Role came with bunnyarchives as “{{ role.default_key }}”. Putting it back gives it that name and its own tags again.</p>
+      <form method="post" action="{% url 'put_back_role' role.pk %}">
+        {% csrf_token %}
+        <p><button type="submit">Put back as it shipped</button></p>
+      </form>
+    {% endif %}
+    <h2>Delete</h2>
+    <p>Its holders lose whatever only this Role gives them.</p>
+    <form method="post" action="{% url 'delete_role' role.pk %}">
+      {% csrf_token %}
+      <p><button type="submit">Delete this Role</button></p>
+    </form>
+  {% endif %}
+{% endblock %}

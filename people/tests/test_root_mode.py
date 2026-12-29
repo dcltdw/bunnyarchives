@@ -491,13 +491,17 @@ class LookTests(RootModeTestCase):
 
     def pages(self, client):
         """Every page of the site that shows one to this browser: {route name: its HTML}."""
-        item = AwaitingMerge.objects.get()
+        ids = {
+            "item_id": AwaitingMerge.objects.get().pk,
+            "role_id": Role.objects.get().pk,
+            "person_id": self.ada.pk,
+            "grant_id": self.grants[0].pk,
+        }
         shown = {}
         for route in self.routes(get_resolver("bunnyarchives.urls").url_patterns):
-            arguments = {name: item.pk for name in route.pattern.converters}
             path = "/" + str(route.pattern)
-            for name, value in arguments.items():
-                path = path.replace(f"<uuid:{name}>", str(value))
+            for name in route.pattern.converters:
+                path = path.replace(f"<uuid:{name}>", str(ids[name]))
             html = client.get(path).content.decode()
             if "<html" in html:
                 shown[route.name] = html
@@ -518,6 +522,11 @@ class LookTests(RootModeTestCase):
             "awaiting_list",
             "awaiting_item",
             "root_log",
+            "role_list",
+            "new_role",
+            "edit_role",
+            "access_list",
+            "person_access",
         }
 
         client = self.signed_in()
