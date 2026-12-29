@@ -213,7 +213,8 @@ The top of each page then links to **Policies** and **Server settings**.
 - **Root tag count min/max** has to suit whoever holds root now, so with nobody or one person holding
   it you can't change the limits. Give root to two people first (see Root mode).
 - **Server settings** are the site's name and the time zone that pages show times in. Passwords and
-  keys never go there.
+  keys never go there. The zones offered come from the machine's time zone data (`tzdata` on Linux;
+  macOS has it). A machine without it offers only UTC.
 - If someone else changes the same setting while you have its form open, yours is kept under
   **My edits awaiting merge** and theirs stays.
 
@@ -230,9 +231,16 @@ This clears what is past its time, and says how many of each:
   tags, Roles and policies, and accounts deleted or restored;
 - sign-ins that have run out, and old counts of wrong tries and used codes.
 
-It never touches the root log. **What it clears can't be got back.** A real server will run it once
-a day; setting that up isn't written yet. To try it, turn audit logging off, change a Role's name,
-and run it.
+It never touches the root log. **What it clears can't be got back**, so it is wary of the clock:
+
+- a log line goes for its age only if it, and every line written before it, is older than the
+  period, and never if it is dated before 2026;
+- if every line is older than the period, or the last one is dated more than a day ahead of the
+  clock, nothing goes for age and the command says so. Check the machine's date.
+
+This is only a partial guard, so keep the clock right. It deletes a little at a time, so the site
+stays usable while it runs. A real server will run it once a day; setting that up isn't written
+yet. To try it, turn audit logging off, change a Role's name, and run it.
 
 ### Settings
 

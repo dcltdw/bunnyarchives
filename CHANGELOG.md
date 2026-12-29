@@ -166,13 +166,18 @@ starts a fresh one.
   a real site: sign-up still shows who has an account, and addresses aren't
   confirmed.
 - Server settings, for holders of `OpsAdmin` and for root mode: the site's name,
-  shown on every page, and the time zone that pages show times in.
+  shown on every page, and the time zone that pages show times in. Times say which
+  zone they are in, in the hour the clocks go back too. The zones offered are those
+  the machine knows, and UTC.
 - `manage.py tidy`. It deletes change log lines older than the retention period,
   and those written while audit logging was off unless they are always logged.
   Lines written while it was on are kept for the whole period. It also clears
-  run-out sign-ins and old sign-in counts, and never touches the root log. Nothing
-  runs it by itself yet. Deleting, restoring and purging an account are now always
-  logged. An existing development database needs `manage.py migrate`.
+  run-out sign-ins and old sign-in counts, and never touches the root log. A line
+  goes for its age only if every line written before it is that old too, and none
+  does while the machine's clock looks wrong, so one wrong clock doesn't cost the
+  history. It works a batch at a time. Nothing runs it by itself yet. Deleting,
+  restoring and purging an account are now always logged. An existing development
+  database needs `manage.py migrate`.
 
 ### Changed
 
