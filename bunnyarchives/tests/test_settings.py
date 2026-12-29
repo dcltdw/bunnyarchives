@@ -82,6 +82,14 @@ class SettingsTests(SimpleTestCase):
         # Without debugging, any address may be served.
         self.output("", BUNNY_HOSTS="example.org,*")
 
+    def test_a_port_in_the_hosts_is_said_to_be_the_trouble(self):
+        for host in ("localhost:8000", "192.168.1.23:8000", "[::1]:8000"):
+            with self.subTest(host):
+                told = self.refusal(BUNNY_DEBUG="1", BUNNY_HOSTS=f"localhost,{host}")
+                self.assertIn("Leave the port out", told)
+                self.assertIn(repr(host), told)
+                self.assertNotIn("public web address", told)
+
     def test_debugging_from_a_phone_on_the_home_network(self):
         code = "print(settings.DEBUG, settings.ALLOWED_HOSTS)"
         self.assertEqual(
@@ -156,6 +164,8 @@ class LocalHostTests(SimpleTestCase):
             "[fe80::1]",
             "fd12:3456::1",
             "[fd12:3456::1]",
+            "fc00::1",
+            "172.31.255.255",
         ):
             with self.subTest(host):
                 self.assertTrue(is_local(host))
@@ -181,6 +191,14 @@ class LocalHostTests(SimpleTestCase):
             "[::1",
             "192.168.1.23:8000",
             "",
+            # Python calls these private, but none is a home network's.
+            "[2002:808:808::1]",  # 6to4 of 8.8.8.8
+            "2001:db8::1",
+            "0.0.0.0",
+            "192.0.2.1",
+            "198.18.0.1",
+            "240.0.0.1",
+            "100.64.0.1",
         ):
             with self.subTest(host):
                 self.assertFalse(is_local(host))

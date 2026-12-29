@@ -6,6 +6,27 @@ import re
 # A machine's own name on a network, with no dots. A number alone is not one.
 _ONE_WORD = re.compile(r"(?=[a-z0-9-]*[a-z])[a-z0-9-]+")
 _LOCAL_ENDINGS = (".localhost", ".local")  # no public name ends like this
+# This computer, and home and office networks. Listed here, as what Python calls private
+# takes in more, such as 6to4 addresses that stand for public ones.
+_LOCAL_NETWORKS = tuple(
+    ipaddress.ip_network(network)
+    for network in (
+        "127.0.0.0/8",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "169.254.0.0/16",
+        "::1/128",
+        "fc00::/7",
+        "fe80::/10",
+    )
+)
+_WITH_PORT = re.compile(r"(\[[^\]]*\]|[^:\[\]]+):[0-9]+")
+
+
+def has_port(host: str) -> bool:
+    """Whether an entry of BUNNY_HOSTS ends in a port, which it must not."""
+    return _WITH_PORT.fullmatch(host) is not None
 
 
 def is_local(host: str) -> bool:
@@ -23,7 +44,7 @@ def is_local(host: str) -> bool:
     except ValueError:
         pass
     else:
-        return address.is_loopback or address.is_private or address.is_link_local
+        return any(address in network for network in _LOCAL_NETWORKS)
     host = host.removesuffix(".")
     if host == "localhost" or host.endswith(_LOCAL_ENDINGS):
         return True

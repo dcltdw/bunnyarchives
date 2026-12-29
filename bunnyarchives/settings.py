@@ -21,7 +21,7 @@ from django.utils.csp import CSP
 from django.utils.functional import SimpleLazyObject
 from django.utils.log import DEFAULT_LOGGING
 
-from bunnyarchives.hosts import is_local
+from bunnyarchives.hosts import has_port, is_local
 from bunnyarchives.keys import get_key
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -38,6 +38,11 @@ DEBUG = _SWITCH[_debug]
 
 _hosts = os.environ.get("BUNNY_HOSTS") or "localhost,127.0.0.1,[::1]"
 ALLOWED_HOSTS = [host.strip() for host in _hosts.split(",") if host.strip()]
+if DEBUG and (_ported := [host for host in ALLOWED_HOSTS if has_port(host)]):
+    raise ImproperlyConfigured(
+        f"BUNNY_HOSTS has a port in {', '.join(map(repr, _ported))}. Leave the port out: give "
+        "only the name or number, such as localhost or 192.168.1.23."
+    )
 if DEBUG and (_public := [host for host in ALLOWED_HOSTS if not is_local(host)]):
     raise ImproperlyConfigured(
         f"BUNNY_DEBUG is on, but BUNNY_HOSTS has a public web address: "
