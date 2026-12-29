@@ -183,18 +183,24 @@ class RetentionTests(BunnyTestCase):
 class StillWorksTests(BunnyTestCase):
     """Everything that reads the change log, or what is worked out from it, after tidy."""
 
+    logging = False  # P12
+
+    def set_logging(self):
+        if not self.logging:
+            logging_off()
+
     def clear_all(self):
         """What tidy leaves once every line is older than the retention period."""
         tidy.run(before(timezone.now(), years=-10))
         self.assertEqual(Change.objects.count(), 0)
 
     def both_ways(self):
-        """Run a subtest with P12 off, then one after the retention period."""
-        yield "logging off", tidy.run
+        """Run a subtest after tidy now, then one after the retention period."""
+        yield "tidy now", tidy.run
         yield "retention", self.clear_all
 
     def test_versions_survive_tidy(self):
-        logging_off()
+        self.set_logging()
         record, _ = note()
         seen = versions(record)
         save(Update(record, {"title": "B"}, seen), by=ada)
@@ -207,7 +213,7 @@ class StillWorksTests(BunnyTestCase):
                     save(Update(record, {"title": "C"}, seen), by=ada)
 
     def test_late_changes_are_still_late(self):
-        logging_off()
+        self.set_logging()
         earlier = timezone.now() - datetime.timedelta(hours=1)
         record, _ = note()
         save(Update(record, {"status": "started"}), by=ada)
@@ -245,8 +251,8 @@ class StillWorksTests(BunnyTestCase):
         expected = [{"CheckIn"}, {"LetterReader"}, set(), {"LetterReader"}]
         return person, moments, expected
 
-    def test_tags_at_a_past_moment_with_logging_off(self):
-        logging_off()
+    def test_tags_at_a_past_moment(self):
+        self.set_logging()
         person, moments, expected = self.history()
         tidy.run()
         self.assertEqual([tags_at(person.pk, moment) for moment in moments], expected)
@@ -265,7 +271,7 @@ class StillWorksTests(BunnyTestCase):
                         self.assertEqual(tags_at(person.pk, moment), tags, moment)
 
     def test_refused_edits_can_still_be_seen_and_settled(self):
-        logging_off()
+        self.set_logging()
         record, _ = note()
         seen = versions(record)
         save(Update(record, {"title": "B"}, seen), by=ada)
@@ -280,7 +286,7 @@ class StillWorksTests(BunnyTestCase):
         self.assertTrue(AwaitingMerge.objects.get().settled)
 
     def test_the_access_warning_goes_by_the_same_things(self):
-        logging_off()
+        self.set_logging()
         person = make_person()
         give(person.pk, tag="Staff", by=ada)
 
@@ -296,7 +302,7 @@ class StillWorksTests(BunnyTestCase):
                 self.assertTrue(records_stand(then))
 
     def test_root_mode_still_knows_whether_root_was_taken_away(self):
-        logging_off()
+        self.set_logging()
         people = [make_person() for _ in range(3)]
         grants = [give(each.pk, tag="root", by=SYSTEM) for each in people]
         save(Delete(grants[0]), by=SYSTEM)
@@ -309,12 +315,18 @@ class StillWorksTests(BunnyTestCase):
         self.assertEqual(tags_of(people[0].pk), frozenset())
 
     def test_the_root_log_is_never_touched(self):
-        logging_off()
+        self.set_logging()
         record, _ = note()
         save(Update(record, {"status": "done"}), by=root_mode)
         log = root_log()
         self.clear_all()
         self.assertEqual(root_log(), log)
+
+
+class StillWorksWithLoggingOnTests(StillWorksTests):
+    """The same, with P12 on: only the retention period takes lines away."""
+
+    logging = True
 
 
 class DoorTests(BunnyTestCase):
