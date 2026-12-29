@@ -244,8 +244,9 @@ class NothingElseTests(SecondStepTestCase):
         item = AwaitingMerge.objects.get()
         for route in get_resolver("bunnyarchives.urls").url_patterns:
             for pattern in getattr(route, "url_patterns", [route]):
-                arguments = [item.pk] if "item_id" in str(pattern.pattern) else []
-                yield pattern.name, reverse(pattern.name, args=arguments)
+                # Any ID will do: a code is asked for before anything is looked up.
+                arguments = {name: item.pk for name in pattern.pattern.converters}
+                yield pattern.name, reverse(pattern.name, kwargs=arguments)
 
     def kept_edit(self):
         """An edit of Ada's that is waiting to be settled."""

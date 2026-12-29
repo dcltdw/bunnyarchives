@@ -79,6 +79,40 @@ input {
   margin-bottom: 1rem;
 }
 
+select {
+  font: inherit;
+  max-width: 100%;
+  padding: 0.25rem;
+}
+
+/* A box and its words, with the words wrapping beside it. */
+.check {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.check input {
+  width: auto;
+}
+
+.item {
+  border-top: 1px solid;
+}
+
+/* The word "Loses" and the frame say it is a loss. The colour only helps. */
+.loses {
+  border: 4px double;
+  padding: 0 0.5rem;
+  background: rgb(220 0 0 / 0.15);
+}
+
+.saved {
+  border: 2px solid;
+  padding: 0.5rem;
+  font-weight: bold;
+}
+
 .errorlist {
   border: 2px solid;
   padding: 0.5rem 0.5rem 0.5rem 2rem;

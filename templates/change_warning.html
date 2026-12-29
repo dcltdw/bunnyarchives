@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+
+{% block title %}Check before saving – bunnyarchives{% endblock %}
+
+{% block content %}
+  <h1>Check before saving</h1>
+  {% if why %}<p class="error" role="alert">{{ why }} Here is how things stand now.</p>{% endif %}
+  <p>Nothing has been saved yet. You asked to:</p>
+  <h2>{{ headline }}</h2>
+  {% if overwrites %}<p><strong>Someone else changed this Role's {{ overwrites }} since you filled in the form. Saving puts what you chose in place of theirs.</strong></p>{% endif %}
+  {% if renamed is not None %}<p>Its name becomes “{{ renamed }}”.</p>{% endif %}
+  {% if added %}<p>Tags added to the Role:</p>{% include "_tags.html" with tags=added %}{% endif %}
+  {% if removed %}<p>Tags taken out of the Role:</p>{% include "_tags.html" with tags=removed %}{% endif %}
+  {% if tag %}<p>The tag:</p><ul><li><strong>{{ tag.name }}</strong>: {{ tag.gates }}</li></ul>{% endif %}
+  {% if taken %}
+    <p>This takes away:</p>
+    <ul>{% for each in taken %}<li>{{ each }}</li>{% endfor %}</ul>
+    <p>Root is not affected.</p>
+  {% endif %}
+
+  {% if role_now %}
+    <h2>The Role as it is now</h2>
+    {% include "_role_now.html" %}
+  {% endif %}
+
+  <h2>Who gains or loses access</h2>
+  {% if losing == 1 %}<p><strong>1 person would lose access.</strong></p>{% elif losing %}<p><strong>{{ losing }} people would lose access.</strong></p>{% endif %}
+  {% for person in people %}
+    <section class="item">
+      <h3>{{ person.label }}{% if person.you %} (you){% endif %}</h3>
+      {% if person.lost %}
+        <div class="loses">
+          <p><strong>Loses:</strong></p>
+          {% include "_tags.html" with tags=person.lost %}
+        </div>
+      {% endif %}
+      {% if person.gained %}
+        <p><strong>Gains:</strong></p>
+        {% include "_tags.html" with tags=person.gained %}
+      {% endif %}
+    </section>
+  {% empty %}
+    <p>No one gains or loses a tag.</p>
+  {% endfor %}
+
+  <form method="post" action="{{ request.path }}" data-read-first>
+    {% csrf_token %}
+    <input type="hidden" name="confirmation" value="{{ token }}">
+    <p><button type="submit">Save this change</button> <a href="{{ back }}">Cancel</a></p>
+  </form>
+{% endblock %}

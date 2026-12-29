@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+
+{% block title %}Access for {{ person.name|default:"No name" }} – bunnyarchives{% endblock %}
+
+{% block content %}
+  <h1>Access for <bdi>{{ person.name|default:"No name" }}</bdi></h1>
+  <p>{% if person.email %}<bdi>{{ person.email }}</bdi>{% else %}No email, account ending {{ ending }}{% endif %}{% if person.pk == request.viewer.person_id %} (you){% endif %}</p>
+  <p><a href="{% url 'access_list' %}">Everyone</a></p>
+  {% if saved %}<p class="saved" role="status">The change was saved.</p>{% endif %}
+  <p>You will be shown who gains and loses access before anything is saved.</p>
+
+  <h2>Roles held</h2>
+  {% for grant, role in roles %}
+    <section class="item">
+      {% if role.deleted %}
+        <h3>A deleted Role{% if role.name %} (it shipped as “{{ role.name }}”){% endif %}</h3>
+        <p>It gives nothing now. If it is put back, they get its tags again.</p>
+      {% else %}
+        <h3>{{ role.name }}</h3>
+        {% if role.tags %}{% include "_tags.html" with tags=role.tags %}{% else %}<p>No tags.</p>{% endif %}
+      {% endif %}
+      <form method="post" action="{% url 'take_away_access' person.pk grant.pk %}">
+        {% csrf_token %}
+        <p><button type="submit">Take away {% if role.deleted %}this deleted Role{% else %}{{ role.name }}{% endif %}</button></p>
+      </form>
+    </section>
+  {% empty %}
+    <p>No Roles.</p>
+  {% endfor %}
+
+  <h2>Single tags held</h2>
+  {% for grant, tag in singles %}
+    <section class="item">
+      <p><strong>{{ tag.name }}</strong>: {{ tag.gates }}</p>
+      {% if tag.name != "root" or request.viewer.root_mode %}
+        <form method="post" action="{% url 'take_away_access' person.pk grant.pk %}">
+          {% csrf_token %}
+          <p><button type="submit">Take away {{ tag.name }}</button></p>
+        </form>
+      {% endif %}
+    </section>
+  {% empty %}
+    <p>No single tags.</p>
+  {% endfor %}
+  {% if not request.viewer.root_mode %}
+    <p>To give or take away root, switch to root mode.</p>
+  {% endif %}
+
+  <h2>Tags in force now</h2>
+  <p>From their Roles and single tags together.</p>
+  {% if now %}{% include "_tags.html" with tags=now %}{% else %}<p>None.</p>{% endif %}
+
+  <h2>Give</h2>
+  {% if give_roles %}
+    <form method="post" action="{% url 'give_access' person.pk %}">
+      {% csrf_token %}
+      <div class="field">
+        <label for="role">A Role</label>
+        <select id="role" name="role">
+          <option value="">Choose a Role</option>
+          {% for role in give_roles %}<option value="{{ role.pk }}">{{ role.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <p><button type="submit">Give this Role</button></p>
+    </form>
+  {% else %}
+    <p>There is no other Role to give.</p>
+  {% endif %}
+  <form method="post" action="{% url 'give_access' person.pk %}">
+    {% csrf_token %}
+    <div class="field">
+      <label for="tag">A single tag</label>
+      <select id="tag" name="tag">
+        <option value="">Choose a tag</option>
+        {% for tag in give_tags %}<option value="{{ tag.name }}">{{ tag.name }}: {{ tag.gates }}</option>{% endfor %}
+      </select>
+    </div>
+    <p><button type="submit">Give this tag</button></p>
+  </form>
+
+  {% if anything_to_remove %}
+    <h2>Remove all staff access</h2>
+    <p>Takes away every Role and every single tag, except root.</p>
+    <form method="post" action="{% url 'remove_access' person.pk %}">
+      {% csrf_token %}
+      <p><button type="submit">Remove all staff access</button></p>
+    </form>
+  {% endif %}
+{% endblock %}

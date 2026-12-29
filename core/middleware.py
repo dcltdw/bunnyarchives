@@ -82,6 +82,11 @@ class Permissions:
         return None
 
 
+def viewer_now(request) -> Viewer:
+    """Who is asking, looked up afresh: for a page that has just changed who may do what."""
+    return _viewer(request)
+
+
 def _viewer(request) -> Viewer:
     """Who is asking, with the tags they have now."""
     user = request.user

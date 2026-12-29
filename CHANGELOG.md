@@ -125,6 +125,23 @@ starts a fresh one.
   `RootLogReader` tag or in root mode, 50 entries at a time. Someone else's edit
   awaiting merge, seen in root mode, is no longer called yours. An existing
   development database needs `manage.py migrate`.
+- Screens for Roles and for people's access, for holders of `TagAdmin` and for
+  root mode. Roles can be added, changed, deleted and, for the nine that ship,
+  put back as they were. A person can be given Roles and single tags, have them
+  taken away, and have all staff access removed at once. Root is offered only in
+  root mode. Every change first shows who gains and who loses which tags, with
+  losses marked in words, and is saved only when confirmed, within 10 minutes and
+  only if no Role or grant has changed since. A Role form sent after someone else
+  changed the same part is kept as *Awaiting Merge*, and its comparison now shows
+  what the Role holds. A confirmation makes its change once, and pressed again
+  says that it was saved. Someone who takes these screens away from themselves is
+  told that the change was saved.
+- A second send of the same form within a few seconds, as from a double click,
+  is ignored on every page, by the one script of our own that the site loads. A
+  double click on **Switch to root mode** or on **Continue** after a code no
+  longer signs you out. On a warning about access, the script also ignores the
+  button for the first second, so that the second click of a double click can't
+  save what has not been read. Forms work without it.
 
 ### Changed
 

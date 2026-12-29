@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+
+{% block title %}Roles – bunnyarchives{% endblock %}
+
+{% block content %}
+  <h1>Roles</h1>
+  {% if saved %}<p class="saved" role="status">The change was saved.</p>{% endif %}
+  <p>A Role is a named set of tags. Changing one changes what everyone who holds it can do.</p>
+  <p><a href="{% url 'new_role' %}">Add a Role</a></p>
+  {% for role, tags in roles %}
+    <section class="item">
+      <h2>{{ role.name }}</h2>
+      <p><a href="{% url 'edit_role' role.pk %}">Change or delete {{ role.name }}</a>{% if role.default_key %} (came with bunnyarchives){% endif %}</p>
+      {% if tags %}{% include "_tags.html" %}{% else %}<p>No tags.</p>{% endif %}
+    </section>
+  {% empty %}
+    <p>There are no Roles.</p>
+  {% endfor %}
+  {% if deleted_defaults %}
+    <h2>Deleted Roles that came with bunnyarchives</h2>
+    <ul>
+      {% for role in deleted_defaults %}
+        <li>
+          <form method="post" action="{% url 'put_back_role' role.pk %}">
+            {% csrf_token %}
+            <p>{{ role.default_key }} <button type="submit">Put back {{ role.default_key }}</button></p>
+          </form>
+        </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+{% endblock %}

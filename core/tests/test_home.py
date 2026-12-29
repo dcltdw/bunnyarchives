@@ -2,10 +2,14 @@ import re
 import warnings
 
 from asgiref.testing import ApplicationCommunicator
+from django.conf import settings
 from django.test import SimpleTestCase
 
 from bunnyarchives.asgi import application
 from core.testing import BunnyTestCase
+
+# The one script, of our own: see static/submit-once.js.
+SCRIPT = '<script src="/static/submit-once.js"></script>'
 
 
 class HomePageTests(BunnyTestCase):
@@ -34,10 +38,34 @@ class HomePageTests(BunnyTestCase):
         self.assertIn("/static/site.css", links)
         for link in links:
             self.assertRegex(link, r"^(data:|/(?!/))")
+        # Only our own script, from our own address, and before any form it is to watch.
+        self.assertEqual(re.findall(r"<script\b.*?</script>", html, re.DOTALL), [SCRIPT])
+        self.assertEqual(html.count("<script"), 1)
+        self.assertLess(html.index(SCRIPT), html.index("<body"))
         # The policy above would block these, with an error in the browser's console.
-        self.assertNotIn("<script", html)
+        self.assertNotRegex(html, r"\son[a-z]+\s*=")
         self.assertNotIn("<style", html)
         self.assertNotIn("style=", html)
+
+    def test_no_template_has_a_script_or_a_handler_of_its_own(self):
+        for path in sorted((settings.BASE_DIR / "templates").glob("**/*.html")):
+            with self.subTest(path.name):
+                text = path.read_text()
+                self.assertEqual(text.count("<script"), 1 if path.name == "base.html" else 0)
+                self.assertNotRegex(text, r"\son[a-z]+\s*=")
+                if "<form" in text and path.name != "base.html":
+                    self.assertIn('{% extends "base.html" %}', text)  # which loads the script
+
+
+class ScriptTests(SimpleTestCase):
+    def test_it_is_served_and_loads_nothing_else(self):
+        response = self.client.get("/static/submit-once.js")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], 'text/javascript; charset="utf-8"')
+        self.assertEqual(response["X-Content-Type-Options"], "nosniff")
+        body = b"".join(response) if response.streaming else response.content
+        for elsewhere in (b"http:", b"https:", b"import", b"fetch(", b"eval("):
+            self.assertNotIn(elsewhere, body)
 
 
 class StylesheetTests(SimpleTestCase):

@@ -8,8 +8,8 @@ Repo created at: 2026-08-20T20:04:31Z
 ## Run it on your own computer
 
 So far there is only a front page, signing in (with a code from an authenticator app for those who
-need one), changing your password, root mode and its log, and a list of your edits awaiting merge,
-which stays empty until there are pages that edit things. You need a Mac or Linux
+need one), changing your password, screens for Roles and for who holds which Roles and tags, root
+mode and its log, and a list of your edits awaiting merge. You need a Mac or Linux
 computer with Python 3.15, and these commands typed in a terminal, in this folder.
 
 1. Install the packages it needs, kept apart from the rest of your computer:
@@ -67,15 +67,15 @@ password you type when changing it counts too, and so do wrong codes.
 ### A code from an authenticator app
 
 Holders of root, `TagAdmin` or `MedicalReader` also enter a six-digit code each time they sign in.
-To try it, you need an authenticator app, such as on your phone. There is no page for giving tags
-yet, so give your account one like this:
+To try it, you need an authenticator app, such as on your phone. The screens for giving tags need
+`TagAdmin`, so give your first account that one from the terminal:
 
 ```sh
 python manage.py shell -c "
 from core.grants import give
 from core.save import SYSTEM
 from people.models import Person
-give(Person.objects.get(email='ada@example.org').pk, tag='MedicalReader', by=SYSTEM)
+give(Person.objects.get(email='ada@example.org').pk, tag='TagAdmin', by=SYSTEM)
 "
 ```
 
@@ -98,6 +98,31 @@ Ten wrong codes for one account within 15 minutes, from any addresses, stop furt
 while. A key file made by `bunnyarchives.keys make` already has the key that protects the app's
 secret.
 
+### Roles and who holds them
+
+With `TagAdmin` (above), and once you have entered a code, the top of each page links to
+**Roles** and **People's access**. The setup wizard that adds the Roles bunnyarchives ships with
+isn't written yet, so add them like this:
+
+```sh
+python manage.py shell -c "
+from core.roles import install_default_roles
+from core.save import SYSTEM
+install_default_roles(SYSTEM)
+"
+```
+
+Make a second account with `dev_person` to have someone to give them to. Every change first shows
+who would gain and who would lose which tags, and is saved only when you press **Save this
+change**. That button works for 10 minutes, and if anything about Roles or who holds them changes
+meanwhile, you are shown the warning again instead. With JavaScript on, it does nothing for the
+first second, so that a double click can't save a change before its warning is read. Once it has
+made its change, pressing it again only says that the change was saved. If someone else changes
+the same part of a Role while you have its form open, yours is kept under **My edits awaiting
+merge** and theirs stays.
+
+Taking `TagAdmin` away from yourself takes these screens away too; give it back from the terminal.
+
 ### Root mode
 
 Holding root allows nothing until you switch to root mode. To try it, give your account the root
@@ -117,8 +142,10 @@ The only holder of root can't have it taken away again until someone else holds 
 Sign in and enter a code as above, follow **Switch to root mode** at the top of the page, and give
 your password again. Every page then has a banner saying so, with a button to leave. Root mode also
 ends when you sign out, after an hour in which you do nothing, or if the computer's clock is put
-back. Root mode expiring, or a double click on **Switch to root mode**, can sign you out
-completely: sign in again.
+back. Root mode expiring can sign you out completely: sign in again. So can a double click on
+**Switch to root mode** in a browser with JavaScript turned off.
+
+Root is given and taken away on a person's page under **People's access**, in root mode only.
 
 What is done in root mode is listed at <http://127.0.0.1:8000/root-log/>. The database refuses to
 change or delete those entries, so to empty the log on your own computer you have to start again

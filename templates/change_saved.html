@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+
+{% block title %}Saved – bunnyarchives{% endblock %}
+
+{% block content %}
+  <h1>Saved</h1>
+  <p class="saved" role="status">{{ message }}</p>
+  {% if gone %}
+    <p>These screens are no longer available to you.</p>
+    <p><a href="{% url 'home' %}">Home</a></p>
+  {% else %}
+    <p><a href="{{ on }}">Go on</a></p>
+  {% endif %}
+{% endblock %}
+
+{% block why %}
+  {% if gone %}
+    <details class="why">
+      <summary>Why can I see this?</summary>
+      <p>You made this change, which you were allowed to when you made it.</p>
+    </details>
+  {% else %}
+    {{ block.super }}
+  {% endif %}
+{% endblock %}
