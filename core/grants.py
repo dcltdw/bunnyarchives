@@ -11,12 +11,13 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 
-from core.models import Change, Grant, Role
+from core.models import Change, Grant, PartVersion, Role
 from core.save import (
-    MAX_CLOCK_AHEAD,
     Actor,
     Create,
+    Delete,
     Refusal,
+    Restore,
     Update,
     after_save,
     now_or_after,
@@ -45,7 +46,34 @@ def _grants_named(ops):
     return {grant.pk: grant for grant in Grant.all_objects.filter(pk__in=ids)}
 
 
-def _check_history(grant, was):
+def _need_root(by):
+    """Refuse unless in root mode, or the program itself: who may give and take away root."""
+    if not (by.root_mode or by.person_id is None):
+        raise Refusal("Root can only be given or taken away from root mode.")
+
+
+def _check_removal(grant, by):
+    """Refuse a removal, as this save records it, that isn't true of when it was made or by whom.
+
+    It may be saved late, with the `made_at` of when it was made, as a laptop's will be.
+    """
+    # In force or not: a removal says what someone held until it.
+    if grant.tag == "root":
+        _need_root(by)
+    if grant.removed_at < grant.created_at:
+        raise Refusal("Nothing can be taken away before it was given.")
+    recorded = PartVersion.objects.get(
+        record_kind=grant.kind, record_id=grant.pk, part="removed_at"
+    )
+    # save() has already refused a made_at in the future.
+    if (grant.removed_at, grant.removed_by) != (recorded.made_at, by.person_id):
+        raise Refusal(
+            "A removal is recorded under the name of whoever makes it, at the time they "
+            "make it."
+        )
+
+
+def _check_history(grant, was, by):
     """Refuse to make up, or alter, what someone held at a past moment: tags_at goes by it.
 
     `was` is the grant as it was stored before, or None if it is new.
@@ -63,16 +91,20 @@ def _check_history(grant, was):
     if was.removed_at is not None:
         if (grant.removed_at, grant.removed_by) != (was.removed_at, was.removed_by):
             raise Refusal("A removal can't be changed or undone: give it again instead.")
-    elif grant.removed_at is not None and grant.removed_at - timezone.now() > MAX_CLOCK_AHEAD:
-        # Until then it would count as taken away, and yet as held.
-        raise Refusal("Nothing can be taken away at a time in the future.")
+    elif grant.removed_at is not None:  # this save records the removal
+        _check_removal(grant, by)
 
 
 @after_save("grant", before=_grants_named)
 def _check_grants(ops, by, stood):
+    marked = {op.record.pk for op in ops if isinstance(op, (Delete, Restore))}
     for pk, grant in _grants_named(ops).items():
+        # A delete or restore says whether a grant counted from when it is dated, and that
+        # can be in the past.
+        if pk in marked and grant.tag == "root":
+            _need_root(by)
         was = stood.get(pk)
-        _check_history(grant, was)
+        _check_history(grant, was, by)
         if was:  # what it gives was checked when it was new, and hasn't changed
             continue
         if (grant.role_id is None) == (grant.tag == ""):
@@ -104,8 +136,8 @@ def _check_root(ops, by, stood):
     grants, holders = _grants_and_holders(_root_in_force())
     # Deleting an account takes no root grant away, so it needs no root mode.
     changed = grants != grants_before or holders - holders_before
-    if changed and not (by.root_mode or by.person_id is None):
-        raise Refusal("Root can only be given or taken away from root mode.")
+    if changed:
+        _need_root(by)
     fewest, most = root_limits()
     # Only an action that moves the count the wrong way: a new site starts with no holders.
     if len(holders) < min(fewest, len(holders_before)):
@@ -140,10 +172,21 @@ def give(person_id, *, role: Role | None = None, tag: str | None = None, by: Act
 
 
 def take_away(grant: Grant, by: Actor) -> None:
-    """Take a Role or tag away. The grant is kept, saying who did it and when."""
+    """Take a Role or tag away. The grant is kept, saying who did it and when.
+
+    There can be two grants in force for the same thing, such as when an old one is restored
+    after it was given again. They all go, as one action, or the person would still have it.
+    """
     with transaction.atomic():
-        if Grant.all_objects.get(pk=grant.pk).removed_at is None:
-            _remove([grant], by)
+        stored = Grant.all_objects.get(pk=grant.pk)
+        others = Grant.objects.filter(
+            person_id=stored.person_id, role_id=stored.role_id, tag=stored.tag, removed_at=None
+        ).exclude(pk=stored.pk)
+        grants = list(others.order_by("created_at", "pk"))
+        if stored.removed_at is None:  # even if deleted, so restoring it gives nothing back
+            grants.append(grant)
+        if grants:
+            _remove(grants, by)
 
 
 def remove_all_staff_access(person_id, by: Actor) -> None:
@@ -224,8 +267,8 @@ def _deleted_at(record, moment):
 
 def root_holder_ids() -> frozenset[uuid.UUID]:
     """The accounts that hold root and are not deleted."""
-    grants = Grant.objects.filter(tag="root", removed_at=None, person__deleted=False)
-    return frozenset(grants.values_list("person_id", flat=True))
+    _, holders = _grants_and_holders(_root_in_force())
+    return frozenset(holders)
 
 
 def root_limits() -> tuple[int, int]:

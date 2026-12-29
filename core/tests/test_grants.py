@@ -44,6 +44,12 @@ def stored(grant):
     return Grant.all_objects.get(pk=grant.pk)
 
 
+def removed(grant, by, when=None):
+    """A removal written directly, as take_away would write it: the operation and its time."""
+    when = when or timezone.now()
+    return Update(grant, {"removed_at": when, "removed_by": by.person_id}), when
+
+
 def everything():
     return (
         list(Grant.all_objects.order_by("pk").values()),
@@ -283,9 +289,77 @@ class GrantRuleTests(GrantTestCase):
 
     def test_nothing_is_taken_away_at_a_time_in_the_future(self):
         grant = give(self.person.pk, tag="Staff", by=ada)
-        later = timezone.now() + datetime.timedelta(minutes=5)
-        update = Update(grant, {"removed_at": later})
-        self.assert_refused("future", lambda: save(update, by=ada))
+        update, later = removed(grant, ada, timezone.now() + datetime.timedelta(minutes=5))
+        self.assert_refused("future", lambda: save(update, by=ada, made_at=later))
+        self.assert_refused("at the time", lambda: save(update, by=ada))
+
+    def test_a_removal_says_truthfully_when_it_was_made_and_by_whom(self):
+        with on(1):
+            grant = give(self.person.pk, tag="Staff", by=ada)
+        now = moment(6)
+        with on(6):
+            for values, made_at in (
+                ({"removed_at": moment(2), "removed_by": ada.person_id}, None),  # dated back
+                ({"removed_at": moment(2), "removed_by": ada.person_id}, moment(3)),
+                ({"removed_at": now, "removed_by": uuid.uuid4()}, now),  # in another's name
+                ({"removed_at": now, "removed_by": None}, now),  # as the program
+            ):
+                with self.subTest(values=values, made_at=made_at):
+                    update = Update(grant, values)
+                    self.assert_refused(
+                        "at the time", lambda: save(update, by=ada, made_at=made_at)
+                    )
+
+    def test_a_late_removal_dated_when_it_was_made_is_accepted(self):
+        with on(1):
+            grant = give(self.person.pk, tag="Staff", by=ada)
+        with on(6):
+            update, made_at = removed(grant, ada, moment(3))
+            done = save(update, by=ada, made_at=made_at)
+        self.assertEqual(done.superseded, ())
+        self.assertEqual(stored(grant).removed_at, moment(3))
+        self.assertEqual(tags_at(self.person.pk, moment(2)), {"Staff"})
+        self.assertEqual(tags_at(self.person.pk, moment(4)), frozenset())
+
+    def test_nothing_is_taken_away_before_it_was_given(self):
+        with on(3):
+            grant = give(self.person.pk, tag="Staff", by=ada)
+        with on(8):
+            long_ago = moment(1) - datetime.timedelta(days=400)
+            update = Update(grant, {"removed_at": long_ago})
+            self.assert_refused("before it was given", lambda: save(update, by=ada))
+            # Dated then, it is older than the grant, so it changes nothing.
+            update, made_at = removed(grant, ada, moment(1))
+            self.assertEqual(len(save(update, by=ada, made_at=made_at).superseded), 2)
+            self.assertIsNone(stored(grant).removed_at)
+            # Not even where a purge in the same action would let it through as not late.
+            purge = Purge(grant, ("removed_at", "removed_by"))
+            self.assert_refused(
+                "before it was given",
+                lambda: save(purge, update, by=ada, made_at=made_at),
+            )
+
+    def test_take_away_removes_every_grant_in_force_for_the_same_thing(self):
+        for what in ({"tag": "Staff"}, {"role": self.plot}):
+            with self.subTest(what):
+                one, two = (Grant(person_id=self.person.pk, **what) for _ in range(2))
+                save(Create(one), Create(two), by=ada)
+                other = give(self.person.pk, tag="CheckIn", by=ada)
+                take_away(one, ada)
+                self.assertEqual(tags_of(self.person.pk), {"CheckIn"})
+                removals = {
+                    (grant.removed_by, grant.removed_at) for grant in (stored(one), stored(two))
+                }
+                self.assertEqual(removals, {(ada.person_id, one.removed_at)})  # one action
+                self.assertIsNone(stored(other).removed_at)
+
+    def test_take_away_of_a_grant_removed_before_still_takes_the_thing_away(self):
+        first = give(self.person.pk, tag="Staff", by=ada)
+        take_away(first, ada)
+        second = give(self.person.pk, tag="Staff", by=ada)
+        take_away(first, ada)
+        self.assertEqual(tags_of(self.person.pk), frozenset())
+        self.assertIsNotNone(stored(second).removed_at)
 
 
 class RootTests(GrantTestCase):
@@ -326,16 +400,59 @@ class RootTests(GrantTestCase):
 
     def test_root_is_taken_away_only_from_root_mode_or_by_the_system(self):
         grants = self.give_root(4)
-        removal = {"removed_at": timezone.now(), "removed_by": self.holder.person_id}
+        update, made_at = removed(grants[0], self.holder)
         for attempt in (
             lambda: take_away(grants[0], self.holder),
-            lambda: save(Update(grants[0], removal), by=self.holder),
+            lambda: save(update, by=self.holder, made_at=made_at),
             lambda: save(Delete(grants[0]), by=self.holder),
         ):
             self.assert_refused("root mode", attempt)
         take_away(grants[0], root_mode)
         save(Delete(grants[1]), by=SYSTEM)
         self.assertEqual(self.holders(), self.ids(2, 3))
+
+    def test_recording_a_removal_of_root_needs_root_mode_even_if_not_in_force(self):
+        with on(1):
+            grants = self.give_root(3)
+        with on(5):
+            save(Delete(grants[0]), by=root_mode)
+        with on(8):
+            update, made_at = removed(grants[0], ada, moment(6))
+            for attempt in (
+                lambda: take_away(grants[0], ada),
+                lambda: save(update, by=ada, made_at=made_at),
+                lambda: save(Update(grants[0], {"removed_at": moment(1)}), by=ada),
+            ):
+                self.assert_refused("root mode", attempt)
+            self.assertEqual(tags_at(self.people[0].pk, moment(3)), {"root"})
+            take_away(grants[0], root_mode)
+        self.assertEqual(stored(grants[0]).removed_by, root_mode.person_id)
+
+    def test_deleting_and_restoring_a_root_grant_needs_root_mode_even_if_not_in_force(self):
+        with on(1):
+            grants = self.give_root(3)
+        with on(3):
+            save(Delete(grants[0]), by=root_mode)
+        with on(5):
+            take_away(grants[0], root_mode)
+        with on(8):
+            # Dated back, either would change what tags_at says about days 3 to 5.
+            for op in (Restore(grants[0]), Delete(grants[0])):
+                with self.subTest(op):
+                    later = moment(3) + datetime.timedelta(seconds=1)
+                    self.assert_refused("root mode", lambda: save(op, by=ada, made_at=later))
+            self.assertEqual(tags_at(self.people[0].pk, moment(4)), frozenset())
+            save(Restore(grants[0]), by=root_mode)
+
+    def test_take_away_removes_every_root_grant_of_that_person(self):
+        first, *_ = self.give_root(3)
+        save(Delete(first), by=root_mode)
+        again = give(self.people[0].pk, tag="root", by=root_mode)
+        save(Restore(first), by=root_mode)  # two in force now
+        self.assert_refused("root mode", lambda: take_away(again, ada))
+        take_away(again, root_mode)
+        self.assertEqual(tags_of(self.people[0].pk), frozenset())
+        self.assertEqual(self.holders(), self.ids(1, 2))
 
     def test_restoring_a_grant_gives_root_so_needs_root_mode(self):
         grants = self.give_root(3)
@@ -362,18 +479,15 @@ class RootTests(GrantTestCase):
 
     def test_root_cannot_drop_below_the_minimum(self):
         grants = self.give_root(3)
-        removal = {"removed_at": timezone.now(), "removed_by": None}
-        self.assert_refused(
-            "fewer than 2",
-            lambda: save(
-                Update(grants[0], removal), Update(grants[1], removal), by=root_mode
-            ),
-        )
+        now = timezone.now()
+        both = [removed(grant, root_mode, now)[0] for grant in grants[:2]]
+        self.assert_refused("fewer than 2", lambda: save(*both, by=root_mode, made_at=now))
         take_away(grants[0], root_mode)  # 3 holders: allowed
+        update, made_at = removed(grants[1], SYSTEM)
         for attempt in (  # 2 holders: refused
             lambda: take_away(grants[1], root_mode),
             lambda: save(Delete(grants[1]), by=root_mode),
-            lambda: save(Update(grants[1], removal), by=SYSTEM),
+            lambda: save(update, by=SYSTEM, made_at=made_at),
         ):
             self.assert_refused("fewer than 2", attempt)
         self.assertEqual(self.holders(), self.ids(1, 2))
@@ -383,8 +497,8 @@ class RootTests(GrantTestCase):
         give(self.people[0].pk, tag="Staff", by=ada)
         save(Update(self.people[0], {"must_change_password": True}), by=ada)
         other = Grant(person_id=self.people[1].pk, tag="root")
-        removal = {"removed_at": timezone.now(), "removed_by": None}
-        save(Create(other), Update(first, removal), by=root_mode)  # one for one
+        update, made_at = removed(first, root_mode)
+        save(Create(other), update, by=root_mode, made_at=made_at)  # one for one
         self.assertEqual(self.holders(), self.ids(1))
 
     def test_root_cannot_go_above_the_maximum(self):

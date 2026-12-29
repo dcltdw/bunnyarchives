@@ -67,8 +67,9 @@ TAGS: dict[str, Tag] = {
         ("EventCloser", "Closing and reopening an Event"),
         (
             "MedicalReader",
-            "Seeing medical data and emergency contacts, taking them offline and printing the "
-            "medical sheet",
+            "Seeing medical data and emergency contacts (the severe-allergy flag doesn't need "
+            "this tag); taking them offline, which also needs OfflineCopy; printing the medical "
+            "sheet",
         ),
         ("KitchenReader", "Seeing dietary needs only, for people at the event"),
         ("WikiPublisher", "Publishing to the player wiki"),
@@ -80,8 +81,9 @@ TAGS: dict[str, Tag] = {
         ("OfflineCopy", "Making a personal offline copy"),
         (
             "EventHost",
-            "Handing an event to the main laptop, restoring its backup, and taking the event "
-            "back",
+            "Handing an event to the main laptop, restoring its backup onto another laptop, "
+            "handing it back, and taking it back without the laptop. Setting up or restoring a "
+            "laptop also needs MedicalReader",
         ),
     )
 }

@@ -207,10 +207,89 @@ class RoleRuleTests(BunnyTestCase):
             with self.subTest(name=name):
                 self.assert_refused(message, Create(Role(name=name)))
 
+    def test_a_name_has_nothing_hidden_in_it(self):
+        for name, message in (
+            ("Pl\not", "control characters"),
+            ("Pl\rot", "control characters"),  # not quietly stored as a line break
+            ("Plot\t", "control characters"),
+            ("Pl\u2028ot", "control characters"),
+            ("Pl\u2029ot", "control characters"),
+            ("\u202etolP", "direction of writing"),
+            ("\u200b", "can be seen"),
+            ("\u3164", "can be seen"),
+        ):
+            with self.subTest(ascii(name)):
+                self.assert_refused(message, Create(Role(name=name)))
+
+    def test_names_that_look_the_same_are_the_same_name(self):
+        make_role("Event lead")
+        for name in (
+            "Event lead\u200b",  # a zero-width space
+            "Event\u00ad lead",  # a soft hyphen
+            "Event lead\ufe0f",  # a mark that shows nothing by itself
+            "Event lead\u3164",  # a letter that shows as a blank
+            "Event lead \u200b",
+            "\u200fEvent lead",
+            "Event\u00a0lead",  # a space that doesn't break
+        ):
+            with self.subTest(ascii(name)):
+                self.assert_refused("already has this name", Create(Role(name=name)))
+
+    def test_hidden_characters_a_name_is_spelled_with_are_kept(self):
+        name = "Cooks \U0001f469\u200d\U0001f373"  # with a zero-width joiner
+        self.assertEqual(stored(make_role(name)).name, name)
+
     def test_emptying_a_roles_tags_is_allowed(self):
         role = make_role("Plot", "Committer")
         save(Purge(role, ("tags",)), by=SYSTEM)
         self.assertEqual(stored(role).tags, [])
+
+    def test_a_default_key_is_one_of_the_defaults(self):
+        for key in ("Wizard", "plot"):
+            with self.subTest(key):
+                self.assert_refused("no default Role", Create(Role(name="Mine", default_key=key)))
+
+    def test_a_campaigns_own_role_cannot_stand_in_for_a_default(self):
+        director = sorted(DEFAULT_ROLES["Director"])
+        for role in (
+            Role(name="Mine", default_key="Director"),
+            Role(name="Mine", tags=director, default_key="Director"),
+            Role(name="Director", tags=["Staff"], default_key="Director"),
+        ):
+            with self.subTest(name=role.name, tags=len(role.tags)):
+                self.assert_refused("as it ships", Create(role))
+        install_default_roles(SYSTEM)
+        self.assertEqual(set(default("Director").tags), DEFAULT_ROLES["Director"])
+
+    def test_a_default_key_never_changes(self):
+        install_default_roles(SYSTEM)
+        plot, own = default("Plot"), make_role("Mine")
+        for op in (
+            Update(plot, {"default_key": ""}, versions(plot)),
+            Update(plot, {"default_key": "Medical"}, versions(plot)),
+            Update(own, {"default_key": "Plot"}, versions(own)),
+            Purge(plot, ("default_key",)),
+        ):
+            with self.subTest(op):
+                self.assert_refused("can't be changed", op)
+
+    def test_only_one_live_role_is_each_default(self):
+        install_default_roles(SYSTEM)
+        second = Role(name="Plot", tags=sorted(DEFAULT_ROLES["Plot"]), default_key="Plot")
+        edit(default("Plot"), name="Writers")
+        self.assert_refused("already a Role for this default", Create(second))
+
+    def test_restoring_a_default_over_a_newer_one_says_why_not(self):
+        install_default_roles(SYSTEM)
+        old = default("Plot")
+        edit(old, name="Writers")
+        save(Delete(old), by=ada)
+        newer = Role(name="Plot", tags=sorted(DEFAULT_ROLES["Plot"]), default_key="Plot")
+        save(Create(newer), by=ada)
+        self.assert_refused("already a Role for this default", Restore(old))
+        with self.assertRaisesMessage(Refusal, "already a Role for this default"):
+            put_back_default(old, ada)
+        self.assertTrue(stored(old).deleted)
 
     def test_changes_to_roles_are_always_logged(self):
         role = make_role("Plot")

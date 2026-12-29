@@ -17,6 +17,12 @@ class RegistryTests(SimpleTestCase):
                 self.assertEqual(tag.name, name)
                 self.assertTrue(tag.gates)
 
+    def test_the_limits_the_requirements_put_on_a_tag_are_said(self):
+        medical, host = TAGS["MedicalReader"].gates, TAGS["EventHost"].gates
+        self.assertIn("severe-allergy", medical)
+        self.assertIn("also needs OfflineCopy", medical)
+        self.assertIn("also needs MedicalReader", host)
+
     def test_three_tags_need_a_second_step(self):
         self.assertEqual(NEEDS_SECOND_STEP, {"root", "TagAdmin", "MedicalReader"})
         self.assertLessEqual(NEEDS_SECOND_STEP, set(TAGS))

@@ -358,7 +358,6 @@ class CheckTests(SaveTestCase):
         self.assertEqual(len(seen), 1)
         self.assertEqual(seen[0], (ops, ada, 1, Change.objects.count()))
 
-
     def test_a_check_can_be_told_what_stood_before(self):
         note = self.make()
         seen = []

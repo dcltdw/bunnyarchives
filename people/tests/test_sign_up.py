@@ -146,7 +146,17 @@ class SignUpTests(SignUpTestCase):
             self.assert_no_account_was_made()
 
     def test_control_characters_in_a_name_are_refused(self):
-        for name in ("a\r\nb", "a\rb", "a\nb", "a\tb", "a\x07b", "a\x85b", "a\x7fb"):
+        for name in (
+            "a\r\nb",
+            "a\rb",
+            "a\nb",
+            "a\tb",
+            "a\x07b",
+            "a\x85b",
+            "a\x7fb",
+            "a\u2028b",  # the two other characters that end a line
+            "a\u2029b",
+        ):
             self.assert_name_refused(name, CONTROL)
         for name in ("Cy\n", "\tCy", "Cy\x1c"):  # at an end they are not quietly trimmed
             self.assert_name_refused(name, CONTROL)

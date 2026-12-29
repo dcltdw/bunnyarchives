@@ -4,11 +4,11 @@ A Role is a record, so it is created, edited, deleted and restored with core.sav
 the rules below hold however that is done.
 """
 
-import unicodedata
-
+from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from core.models import Role
+from core.names import check_name, folded
 from core.save import (
     Actor,
     Create,
@@ -90,18 +90,20 @@ DEFAULT_ROLES: dict[str, frozenset[str]] = {
 }
 
 
-def _folded(name):
-    """What two names have in common when they differ only in capitals."""
-    return unicodedata.normalize("NFC", name.casefold())
+def _keys_named(ops):
+    """The default_key of each stored Role that `ops` are about."""
+    ids = {op.record.pk for op in ops if op.record.kind == "role"}
+    return dict(Role.all_objects.filter(pk__in=ids).values_list("pk", "default_key"))
 
 
-@after_save("role")
-def _check_roles(ops, by):
+@after_save("role", before=_keys_named)
+def _check_roles(ops, by, stood):
     """Every Role saved, however it was saved, is one a campaign may have."""
     # A delete must always work, whatever the Role holds.
     saved = {op.record.pk for op in ops if op.record.kind == "role" and not isinstance(op, Delete)}
     for role in Role.all_objects.filter(pk__in=saved):
         _check_tags(role.tags)
+        _check_default_key(role, stood.get(role.pk))
         if not role.deleted:  # a deleted Role keeps no name from anyone
             _check_name(role)
 
@@ -115,13 +117,39 @@ def _check_tags(tags):
         raise Refusal("A Role can only include tags from the list of tags.")
 
 
+def _check_default_key(role, was):
+    """`was` is the Role's default_key as stored before this save, or None if it is new.
+
+    Installing and putting back go by it, so only a default Role may have one.
+    """
+    if was is not None and role.default_key != was:
+        raise Refusal("Which default a Role is can't be changed.")
+    if not role.default_key:  # a campaign's own Role
+        return
+    if was is None:
+        if role.default_key not in DEFAULT_ROLES:
+            raise Refusal("There is no default Role of that name.")
+        shipped = (role.default_key, sorted(DEFAULT_ROLES[role.default_key]))
+        if (role.name, sorted(role.tags)) != shipped:
+            raise Refusal(
+                "A default Role is added as it ships. A Role of your own can't stand in for one."
+            )
+    others = Role.objects.filter(default_key=role.default_key).exclude(pk=role.pk)
+    if not role.deleted and others.exists():
+        raise Refusal("There is already a Role for this default. Delete that one first.")
+
+
 def _check_name(role):
     if not role.name.strip():
         raise Refusal("A Role needs a name.")
+    try:
+        check_name(role.name)
+    except ValidationError as error:
+        raise Refusal(error.messages[0]) from None
     if role.name != role.name.strip():
         raise Refusal("A Role's name can't start or end with a space.")
     others = Role.objects.exclude(pk=role.pk).values_list("name", flat=True)
-    if _folded(role.name) in map(_folded, others):
+    if folded(role.name) in map(folded, others):
         raise Refusal("Another Role already has this name. Change the name of one of them first.")
 
 
@@ -133,11 +161,11 @@ def install_default_roles(by: Actor) -> None:
     """
     with transaction.atomic():
         installed = set(Role.all_objects.values_list("default_key", flat=True))
-        names = {_folded(name) for name in Role.objects.values_list("name", flat=True)}
+        names = {folded(name) for name in Role.objects.values_list("name", flat=True)}
         missing = [
             Create(Role(name=name, tags=sorted(tags), default_key=name))
             for name, tags in DEFAULT_ROLES.items()
-            if name not in installed and _folded(name) not in names
+            if name not in installed and folded(name) not in names
         ]
         if missing:
             save(*missing, by=by)
