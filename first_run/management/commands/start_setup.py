@@ -17,7 +17,10 @@ class Command(BaseCommand):
 
     @sensitive_variables("code")
     def handle(self, *args, **options):
-        # First: on a site that is set up, the file is not read at all.
+        # Said before anything else, as a wrong BUNNY_DATA_DIR would quietly be another, empty
+        # site, or a folder with no tables in it.
+        self.stdout.write(f"Database folder: {settings.DATA_DIR}")
+        # Before the file: on a site that is set up, the file is not read at all.
         if finish_if_ready():
             raise CommandError(_DONE)
         try:
@@ -27,8 +30,6 @@ class Command(BaseCommand):
             raise CommandError(str(problem)) from None
         except Finished:
             raise CommandError(_DONE) from None
-        # Said, as a wrong BUNNY_DATA_DIR would quietly be another, empty site.
-        self.stdout.write(f"Database folder: {settings.DATA_DIR}")
         self.stdout.write(f"Setup code (shown only now): {code}")
         self.stdout.write(
             f"It works once, for 24 hours (until {expires:%Y-%m-%d %H:%M} UTC). Start the "

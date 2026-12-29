@@ -1,11 +1,15 @@
 """`manage.py start_setup`."""
 
 from io import StringIO
+from unittest import mock
 
+from django.conf import settings
 from django.core.management import CommandError, call_command
+from django.db import DatabaseError
 from django.test import Client
 
 from core.save import SYSTEM
+from first_run.management.commands import start_setup
 from first_run.models import SetupState
 from first_run.tests.helpers import ADA, BEA, HOLDERS, SITE, NewSiteTestCase, code_in
 from people import second_step
@@ -48,6 +52,14 @@ class StartSetupTests(NewSiteTestCase):
         with self.assertRaisesMessage(CommandError, "already been set up"):
             call_command("start_setup", stdout=StringIO())
         self.assertEqual(SetupState.objects.get().code_hash, before.code_hash)
+
+    def test_it_says_which_database_folder_before_anything_can_go_wrong(self):
+        # As a wrong BUNNY_DATA_DIR would otherwise show only as some error from the database.
+        out = StringIO()
+        with mock.patch.object(start_setup, "finish_if_ready", side_effect=DatabaseError("x")):
+            with self.assertRaises(DatabaseError):
+                call_command("start_setup", stdout=out)
+        self.assertIn(f"Database folder: {settings.DATA_DIR}", out.getvalue())
 
     def test_it_still_refuses_after_an_authenticator_reset(self):
         ada = self.root_holder(ADA)
