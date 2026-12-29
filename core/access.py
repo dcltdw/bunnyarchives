@@ -49,7 +49,7 @@ class Decision:
     allowed: bool
     because: Because
     needed: tuple[str, ...]  # the tags the rule names
-    contributions: tuple[tuple[str, bool], ...]  # each of those, and whether the viewer has it
+    contributions: tuple[tuple[str, bool], ...]  # each of those, and whether it is active
     explanation: str  # in plain words, to show to the viewer
 
 
@@ -213,6 +213,10 @@ def may(viewer: Viewer, action: str, record=None) -> Decision:
     if allowed:
         return decision(True, because, f"You may {what}, because {why}.")
     explanation = f"You may not {what}. It takes {rule.takes()}."
-    if missing := [tag for tag, has in contributions if not has]:
-        explanation += f" You don't hold {_listed(missing)}."
+    missing = [tag for tag, has in contributions if not has]
+    if unheld := [tag for tag in missing if tag not in viewer.held]:
+        explanation += f" You don't hold {_listed(unheld)}."
+    if waiting := [tag for tag in missing if tag in viewer.held]:
+        them = "them" if len(waiting) > 1 else "it"
+        explanation += f" You hold {_listed(waiting)}, but can't use {them} now."
     return decision(False, because, explanation)

@@ -5,7 +5,7 @@
     {% if decision.contributions %}
       <ul>
         {% for tag, has in decision.contributions %}
-          <li>{{ tag }}: {% if has %}you hold it{% else %}you don't hold it{% endif %}</li>
+          <li>{{ tag }}: {% if has %}you hold it{% elif tag in request.viewer.held %}you hold it, but can't use it now{% else %}you don't hold it{% endif %}</li>
         {% endfor %}
       </ul>
     {% endif %}

@@ -1,6 +1,10 @@
 """Every page says who may see it, with `page` or `public_page`. core.middleware holds it to that.
 
-One of the two goes on every view, inside any decorator that must act before the view does.
+One of the two goes on every view. A decorator outside `page` must not do anything that needs
+permission, as it acts before the question is asked. If it answers without running the view,
+as cache_page does once it has an answer, nothing has been asked and the page is refused. So
+is a require_POST outside `page`, with 403 rather than 405. A missing CSRF token and a
+temporary password are answered before any of this.
 """
 
 from dataclasses import dataclass
@@ -41,8 +45,9 @@ def _mark(view, mark):
 def page(action: str | None = None, *, per_record: bool = False):
     """Ask `action` before the view runs, or, with per_record=True, have the view ask.
 
-    A per-record view calls `require` once it has the record, before it changes anything. If
-    it answers without having asked, the answer is thrown away and the page is refused.
+    A per-record view calls `require` once it has the record, and before it changes anything.
+    If it answers without having asked, the answer is thrown away and the page is refused, but
+    whatever it wrote stays written.
     """
     if per_record:
         if action is not None:
@@ -53,7 +58,6 @@ def page(action: str | None = None, *, per_record: bool = False):
     def decorate(view):
         @wraps(view)  # which also copies what an inner decorator set on the view
         def asking(request, *args, **kwargs):
-            request.page_ran = True
             if action:
                 require(request, action)
             return view(request, *args, **kwargs)

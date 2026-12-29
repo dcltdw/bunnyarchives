@@ -7,7 +7,9 @@ who is still signed in, and inside what protects every response, so that refusal
 import logging
 
 from django.contrib.auth.views import redirect_to_login
+from django.core.exceptions import BadRequest, PermissionDenied, SuspiciousOperation
 from django.http import Http404
+from django.http.multipartparser import MultiPartParserError
 from django.shortcuts import render
 from django.utils.cache import add_never_cache_headers
 
@@ -18,6 +20,9 @@ from core.pages import Forbidden, mark_of
 # Django's own logger for requests, whose errors are printed even with debugging off.
 logger = logging.getLogger("django.request")
 
+# What Django answers with a status of its own, rather than as a fault in the program.
+_ANSWERS = (Http404, PermissionDenied, BadRequest, SuspiciousOperation, MultiPartParserError)
+
 
 class Permissions:
     def __init__(self, get_response):
@@ -26,7 +31,7 @@ class Permissions:
     def __call__(self, request):
         request.viewer = _viewer(request.user)
         request.decisions = []  # what `require` has been asked
-        request.page_ran = False  # set by core.pages when a view that has to ask is run
+        request.must_ask = False
         request.page_broke = False
         request.public_why = None
         response = self.get_response(request)
@@ -34,7 +39,7 @@ class Permissions:
             return response
         if refused := next((each for each in request.decisions if not each.allowed), None):
             return _refuse(request, refused)  # the view caught Forbidden and carried on
-        if request.page_ran and not request.decisions and not request.page_broke:
+        if request.must_ask and not request.decisions and not request.page_broke:
             logger.error(
                 "The page %s never asked who may see it, so it was refused.",
                 request.resolver_match.view_name,
@@ -51,14 +56,17 @@ class Permissions:
             )
             return _forbidden(request)
         request.public_why = mark.why
+        # Noted here, not when the view runs, as a decorator around it may answer without
+        # running it. A CSRF failure or a temporary password is answered before this.
+        request.must_ask = mark.why is None
         return None
 
     def process_exception(self, request, exception):
         if isinstance(exception, Forbidden):
             return _refuse(request, exception.decision)
-        # A page that broke stays an error. "Not found" is an answer like any other: given
-        # before asking, it would tell whether a record exists.
-        if not isinstance(exception, Http404):
+        # A page that broke stays an error. "Not found", "bad request" and the like are
+        # answers like any other: given before asking, they could tell whether a record exists.
+        if not isinstance(exception, _ANSWERS):
             request.page_broke = True
         return None
 

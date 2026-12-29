@@ -68,6 +68,15 @@ class MayTests(AccessTestCase):
         declare("test.check_in", NeedsTags("CheckIn"), "check people in")
         self.assertFalse(may(viewer("CheckIn", active=()), "test.check_in").allowed)
 
+    def test_a_tag_held_but_not_active_is_not_called_unheld(self):
+        declare("test.three", NeedsTags("CheckIn", "Committer", "Staff"), "do all this")
+        decision = may(viewer("CheckIn", "Staff", active=()), "test.three")
+        self.assertEqual(
+            decision.explanation,
+            "You may not do all this. It takes the tags CheckIn, Committer and Staff. "
+            "You don't hold Committer. You hold CheckIn and Staff, but can't use them now.",
+        )
+
     def test_owner_rule(self):
         declare("test.read", Owner(), "see this")
         ada = viewer()

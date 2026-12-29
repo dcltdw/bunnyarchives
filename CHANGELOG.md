@@ -89,8 +89,9 @@ starts a fresh one.
   Someone who isn't signed in is sent to sign in, and brought back.
 - "My edits awaiting merge": a list of your own, and a page for each that shows
   it line by line, with a button to settle it. What is stored now is shown beside
-  it only if you may read that record. No kind of record has a rule for that yet,
-  so for now only your own text shows.
+  it only if you may read that record; medical and contact details each need a
+  rule of their own. No kind of record has any of these rules yet, so for now only
+  your own text shows.
 
 ### Changed
 

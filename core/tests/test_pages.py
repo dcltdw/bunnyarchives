@@ -5,16 +5,18 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import make_password
+from django.core.cache import cache
 from django.http import HttpResponse
 from django.test import Client, SimpleTestCase, override_settings
 from django.urls import URLResolver, get_resolver
 
 from core import access
-from core.access import NeedsTags, Viewer, declare
+from core.access import NeedsTags, SignedIn, Viewer, declare
 from core.grants import give, take_away
 from core.merge import save_or_keep
 from core.models import AwaitingMerge, Change
 from core.pages import mark_of, page, public_page
+from core.records import Part, PartKind
 from core.save import SYSTEM, Actor, Create, Delete, Update, save, versions
 from core.testing import BunnyTestCase
 from core.tests import pages
@@ -143,6 +145,36 @@ class MiddlewareTests(PageTestCase):
             with self.subTest(address), self.assertLogs("django.request", "ERROR") as logged:
                 self.assert_refused(self.client.get(address))
                 self.assertIn("never asked", logged.output[0])
+
+    def test_a_decorator_outside_page_cannot_answer_for_it(self):
+        give(self.ada.pk, tag="CheckIn", by=SYSTEM)
+        self.sign_in()
+        for address in ("/test/answered-outside/", "/test/answered-outside-per-record/"):
+            with self.subTest(address), self.assertLogs("django.request", "ERROR"):
+                self.assert_refused(self.client.get(address))
+
+    def test_a_cached_page_is_not_served_to_whoever_asks_next(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        give(self.ada.pk, tag="CheckIn", by=SYSTEM)
+        self.sign_in()
+        self.assertContains(self.client.get("/test/cached/"), pages.SECRET)
+        with self.assertLogs("django.request", "ERROR"):
+            response = Client().get("/test/cached/")
+        self.assertNotIn(pages.SECRET.encode(), response.content)
+        self.assertEqual(response.status_code, 403)
+
+    def test_no_error_before_asking_has_a_status_of_its_own(self):
+        # Raised only for a record that exists, or only for one that doesn't, it would tell.
+        self.sign_in()
+        for which in pages.EARLY:
+            with self.subTest(which), self.assertLogs("django", "ERROR"):
+                self.assert_refused(self.client.get(f"/test/early/{which}/"))
+
+    def test_the_same_error_after_asking_stands(self):
+        give(self.ada.pk, tag="CheckIn", by=SYSTEM)
+        self.sign_in()
+        self.assertEqual(self.client.get("/test/after-asking/").status_code, 400)
 
     def test_a_page_that_carries_on_after_being_refused_is_refused(self):
         self.sign_in()
@@ -281,6 +313,19 @@ class ForbiddenPageTests(PageTestCase):
         self.assertInHTML("<li>CheckIn: you hold it</li>", panel(found))
         self.assertIn("because you are signed in", panel(self.client.get("/awaiting-merge/")))
         self.assertIn("because you are signed in", panel(self.client.get("/change-password/")))
+
+    def test_a_tag_held_but_not_in_force_is_not_called_unheld(self):
+        self.sign_in()
+        waiting = Viewer(self.ada.pk, frozenset({"CheckIn"}), frozenset())
+        with mock.patch("core.middleware._viewer", return_value=waiting):
+            response = self.client.get("/test/tagged/")
+        self.assertContains(response, "<li>CheckIn</li>", status_code=403)  # theirs
+        self.assertNotContains(response, "hold CheckIn.</p>", status_code=403)
+        self.assertNotContains(response, "you don't hold it", status_code=403)
+        self.assertContains(response, "You hold CheckIn, but can&#x27;t use it now.", status_code=403)
+        self.assertContains(
+            response, "<li>CheckIn: you hold it, but can't use it now</li>", status_code=403
+        )
 
     def test_the_refusal_says_why_at_its_foot_too(self):
         self.sign_in()
@@ -500,3 +545,63 @@ class AwaitingMergeInRootModeTests(AwaitingMergeTestCase):
         nowhere = f"/awaiting-merge/{self.note.pk}/"
         self.assertEqual(self.client.get(nowhere).status_code, 404)
         self.assertEqual(self.client.post(nowhere + "settle/").status_code, 404)
+
+
+class MedicalAndContactTests(AwaitingMergeTestCase):
+    """Being allowed to read a record is not enough for its medical or contact parts."""
+
+    def kept(self, record, part, stored, typed):
+        """Ada's edit of one part, refused because `stored` got there first."""
+        old = versions(record)
+        save(Update(record, {part: stored}, old), by=SYSTEM)
+        edit = Update(record, {part: typed}, old)
+        (item,) = save_or_keep(edit, by=Actor(self.ada.pk)).awaiting
+        return item
+
+    def allergy(self):
+        note = Note(title="B")
+        save(Create(note), by=SYSTEM)
+        return self.kept(note, "allergy", "stored-allergy", "typed-allergy")
+
+    def assert_hidden(self, item, stored):
+        shown = self.shown(item)
+        self.assertNotIn(stored.encode(), shown)
+        self.assertEqual([word for word, _ in self.diff_lines(shown)], ["yours"])
+        self.assertIn(b"What is stored now isn't shown", shown)
+
+    def check(self, item, stored, extra):
+        """`extra` is the action needed on top of <kind>.read."""
+        read = f"{item.record_kind}.read"
+        declare(read, NeedsTags("Staff"), "read this")
+        staff = give(self.ada.pk, tag="Staff", by=SYSTEM)
+        self.sign_in()
+        self.assert_hidden(item, stored)  # nobody has a rule for it
+        declare(f"{read}_{extra}", NeedsTags("MedicalReader"), f"read its {extra} parts")
+        self.assert_hidden(item, stored)  # the rule says no
+        give(self.ada.pk, tag="MedicalReader", by=SYSTEM)
+        self.assertIn(("current", stored), self.diff_lines(self.shown(item)))
+        take_away(staff, by=SYSTEM)
+        self.assert_hidden(item, stored)  # reading the record is still needed
+
+    def test_a_medical_part_needs_read_medical_too(self):
+        self.check(self.allergy(), "stored-allergy", "medical")
+
+    def test_a_contact_part_needs_read_contact_too(self):
+        cat = make_user("cat@example.org")
+        item = self.kept(cat, "email", "stored@example.org", "typed@example.org")
+        self.check(item, "stored@example.org", "contact")
+
+    def test_a_part_that_is_both_needs_both(self):
+        item = self.allergy()
+        both = Part(PartKind.CONTENT, medical=True, contact=True)
+        declare("note.read", NeedsTags("Staff"), "read a note")
+        give(self.ada.pk, tag="Staff", by=SYSTEM)
+        self.sign_in()
+        with mock.patch.dict(Note.parts, {"allergy": both}):
+            for extra in ("medical", "contact"):
+                with self.subTest(only=extra), mock.patch.dict(access._declared):
+                    declare(f"note.read_{extra}", SignedIn(), "read this")
+                    self.assert_hidden(item, "stored-allergy")
+            declare("note.read_medical", SignedIn(), "read this")
+            declare("note.read_contact", SignedIn(), "read this")
+            self.assertIn(("current", "stored-allergy"), self.diff_lines(self.shown(item)))

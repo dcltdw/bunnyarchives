@@ -6,8 +6,8 @@
   <h1>Edit awaiting merge</h1>
   <p>{{ kind|capfirst }}: {{ part }}, refused {{ item.created_at|date:"j F Y, H:i T" }}</p>
   <p>None of this edit was applied, because someone else had changed something in it first.</p>
-  {% if not may_read.allowed %}
-    <p>What is stored now isn't shown. {{ may_read.explanation }}</p>
+  {% if refused %}
+    <p>What is stored now isn't shown. {{ refused.explanation }}</p>
   {% elif not stored %}
     <p>There is nothing stored now to compare with.</p>
   {% endif %}
