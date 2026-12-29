@@ -71,6 +71,14 @@ starts a fresh one.
   password has to choose their own, different one before they can use any other
   page.
 - The site's pages may only send forms to the site itself.
+- Tags, Roles and grants. The 39 tags are a fixed list, and the nine default
+  Roles can be added and each put back as it was. A campaign's own Roles can't
+  include root, and no two can have the same name. Who gave or took away a Role
+  or tag, and when, is kept, so the program can work out what someone held at a
+  past moment. Root is given and taken away only from root mode or by the
+  program itself. No action can lower the number of people who hold it below 2,
+  or raise it above 4. There are no pages for any of this yet, and nothing adds
+  the default Roles until the setup wizard does.
 
 ### Changed
 

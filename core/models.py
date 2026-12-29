@@ -1,7 +1,8 @@
-"""core's tables: the change log, the version of each part, and refused edits."""
+"""core's tables: the change log, the version of each part, refused edits, Roles and grants."""
 
 import uuid
 
+from django.conf import settings
 from django.db import models
 
 from core.records import Guarded, Part, PartKind, Record
@@ -82,3 +83,42 @@ class AwaitingMerge(Record):
         "was_stale": Part(PartKind.STATE),
         "settled": Part(PartKind.STATE),
     }
+
+
+class Role(Record):
+    """A named set of tags (§15). Its rules are in core.roles."""
+
+    name = models.CharField(max_length=100)
+    tags = models.JSONField(default=list)  # tag names
+    default_key = models.CharField(max_length=100, blank=True)  # which default Role it was
+
+    kind = "role"
+    parts = {
+        "name": Part(PartKind.CONTENT),
+        "tags": Part(PartKind.CONTENT),
+        "default_key": Part(PartKind.CONTENT),
+    }
+    always_logged = True
+
+
+class Grant(Record):
+    """A Role or a single tag given to a person, and when it was taken away again.
+
+    Who gave it and when are `created_by` and `created_at`. Its rules are in core.grants.
+    """
+
+    person = models.ForeignKey(settings.AUTH_USER_MODEL, models.PROTECT, related_name="+")
+    role = models.ForeignKey(Role, models.PROTECT, null=True, blank=True, related_name="+")
+    tag = models.CharField(max_length=40, blank=True)  # "": it gives a Role
+    removed_by = models.UUIDField(null=True, blank=True)
+    removed_at = models.DateTimeField(null=True, blank=True)
+
+    kind = "grant"
+    parts = {
+        "person": Part(PartKind.CONTENT),
+        "role": Part(PartKind.CONTENT),
+        "tag": Part(PartKind.CONTENT),
+        "removed_by": Part(PartKind.STATE),
+        "removed_at": Part(PartKind.STATE),
+    }
+    always_logged = True
