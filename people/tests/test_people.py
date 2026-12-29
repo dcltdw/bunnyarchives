@@ -23,7 +23,7 @@ from core.models import Change, Grant, Role
 from core.roles import DEFAULT_ROLES, install_default_roles
 from core.save import SYSTEM, Actor, Create, Delete, Refusal, Update, save, versions
 from core.testing import BunnyTestCase, BunnyTransactionTestCase
-from people import sign_in, temporary
+from people import second_step, sign_in, temporary
 from people.models import Person
 from people.tests.helpers import RIGHT, every_turn_taken, make_person, meanwhile, ours
 from people.tests.test_second_step import CodeClock
@@ -46,6 +46,12 @@ ONLY_ROOT = (
     "password for them."
 )
 COULD_HOLD_ROOT = "which could give them root or TagAdmin again if it were restored"
+NO_APP = (
+    "This person can see medical data and has not set up an authenticator app. Whoever "
+    "knows their password could set one up in their place, so only someone in root mode "
+    "can set a temporary password for them."
+)
+COULD_SEE_MEDICAL = "which could let them see medical data again if it were restored"
 YOUR_OWN = "This is your own account. To change your password, use Change password."
 DELETED = "That account has been deleted, so there is nothing to change."
 NO_EMAIL = "This account has no email address, so nobody can sign in to it."
@@ -308,7 +314,7 @@ class PowerfulAccountTests(StaffTestCase):
 
     def test_other_tags_do_not_stop_it(self):
         cat = make_person(CAT, name="Cat")
-        for tag in ("Staff", "AccountManager", "MedicalReader", "PolicyAdmin", "EventHost"):
+        for tag in ("Staff", "AccountManager", "PolicyAdmin", "EventHost"):
             give(cat.pk, tag=tag, by=SYSTEM)
         shown_password(self.reset(cat))
 
@@ -407,6 +413,106 @@ class PowerfulAccountTests(StaffTestCase):
                 self.assertContains(response, "The site is busy", status_code=503)
         self.assertEqual(stored(self.bea), before)
         self.assertFalse(Person.all_objects.filter(email=NEW).exists())
+
+
+class MedicalReaderTests(StaffTestCase):
+    """Someone who can see medical data, and has no authenticator app yet, is protected by
+    their password alone: whoever knows it can set up an app of their own.
+    """
+
+    def medical(self, how="tag", email=CAT):
+        """Cat, holding MedicalReader by a tag of their own or through a Role."""
+        cat = make_person(email, name="Cat")
+        if how == "tag":
+            give(cat.pk, tag="MedicalReader", by=SYSTEM)
+        else:
+            role = Role(name="Medics", tags=["MedicalReader"])
+            save(Create(role), by=SYSTEM)
+            give(cat.pk, role=role, by=SYSTEM)
+        return cat
+
+    def assert_refused(self, person, reason=NO_APP):
+        before = stored(person)
+        page = self.open_reset(person)
+        self.assertContains(page, reason)
+        self.assertNotContains(page, 'name="seen"')  # and no button
+        sent = self.reset(person, seen=str(versions(person)["password"]))
+        self.assertContains(sent, reason)
+        self.assertNotRegex(sent.content.decode(), SHAPE)
+        with self.assertRaisesMessage(Refusal, reason):
+            temporary.set_temporary_password(person, by=self.by_ada())
+        self.assertEqual(stored(person), before)
+
+    def test_without_an_app_only_root_mode_can_set_one(self):
+        for how in ("tag", "role"):
+            with self.subTest(how):
+                self.assert_refused(self.medical(how, email=f"{how}@example.org"))
+
+    def test_root_mode_and_the_program_still_can(self):
+        cat = self.medical()
+        eve = self.in_root_mode()
+        password = shown_password(self.reset(cat, client=eve))
+        self.assertTrue(Person.objects.get(pk=cat.pk).check_password(password))
+        temporary.set_temporary_password(cat, by=SYSTEM)
+
+    def test_with_an_app_set_up_an_account_manager_can(self):
+        cat = self.medical()
+        self.enrol(CAT)
+        password = shown_password(self.reset(cat))
+        # The new password alone gets no further than the page that asks for a code.
+        client = self.device(CAT, password)
+        client.post(
+            "/change-password/",
+            {"current_password": password, "new_password": CHOSEN, "new_password_again": CHOSEN},
+        )
+        self.assertRedirects(
+            client.get("/awaiting-merge/"),
+            "/code/?next=/awaiting-merge/",
+            fetch_redirect_response=False,
+        )
+        self.assertTrue(second_step.has_authenticator(cat.pk))
+
+    def test_once_the_app_has_been_reset_they_cannot(self):
+        cat = self.medical()
+        self.enrol(CAT)
+        second_step.reset(cat, by=SYSTEM)
+        self.assert_refused(cat)
+
+    def test_it_is_checked_after_the_new_hash_is_worked_out(self):
+        cat = self.medical()
+        self.enrol(CAT)
+        before = stored(cat)["password"]
+        seen = seen_on(self.open_reset(cat))
+        with meanwhile(sign_in, "hash_password", lambda: second_step.reset(cat, by=SYSTEM)):
+            response = self.reset(cat, seen=seen)
+        self.assertContains(response, NO_APP)
+        self.assertEqual(stored(cat)["password"], before)
+
+    def test_one_that_was_taken_away_no_longer_counts(self):
+        cat = self.medical()
+        take_away(Grant.objects.get(person_id=cat.pk), by=SYSTEM)
+        shown_password(self.reset(cat))
+
+    def test_a_deleted_grant_that_could_be_restored_counts(self):
+        cat = self.medical()
+        save(Delete(Grant.objects.get(person_id=cat.pk)), by=SYSTEM)
+        self.assert_refused(cat, COULD_SEE_MEDICAL)
+
+    def test_so_does_a_deleted_role(self):
+        cat = self.medical("role")
+        save(Delete(Role.objects.get(name="Medics")), by=SYSTEM)
+        self.assert_refused(cat, COULD_SEE_MEDICAL)
+
+    def test_so_does_a_deleted_default_role_that_would_ship_with_it(self):
+        install_default_roles(SYSTEM)
+        role = Role.objects.get(default_key="Medical")
+        save(Update(role, {"tags": ["OfflineCopy"]}, versions(role)), by=SYSTEM)
+        cat = make_person(CAT, name="Cat")
+        give(cat.pk, role=role, by=SYSTEM)
+        shown_password(self.reset(cat))  # while it is there, it gives only what it holds
+        save(Delete(Role.objects.get(pk=role.pk)), by=SYSTEM)
+        self.assertIn("MedicalReader", DEFAULT_ROLES["Medical"])
+        self.assert_refused(cat, COULD_SEE_MEDICAL)
 
 
 class AskedAgainTests(StaffTestCase):

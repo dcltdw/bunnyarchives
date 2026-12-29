@@ -137,6 +137,9 @@ account**.
   and signs them out everywhere. You can't set one for your own account.
 - Only root mode can set one for someone who holds root or `TagAdmin`, or could get either back
   because a Role or tag of theirs was deleted and could be restored.
+- The same goes for someone who holds `MedicalReader`, or could get it back, and has not set up an
+  authenticator app: whoever knew their password could set one up in their place. Once they have an
+  app, anyone with `AccountManager` can set one, as signing in still takes a code from the app.
 
 When a change would give root, `TagAdmin` or `MedicalReader` to someone who still has a temporary
 password, the warning says so: whoever set that password could sign in as them until they have

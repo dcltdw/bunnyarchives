@@ -9,6 +9,9 @@ not only on the page:
 
 * nobody can set one for an account that holds root or TagAdmin, or could get one back,
   except in root mode, or the program itself;
+* the same goes for an account that holds MedicalReader, or could get it back, and has no
+  authenticator app set up. An app's code stops whoever set the password; with none, they
+  could set one up themselves. This is stricter than §15;
 * nobody can set one for their own account, which would get round needing the current
   password to change it;
 * a deleted account gets none, as it would work once the account was restored.
@@ -29,6 +32,7 @@ from core.tags import NEEDS_SECOND_STEP
 from people.forms import AccountForm
 from people.hashing import hash_password
 from people.models import Person
+from people.second_step import has_authenticator
 from people.sign_in import set_password
 
 declare("person.create", NeedsTags("AccountManager"), "add an account for someone")
@@ -63,6 +67,16 @@ _WAITING = (
     "This person has a Role or tag that has been deleted, which could give them root or "
     "TagAdmin again if it were restored, so only someone in root mode can set a temporary "
     "password for them."
+)
+_NO_APP = (
+    "This person can see medical data and has not set up an authenticator app. Whoever "
+    "knows their password could set one up in their place, so only someone in root mode "
+    "can set a temporary password for them."
+)
+_WAITING_NO_APP = (
+    "This person has a Role or tag that has been deleted, which could let them see medical "
+    "data again if it were restored, and has not set up an authenticator app. So only "
+    "someone in root mode can set a temporary password for them."
 )
 _NO_EMAIL = "This account has no email address, so nobody can sign in to it."
 _CHANGED_SINCE = (
@@ -145,10 +159,13 @@ def why_not_temporary(person: Person, by: Actor) -> str:
     if stored.pk == by.person_id:
         return _YOUR_OWN
     if not (by.root_mode or by.person_id is None):
-        if tags_of(stored.pk) & _ONLY_ROOT_MAY:
+        held, waiting = tags_of(stored.pk), tags_held_or_waiting(stored.pk)
+        if held & _ONLY_ROOT_MAY:
             return _ONLY_ROOT
-        if tags_held_or_waiting(stored.pk) & _ONLY_ROOT_MAY:
+        if waiting & _ONLY_ROOT_MAY:
             return _WAITING
+        if "MedicalReader" in waiting and not has_authenticator(stored.pk):
+            return _NO_APP if "MedicalReader" in held else _WAITING_NO_APP
     if not stored.email:
         return _NO_EMAIL
     return ""

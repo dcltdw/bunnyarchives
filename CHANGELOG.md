@@ -148,7 +148,9 @@ starts a fresh one.
   temporary password, which is shown once and has to be changed at the next sign-in.
   Setting one signs that person out everywhere. Only root mode can set one for someone
   who holds root or `TagAdmin`, or could get either back through a deleted Role or tag,
-  and nobody can set one for their own account or a deleted one. A warning about access
+  and nobody can set one for their own account or a deleted one. The same root-mode rule
+  covers someone who holds `MedicalReader`, or could get it back, and has not set up an
+  authenticator app, as whoever knew their password could set one up. A warning about access
   says when someone gaining root, `TagAdmin` or `MedicalReader` still has a temporary
   password. The site's script takes a temporary password off its page as you leave it.
 - Signing up and changing a password ask for the new password twice, and nothing
