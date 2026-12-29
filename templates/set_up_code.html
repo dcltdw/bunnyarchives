@@ -6,7 +6,7 @@
   <h1>Set up your authenticator app</h1>
   <p>Your account can do things that need a second step: each time you sign in, you also type a code from an authenticator app. Any authenticator app will do.</p>
   <h2>1. Add bunnyarchives to the app</h2>
-  {% if setup.new %}<p><strong>This is a new key.</strong> If your app already has a bunnyarchives entry, remove it, then add this one.</p>{% endif %}
+  {% if setup.new %}<p><strong>This is a new key.</strong> If your app already has a bunnyarchives entry for {{ account }}, remove it, then add this one.</p>{% endif %}
   <p>Scan this with the app:</p>
   <div class="qr" role="img" aria-label="QR code for your authenticator app. If you can't scan it, type the key below.">{{ setup.qr_svg|safe }}</div>
   <p>Or type this key into the app by hand:</p>

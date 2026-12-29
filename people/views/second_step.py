@@ -10,6 +10,7 @@ from core.pages import page
 from core.save import Refusal
 from people.second_step import (
     CodeUsed,
+    account_name,
     confirm_setup,
     enter_code,
     has_authenticator,
@@ -22,11 +23,12 @@ WRONG_CODE = (
     "That code didn't work. A code works for only about a minute, so wait for your app to "
     "show a new one. If it keeps failing, check that your phone's clock is right."
 )
-# When setting up, the likeliest reason is an app that holds an entry for an earlier key.
+# When setting up, the likeliest reason is an app that holds an entry for an earlier key. It
+# names the account, so that nobody removes the working entry of another one.
 WRONG_SET_UP_CODE = (
-    "That code didn't work. Remove any earlier bunnyarchives entry from your app, scan the "
-    "QR code on this page, and enter the code that the new entry shows. If it still fails, "
-    "check that your phone's clock is right."
+    "That code didn't work. Remove any earlier bunnyarchives entry for {account} from your "
+    "app, scan the QR code on this page, and enter the code that the new entry shows. If it "
+    "still fails, check that your phone's clock is right."
 )
 USED_CODE = (
     "That code has already been used. Wait for your app to show the next one, then enter that."
@@ -83,7 +85,7 @@ def set_up(request):
             try:
                 if confirm_setup(request, request.POST.get("code", "")):
                     return redirect(next_address or "home")
-                error = WRONG_SET_UP_CODE
+                error = WRONG_SET_UP_CODE.format(account=account_name(request.user))
             except CodeUsed:
                 error = USED_CODE
             except Locked:
@@ -93,6 +95,7 @@ def set_up(request):
         return _to("enter_code", next_address)
     context = {
         "setup": setup,
+        "account": account_name(request.user),
         "groups": [setup.secret[start : start + 4] for start in range(0, len(setup.secret), 4)],
         "error": error,
         "next": next_address,

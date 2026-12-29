@@ -100,7 +100,7 @@ starts a fresh one.
   and one sent a second time says so without counting as a wrong try.
   Five wrong passwords or codes from one address, or ten wrong codes for one
   account from anywhere, stop further tries for 15 minutes. The secret behind the
-  codes is encrypted with its own key. An app can be reset, changed or removed only
+  codes is encrypted with its own key. An app can be reset or removed only
   from root mode or by the program, and there is no page for that yet. A reset also
   forgets the account's wrong tries. An existing development
   database needs the packages installed again and `manage.py migrate`.

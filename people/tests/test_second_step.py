@@ -53,7 +53,8 @@ NEEDING = ("root", "TagAdmin", "MedicalReader")
 WRONG_CODE = "That code didn&#x27;t work."
 LOCKED = "Too many wrong tries. Wait 15 minutes"
 USED = "That code has already been used."
-REMOVE_OLD = "Remove any earlier bunnyarchives entry from your app"
+REMOVE_OLD = f"Remove any earlier bunnyarchives entry for {ADA} from your app"
+OLD_ENTRY = f"already has a bunnyarchives entry for {ADA}, remove it"
 NEW_KEY = "This is a new key."
 
 
@@ -956,8 +957,19 @@ class OtherWaysOfChangingTests(SecondStepTestCase):
                 with self.subTest(op=op, who=who.name):
                     self.assert_nothing_happens(op, Actor(who.pk))
 
-    def test_root_mode_and_the_program_may(self):
-        save(Update(self.app, {"secret": "another secret"}), by=Actor(self.bea.pk, root_mode=True))
+    def test_only_the_program_may_change_one(self):
+        # Not even root mode: whoever chooses another account's secret can get into it.
+        change = Update(self.app, {"secret": "another secret"})
+        self.assert_nothing_happens(change, Actor(self.bea.pk, root_mode=True))
+        save(change, by=SYSTEM)
+        self.assertEqual(Authenticator.objects.get().secret, "another secret")
+
+    def test_root_mode_and_the_program_may_remove_one(self):
+        root = Actor(self.bea.pk, root_mode=True)
+        save(Delete(self.app), by=root)
+        self.assertFalse(second_step.has_authenticator(self.ada.pk))
+        save(Restore(self.app), by=root)
+        save(Purge(self.app, ("secret", "confirmed_at")), by=root)
         save(Delete(self.app), by=SYSTEM)
         self.assertFalse(second_step.has_authenticator(self.ada.pk))
 
@@ -973,6 +985,20 @@ class OtherWaysOfChangingTests(SecondStepTestCase):
     def test_a_second_one_is_refused_in_words(self):
         for by in (Actor(self.ada.pk), SYSTEM):
             self.assert_nothing_happens(Create(self.new_app(self.ada)), by)
+
+    def test_two_for_one_account_at_once_are_refused_in_words(self):
+        old = self.new_app(self.bea)
+        save(Create(old), by=SYSTEM)
+        save(Delete(old), by=SYSTEM)
+        for name, ops in (
+            ("two new ones", (Create(self.new_app(self.bea)), Create(self.new_app(self.bea)))),
+            ("an old one and a new one", (Restore(old), Create(self.new_app(self.bea)))),
+        ):
+            with self.subTest(name):
+                before, lines = self.stored(), Change.objects.count()
+                with self.assertRaises(Refusal):
+                    save(*ops, by=SYSTEM)
+                self.assertEqual((self.stored(), Change.objects.count()), (before, lines))
 
     def test_restoring_one_over_a_newer_one_is_refused_in_words(self):
         save(Delete(self.app), by=SYSTEM)
@@ -1024,6 +1050,7 @@ class SetUpMessageTests(SecondStepTestCase):
         secret = self.shown_secret(client)
         response = self.send(client, self.wrong_code(secret), SET_UP)
         self.assertContains(response, WRONG_CODE)
+        # Named, so that nobody removes the working entry of another account of theirs.
         self.assertContains(response, REMOVE_OLD)
 
     def test_the_sign_in_message_does_not(self):
@@ -1037,6 +1064,7 @@ class SetUpMessageTests(SecondStepTestCase):
         client = self.device()
         first = client.get(SET_UP)
         self.assertContains(first, NEW_KEY)
+        self.assertContains(first, OLD_ENTRY)
         secret = first.context["setup"].secret
         self.assertNotContains(client.get(SET_UP), NEW_KEY)  # the same one as before
         wrong = self.send(client, self.wrong_code(secret), SET_UP)
@@ -1086,11 +1114,28 @@ class UsedCodeTests(SecondStepTestCase):
         self.assertFalse(FailedSignIn.objects.exists())
         self.assertFalse(second_step.has_authenticator(self.bea.pk))
 
-    def test_old_used_codes_are_forgotten_as_new_ones_are_noted(self):
+    def test_not_again_if_the_half_minute_turns_while_it_is_being_checked(self):
+        code = self.code(self.secret)
+        self.assertTrue(second_step.check_code(self.ada, code))
+        turn = (self.clock // 30 + 2) * 30  # the end of the last half-minute that takes it
+        reads = iter([turn - 1])  # the first look at the clock, and then it has turned
+        with mock.patch.object(second_step, "_now", side_effect=lambda: next(reads, turn)):
+            self.assertFalse(second_step.check_code(self.ada, code))
+
+    def test_nor_after_the_clock_is_put_back(self):
+        code = self.code(self.secret)
+        self.assertTrue(second_step.check_code(self.ada, code))
+        self.clock += 60
+        self.assertTrue(second_step.check_code(self.ada, self.code(self.secret)))
+        self.clock -= 35
+        self.assertFalse(second_step.check_code(self.ada, code))
+
+    def test_used_codes_over_a_day_old_are_forgotten_as_new_ones_are_noted(self):
         now = self.clock // 30
+        day_ago = now - 24 * 60 * 2
         for person in (self.ada, self.bea):
-            UsedCode.objects.create(person_id=person.pk, step=now - 2)
-        UsedCode.objects.create(person_id=self.ada.pk, step=now - 100)
+            UsedCode.objects.create(person_id=person.pk, step=day_ago - 1)
+        UsedCode.objects.create(person_id=self.ada.pk, step=day_ago)
         earlier = self.code(self.secret, ago=30)
         self.assertTrue(second_step.check_code(self.ada, earlier))
         self.assertTrue(second_step.check_code(self.ada, self.code(self.secret)))
@@ -1099,8 +1144,9 @@ class UsedCodeTests(SecondStepTestCase):
             used = UsedCode.objects.filter(person_id=person.pk)
             return sorted(used.values_list("step", flat=True))
 
-        self.assertEqual(steps(self.ada), [now - 1, now])  # those that could still match
-        self.assertEqual(steps(self.bea), [now - 2])  # nobody else's are touched
+        set_up_with = now - 3  # the code that setUp's app was confirmed with
+        self.assertEqual(steps(self.ada), [day_ago, set_up_with, now - 1, now])
+        self.assertEqual(steps(self.bea), [day_ago - 1])  # nobody else's are touched
         self.assertFalse(second_step.check_code(self.ada, earlier))
 
 

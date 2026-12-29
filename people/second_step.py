@@ -27,7 +27,7 @@ from django.utils.crypto import constant_time_compare
 from django.views.decorators.debug import sensitive_variables
 
 from bunnyarchives.keys import BadKey, get_key
-from core.save import Actor, Create, Delete, Purge, Refusal, Restore, after_save, save
+from core.save import Actor, Create, Delete, Purge, Refusal, Restore, Update, after_save, save
 from core.tags import NEEDS_SECOND_STEP
 from people import failures
 from people.models import Authenticator, Person, UsedCode
@@ -42,6 +42,9 @@ from people.sign_in import (
 
 _ISSUER = "bunnyarchives"  # what the app files the account under
 _STEP_SECONDS = 30  # how long the app shows one code
+# How long a used code is remembered. Far longer than any code is accepted, as the clock can
+# move on between two looks at it, or be put back.
+_STEPS_KEPT = 24 * 60 * 60 // _STEP_SECONDS
 
 _ALREADY = (
     "An authenticator app is already set up for this account. Only someone with root can "
@@ -85,8 +88,14 @@ def has_authenticator(person_id) -> bool:
     return _confirmed(person_id).exists()
 
 
+def account_name(person) -> str:
+    """What an app files this account under, beside the site's name."""
+    return person.email or person.name
+
+
 def _refuse_a_second_app(ops):
     """Before anything is written, or the database would answer with an error of its own."""
+    given = set()  # the accounts that these operations give an app
     for op in ops:
         if op.record.kind != "authenticator":
             continue
@@ -98,8 +107,9 @@ def _refuse_a_second_app(ops):
             continue
         if app and app.secret:  # one that a reset has emptied gets in nobody's way
             others = Authenticator.objects.filter(person_id=app.person_id).exclude(pk=app.pk)
-            if others.exclude(secret="").exists():
+            if app.person_id in given or others.exclude(secret="").exists():
                 raise Refusal(_ALREADY)
+            given.add(app.person_id)
 
 
 @after_save("authenticator", before=_refuse_a_second_app)
@@ -108,6 +118,8 @@ def _check_who(ops, by, stood):
 
     Only the operations are looked at: deleting or restoring an account carries its app
     along with it, and that is for whoever may do that to the account.
+
+    Changing one is for the program alone, and reset doesn't need to.
     """
     program = by.person_id is None
     for op in ops:
@@ -117,6 +129,10 @@ def _check_who(ops, by, stood):
             # Not even from root mode: whoever makes one for another account can get into it.
             if not (program or by.person_id == op.record.person_id):
                 raise Refusal(_NOT_YOURS)
+        elif isinstance(op, Update):
+            # Nor this: it would put a secret of the changer's choosing on the account.
+            if not program:
+                raise Refusal(_NOT_ROOT)
         elif not (program or by.root_mode):
             raise Refusal(_NOT_ROOT)
 
@@ -140,7 +156,7 @@ def _encrypt(text: str) -> str:
 def _shown(person, secret: str, *, new: bool) -> SetupSecret:
     """`secret` in the forms needed to get it into an app."""
     address = pyotp.TOTP(secret).provisioning_uri(
-        name=person.email or person.name, issuer_name=_ISSUER
+        name=account_name(person), issuer_name=_ISSUER
     )
     # Black on white with a margin, whatever the page's colours, or a phone may not read it.
     picture = segno.make_qr(address, error="m").svg_inline(
@@ -223,9 +239,8 @@ def _use_up(person_id, steps: list[int]) -> bool:
         return False
     try:
         with transaction.atomic():
-            # Those too old for any code to match are of no more use.
-            old = UsedCode.objects.filter(person_id=person_id, step__lt=_current_step() - 1)
-            old.delete()
+            old = _current_step() - _STEPS_KEPT
+            UsedCode.objects.filter(person_id=person_id, step__lt=old).delete()
             for step in steps:
                 UsedCode.objects.create(person_id=person_id, step=step)
     except IntegrityError:
