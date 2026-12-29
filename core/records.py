@@ -182,4 +182,5 @@ NOT_RECORDS = {
     "core.Change": "the change log itself",
     "core.PartVersion": "worked out from the change log: the last change to each part",
     "people.FailedSignIn": "a count for the lock on signing in: nothing to audit or sync",
+    "people.UsedCode": "so a code works only once, for a minute or so: nothing to audit or sync",
 }

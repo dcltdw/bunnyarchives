@@ -1,4 +1,4 @@
-"""Signing in: passwords, and how long a sign-in lasts.
+"""Signing in: passwords, how long a sign-in lasts, and whether it has entered a code.
 
 No password or hash is put in a message here, and `sensitive_variables` keeps them out of
 error reports.
@@ -13,7 +13,9 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 from django.views.decorators.debug import sensitive_variables
 
+from core.grants import tags_of
 from core.save import Actor, Refusal, Update, save
+from core.tags import NEEDS_SECOND_STEP
 from people import failures
 from people.hashing import (
     Busy,  # noqa: F401  (part of this module's interface)
@@ -26,6 +28,9 @@ from people.models import MAX_EMAIL_LENGTH, Person, new_stamp, tidy_email
 # What a session holds about its sign-in, besides what Django puts there.
 _SIGNED_IN_AT = "signed_in_at"
 _STAMP = "sign_in_stamp"
+_CODE_ENTERED = "code_entered"  # whether this sign-in has entered a code
+# The secret of an authenticator app being set up, encrypted. See people/second_step.py.
+WAITING_SECRET = "waiting_secret"
 
 
 _CHANGED_ELSEWHERE = (
@@ -47,7 +52,7 @@ class SignedInPeople(BaseBackend):
         return Person.objects.filter(pk=user_id).first()  # a deleted account is nobody
 
 
-def _visitor(request) -> str:
+def visitor(request) -> str:
     """The visitor's internet address, as the server has it."""
     return request.META.get("REMOTE_ADDR", "")
 
@@ -64,7 +69,7 @@ def try_password(request, email: str, password: str) -> Person | None:
     email = tidy_email(email) if len(email) <= MAX_EMAIL_LENGTH else ""
     # Counted as wrong before it is checked, so tries at the same moment can't get past the
     # lock. A try that turns out not to be wrong takes its count back.
-    counted = failures.count_try(email, _visitor(request))
+    counted = failures.count_try(email, visitor(request))
     if counted is None:
         raise Locked
     try:
@@ -132,22 +137,50 @@ def set_password(
 
 
 def finish_sign_in(request, person: Person) -> None:
-    """Sign `person` in on this browser, once every step of signing in has passed."""
+    """Sign `person` in on this browser, once their password has passed.
+
+    Those whose tags need it enter a code after this (see people/second_step.py), and only
+    then are their wrong tries forgotten: clearing them here would allow endless guesses
+    at codes by signing in again.
+    """
     login(request, person)
+    # login keeps what the session holds when the same person signs in again.
+    request.session.pop(_CODE_ENTERED, None)
+    request.session.pop(WAITING_SECRET, None)
+    request.entered_code = False
     request.session[_SIGNED_IN_AT] = timezone.now().timestamp()
     request.session[_STAMP] = person.sign_in_stamp
-    failures.clear(person.email, _visitor(request))
+    if not tags_of(person.pk) & NEEDS_SECOND_STEP:
+        failures.clear(person.email, visitor(request))
 
 
-def sign_in_stands(request) -> bool:
-    """Whether the sign-in of this signed-in request is still good."""
+def note_code_entered(request) -> None:
+    """Mark this sign-in as having entered a code, which finishes it."""
+    person = request.user
+    request.session.cycle_key()  # it can now do more, so a copy of the old key must not
+    request.session[_CODE_ENTERED] = True
+    request.entered_code = True
+    failures.clear(person.email, visitor(request))
+
+
+def code_entered(request) -> bool:
+    """Whether this sign-in has entered a code. Ask only about a sign-in that still stands."""
+    return request.user.is_authenticated and request.session.get(_CODE_ENTERED) is True
+
+
+def sign_in_stands(request, person: Person | None = None) -> bool:
+    """Whether the sign-in of this signed-in request is still good.
+
+    `person` is who to check it against, if not request.user, such as the account as the
+    database has it now.
+    """
     signed_in_at = request.session.get(_SIGNED_IN_AT)
     stamp = request.session.get(_STAMP)
     if signed_in_at is None or stamp is None:  # not made by finish_sign_in
         return False
     if timezone.now().timestamp() - signed_in_at >= settings.SIGN_IN_LASTS.total_seconds():
         return False
-    return constant_time_compare(stamp, request.user.sign_in_stamp)
+    return constant_time_compare(stamp, (person or request.user).sign_in_stamp)
 
 
 def end_sign_ins(person: Person, by: Actor) -> None:

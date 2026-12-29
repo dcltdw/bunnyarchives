@@ -1,4 +1,4 @@
-"""people's tables: accounts, and the recent wrong tries at signing in."""
+"""people's tables: accounts, authenticator apps, and what signing in has to remember."""
 
 import logging
 import secrets
@@ -126,3 +126,43 @@ class FailedSignIn(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=["email_hash", "address", "at"], name="failed_sign_in")]
+
+
+class Authenticator(Record):
+    """The authenticator app of an account. See people/second_step.py.
+
+    One is saved only once a code from the app has been right. A reset empties it, so
+    restoring it brings nothing back.
+    """
+
+    person = models.ForeignKey(Person, on_delete=models.PROTECT, related_name="+")
+    secret = models.TextField(blank=True)  # encrypted with the authenticator key
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+
+    kind = "authenticator"
+    parts = {
+        "person": Part(PartKind.CONTENT),
+        "secret": Part(PartKind.CREDENTIAL),
+        "confirmed_at": Part(PartKind.STATE),
+    }
+    parent_field = "person"
+
+    class Meta(Record.Meta):
+        constraints = [
+            models.UniqueConstraint(
+                fields=["person"],
+                condition=models.Q(deleted=False) & ~models.Q(secret=""),
+                name="one_authenticator_per_person",
+            )
+        ]
+
+
+class UsedCode(models.Model):
+    """A half-minute whose code an account has used, so it can't be used again."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    person_id = models.UUIDField()
+    step = models.BigIntegerField()  # half-minutes since 1970
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["person_id", "step"], name="used_code")]

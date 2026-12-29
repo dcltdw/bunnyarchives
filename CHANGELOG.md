@@ -92,6 +92,16 @@ starts a fresh one.
   it only if you may read that record; medical and contact details each need a
   rule of their own. No kind of record has any of these rules yet, so for now only
   your own text shows.
+- Authenticator codes. Holders of root, `TagAdmin` or `MedicalReader` also enter
+  a six-digit code from an authenticator app each time they sign in. Someone newly
+  given one of those tags sets up the app at their next page, from a QR code or a
+  key typed by hand. Until the code is entered those tags do nothing, and no other
+  page can be used, except to change a temporary password. Each code works once.
+  Five wrong passwords or codes from one address, or ten wrong codes for one
+  account from anywhere, stop further tries for 15 minutes. The secret behind the
+  codes is encrypted with its own key. An app can be reset only from root mode or
+  by the program, and there is no page for that yet. An existing development
+  database needs the packages installed again and `manage.py migrate`.
 
 ### Changed
 

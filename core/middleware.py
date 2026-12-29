@@ -2,6 +2,10 @@
 
 It is last in MIDDLEWARE: after whatever may sign someone out, so that `request.viewer` is
 who is still signed in, and inside what protects every response, so that refusals get that too.
+
+Some tags count only once a code from an authenticator app has been entered. Whatever checks
+the codes says so by setting `request.entered_code` to True before this runs. Without that,
+those tags don't count.
 """
 
 import logging
@@ -16,6 +20,7 @@ from django.utils.cache import add_never_cache_headers
 from core.access import Viewer
 from core.grants import tags_of
 from core.pages import Forbidden, mark_of
+from core.tags import NEEDS_SECOND_STEP
 
 # Django's own logger for requests, whose errors are printed even with debugging off.
 logger = logging.getLogger("django.request")
@@ -29,7 +34,7 @@ class Permissions:
         self.get_response = get_response
 
     def __call__(self, request):
-        request.viewer = _viewer(request.user)
+        request.viewer = _viewer(request)
         request.decisions = []  # what `require` has been asked
         request.must_ask = False
         request.page_broke = False
@@ -71,12 +76,14 @@ class Permissions:
         return None
 
 
-def _viewer(user) -> Viewer:
+def _viewer(request) -> Viewer:
     """Who is asking, with the tags they have now."""
+    user = request.user
     if not user.is_authenticated:
         return Viewer(None, frozenset(), frozenset())
     held = tags_of(user.pk)
-    return Viewer(user.pk, held, held)
+    entered = getattr(request, "entered_code", False) is True
+    return Viewer(user.pk, held, held if entered else held - NEEDS_SECOND_STEP)
 
 
 def _refuse(request, decision):

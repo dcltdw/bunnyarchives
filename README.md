@@ -7,8 +7,9 @@ Repo created at: 2026-08-20T20:04:31Z
 
 ## Run it on your own computer
 
-So far there is only a front page, signing in, changing your password, and a list of your edits
-awaiting merge, which stays empty until there are pages that edit things. You need a Mac or Linux
+So far there is only a front page, signing in (with a code from an authenticator app for those who
+need one), changing your password, and a list of your edits awaiting merge, which stays empty until
+there are pages that edit things. You need a Mac or Linux
 computer with Python 3.15, and these commands typed in a terminal, in this folder.
 
 1. Install the packages it needs, kept apart from the rest of your computer:
@@ -61,7 +62,41 @@ BUNNY_DEBUG=1 python manage.py dev_person ada@example.org
 ```
 
 Five wrong passwords within 15 minutes lock that account for your address for a while. The current
-password you type when changing it counts too.
+password you type when changing it counts too, and so do wrong codes.
+
+### A code from an authenticator app
+
+Holders of root, `TagAdmin` or `MedicalReader` also enter a six-digit code each time they sign in.
+To try it, you need an authenticator app, such as on your phone. There is no page for giving tags
+yet, so give your account one like this:
+
+```sh
+python manage.py shell -c "
+from core.grants import give
+from core.save import SYSTEM
+from people.models import Person
+give(Person.objects.get(email='ada@example.org').pk, tag='MedicalReader', by=SYSTEM)
+"
+```
+
+Then sign in, scan the QR code with the app (or type in the key shown under it), and enter the code
+the app shows. Codes depend on the time, so both clocks need to be right. Each code works once: if
+you sign in again straight away, wait for the next one.
+
+To start again, as if you had lost the app:
+
+```sh
+python manage.py shell -c "
+from core.save import SYSTEM
+from people.models import Person
+from people.second_step import reset
+reset(Person.objects.get(email='ada@example.org'), by=SYSTEM)
+"
+```
+
+Ten wrong codes for one account within 15 minutes, from any addresses, stop further codes for a
+while. A key file made by `bunnyarchives.keys make` already has the key that protects the app's
+secret.
 
 **If you have a database from before accounts were added**, delete it and start again: stop
 the site, delete the `data` folder (or the folder `BUNNY_DATA_DIR` names), and run
@@ -69,6 +104,9 @@ the site, delete the `data` folder (or the folder `BUNNY_DATA_DIR` names), and r
 
 **If you have a database from before tags and Roles were added**, keep it: run
 `python manage.py migrate` once.
+
+**If you have a database from before authenticator codes were added**, keep it: install the
+packages again (step 1), as there are new ones, then run `python manage.py migrate`.
 
 ### Settings
 

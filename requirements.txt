@@ -6,9 +6,13 @@ argon2-cffi-bindings==25.1.0
 asgiref==3.14.0
 cffi==2.1.1
 click==8.5.1
+# Not the newest: from 49.0.0 there is no ready-made build for Intel Macs.
+cryptography==48.0.1
 Django==6.1.4
 h11==0.16.0
 pycparser==3.12
+pyotp==2.12.5
+segno==1.6.6
 sqlcipher3==0.7.0
 sqlparse==0.6.1
 uvicorn==0.58.0

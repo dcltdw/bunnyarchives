@@ -12,8 +12,10 @@
     <a href="{% url 'home' %}">bunnyarchives</a>
     {% if user.is_authenticated %}
       <span>Signed in as {{ user.name|default:user.email }}</span>
-      <a href="{% url 'awaiting_list' %}">My edits awaiting merge</a>
-      <a href="{% url 'change_password' %}">Change password</a>
+      {% if not request.code_due %}
+        <a href="{% url 'awaiting_list' %}">My edits awaiting merge</a>
+        <a href="{% url 'change_password' %}">Change password</a>
+      {% endif %}
       <form method="post" action="{% url 'sign_out' %}">
         {% csrf_token %}
         <button type="submit">Sign out</button>
