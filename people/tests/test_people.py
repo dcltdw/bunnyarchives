@@ -17,6 +17,7 @@ from django.views.debug import ExceptionReporter
 
 from core import access
 from core.access import NeedsTags
+from core.access_change import fingerprint, password_changes, preview
 from core.grants import give, take_away
 from core.merge import save_or_keep
 from core.models import Change, Grant, Role
@@ -58,6 +59,11 @@ NO_EMAIL = "This account has no email address, so nobody can sign in to it."
 CHANGED_SINCE = "The password has been changed since that page was opened"
 NOT_STORED = "The password was not changed, because a later change is already stored."
 STILL_TEMPORARY = "This account still has a temporary password"
+PASSWORD_CHANGED = (
+    "The stored password of someone who would gain this changed after you were shown the "
+    "warning"
+)
+SOMETHING_CHANGED = "Someone else changed something after you were shown"
 
 CONTROL = "A name can't have tabs, line breaks or other control characters in it."
 DIRECTION = "A name can't have characters that turn the direction of writing round."
@@ -1008,6 +1014,52 @@ class TemporaryPasswordWarningTests(StaffTestCase):
         warning = self.warning(self.bea, "CheckIn")
         self.use_a_temporary_password(self.bea)
         self.assertEqual(self.press(warning, self.bea).status_code, 302)
+
+    def test_the_new_warning_says_whose_password_changed(self):
+        dot = make_person(DAN, name="<b>Dot</b>")
+        warning = self.warning(dot, "TagAdmin")
+        self.assertNotContains(warning, PASSWORD_CHANGED)
+        self.use_a_temporary_password(dot)
+        again = self.press(warning, dot)
+        self.assertContains(again, PASSWORD_CHANGED)
+        self.assertContains(
+            again, f"<li><bdi>&lt;b&gt;Dot&lt;/b&gt;</bdi> (<bdi>{DAN}</bdi>)</li>"
+        )
+        self.assertNotContains(again, "<b>Dot</b>")
+        self.assertContains(again, "If it wasn't, don't save")
+        # Read and accepted, it may still be given.
+        self.assertEqual(self.press(again, dot).status_code, 302)
+
+    def test_one_that_is_still_temporary_is_said_to_have_changed_too(self):
+        warning = self.warning(self.bea, "MedicalReader")
+        temporary.set_temporary_password(self.bea, by=self.by_ada())
+        again = self.press(warning, self.bea)
+        self.assertContains(again, PASSWORD_CHANGED)
+        self.assertContains(again, STILL_TEMPORARY)
+
+    def test_another_change_does_not_say_a_password_changed(self):
+        warning = self.warning(self.bea, "TagAdmin")
+        give(self.cat.pk, tag="CheckIn", by=SYSTEM)
+        other = make_person(DAN, name="Dan")
+        self.use_a_temporary_password(other)  # not someone who would gain this
+        again = self.press(warning, self.bea)
+        self.assertContains(again, SOMETHING_CHANGED)
+        self.assertNotContains(again, PASSWORD_CHANGED)
+
+    def test_only_those_whose_password_changed_are_named(self):
+        role = Role(name="Medics", tags=[])
+        save(Create(role), by=SYSTEM)
+        give(self.bea.pk, role=role, by=SYSTEM)
+
+        def add_medical():
+            found = Role.objects.get(pk=role.pk)
+            save(Update(found, {"tags": ["MedicalReader"]}, versions(found)), by=SYSTEM)
+
+        then = fingerprint(preview(add_medical))
+        self.assertEqual(password_changes(then, preview(add_medical)), frozenset())
+        give(self.cat.pk, role=role, by=SYSTEM)  # now would gain too, but changed nothing
+        self.use_a_temporary_password(self.bea)
+        self.assertEqual(password_changes(then, preview(add_medical)), {self.bea.pk})
 
     def test_the_warning_says_so_for_a_role_too(self):
         install_default_roles(SYSTEM)

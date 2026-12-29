@@ -143,7 +143,8 @@ account**.
 
 When a change would give root, `TagAdmin` or `MedicalReader` to someone who still has a temporary
 password, the warning says so: whoever set that password could sign in as them until they have
-chosen their own.
+chosen their own. If the stored password of someone who would gain one of these tags changes
+while the warning is on screen, pressing its button saves nothing and the next warning names them.
 
 ### Root mode
 

@@ -82,15 +82,17 @@ def _gaining_a_code_tag(changes: tuple[AccessChange, ...]) -> list[uuid.UUID]:
     ]
 
 
-def _passwords(person_ids: list[uuid.UUID]) -> list[list[str]]:
-    """Which change gave each of these accounts its password. Nothing of the password."""
+def _passwords(changes: tuple[AccessChange, ...]) -> dict[str, str]:
+    """For each who would gain a tag that needs a code, which change stored their password.
+
+    A person's ID to a change's. Nothing of the password or its hash.
+    """
     versions = PartVersion.objects.filter(
-        record_kind=get_user_model().kind, part="password", record_id__in=person_ids
+        record_kind=get_user_model().kind,
+        part="password",
+        record_id__in=_gaining_a_code_tag(changes),
     )
-    return sorted(
-        [str(record_id), str(change_id)]
-        for record_id, change_id in versions.values_list("record_id", "change_id")
-    )
+    return {str(who): str(change) for who, change in versions.values_list("record_id", "change_id")}
 
 
 def _hashed(value) -> str:
@@ -113,6 +115,9 @@ def _records() -> str:
 def fingerprint(changes: tuple[AccessChange, ...]) -> str:
     """Stands for every Role and grant as they are now, and what `changes` says would happen.
 
+    It is three parts joined by ".": the Roles and grants, what would happen, and whose
+    password was stored by which change (see password_changes).
+
     Ask in the same transaction as the preview. `changes` is what preview gave: it also
     moves with things that are no Role or grant, such as an account being deleted, with who
     the warning says has a temporary password, and with a new password for anyone who would
@@ -124,8 +129,24 @@ def fingerprint(changes: tuple[AccessChange, ...]) -> str:
         for each in changes
     )
     temporary = sorted(map(str, temporary_among(changes)))
-    passwords = _passwords(_gaining_a_code_tag(changes))
-    return f"{_records()}.{_hashed([would, temporary, passwords])}"
+    passwords = ",".join(f"{who}:{change}" for who, change in sorted(_passwords(changes).items()))
+    return f"{_records()}.{_hashed([would, temporary])}.{passwords}"
+
+
+def password_changes(then: str, changes: tuple[AccessChange, ...]) -> frozenset[uuid.UUID]:
+    """Those whose password has been stored anew since `fingerprint` gave `then`.
+
+    Only those who would have gained a tag that needs a code then, and still would by
+    `changes`. A password is stored anew when it is changed, and also when its owner types it
+    in and its hash is made again to newer settings.
+    """
+    stored = then.split(".")[2]
+    before = dict(each.split(":") for each in stored.split(",") if each)
+    return frozenset(
+        uuid.UUID(who)
+        for who, change in _passwords(changes).items()
+        if before.get(who, change) != change
+    )
 
 
 def records_stand(then: str) -> bool:

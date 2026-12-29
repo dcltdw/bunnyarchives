@@ -152,7 +152,8 @@ starts a fresh one.
   covers someone who holds `MedicalReader`, or could get it back, and has not set up an
   authenticator app, as whoever knew their password could set one up. A warning about access
   says when someone gaining root, `TagAdmin` or `MedicalReader` still has a temporary
-  password. The site's script takes a temporary password off its page as you leave it.
+  password, and names anyone gaining one whose stored password changed while it was on screen.
+  The site's script takes a temporary password off its page as you leave it.
 - Signing up and changing a password ask for the new password twice, and nothing
   changes if the two differ.
 

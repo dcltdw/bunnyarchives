@@ -23,6 +23,7 @@ from core.access import may
 from core.access_change import (
     LASTS,
     fingerprint,
+    password_changes,
     preview,
     read_confirmation,
     records_stand,
@@ -166,7 +167,8 @@ def confirm(request, about: str, make, *, back: str) -> HttpResponse:
                     proposal.change()
                     _remember(request, mark)
                     return _saved(request, proposal)
-                return _warning(proposal, changes, why=_OLD if same else CHANGED_SINCE)
+                why = _OLD if same else CHANGED_SINCE
+                return _warning(proposal, changes, why=why, then=found.fingerprint)
             except StaleEdit:
                 return _kept(proposal)
     except Refusal as refusal:
@@ -226,12 +228,14 @@ def nothing_changed(request, message: str, back: str, *, status: int = 200) -> H
     return render(request, "change_message.html", context, status=status)
 
 
-def _warning(proposal, changes, why=""):
+def _warning(proposal, changes, why="", then=""):
+    """`then` is the fingerprint of the warning whose button was pressed, if one was."""
     request = proposal.request
     ids = [each.person_id for each in changes]
     accounts = get_user_model().all_objects.filter(pk__in=ids)
     who = {pk: (name, email) for pk, name, email in accounts.values_list("pk", "name", "email")}
     temporary = temporary_among(changes)
+    repassworded = password_changes(then, changes) if then else frozenset()
     people = [
         {
             "id": each.person_id,
@@ -254,6 +258,7 @@ def _warning(proposal, changes, why=""):
     )
     context = proposal.shown() | {
         "why": why,
+        "repassworded": [row["label"] for row in people if row["id"] in repassworded],
         "role_now": proposal.role_now(),
         "people": people,
         "losing": sum(1 for row in people if row["lost"]),
