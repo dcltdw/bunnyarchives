@@ -104,7 +104,10 @@ class BunnyTestCase(TestCase):
 
 
 class BunnyTransactionTestCase(TransactionTestCase):
-    """For tests that need real commits. Tables are emptied after each test."""
+    """For tests that need real commits. Tables are emptied after each test.
+
+    Not for one that writes the root log: the database won't let that table be emptied.
+    """
 
     def _fixture_teardown(self):
         with unwatched():

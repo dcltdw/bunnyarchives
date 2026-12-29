@@ -16,7 +16,7 @@ from django.views.decorators.debug import sensitive_variables
 from core.grants import tags_of
 from core.save import Actor, Refusal, Update, save
 from core.tags import NEEDS_SECOND_STEP
-from people import failures
+from people import failures, root_mode
 from people.hashing import (
     Busy,  # noqa: F401  (part of this module's interface)
     hash_password,
@@ -143,6 +143,10 @@ def finish_sign_in(request, person: Person) -> None:
     then are their wrong tries forgotten: clearing them here would allow endless guesses
     at codes by signing in again.
     """
+    # Before login, which may empty the session. It belonged to the sign-in there was.
+    if root_mode.end(request):
+        # So a page still loading with the old key can't save the mark back.
+        request.session.cycle_key()
     login(request, person)
     # login keeps what the session holds when the same person signs in again.
     request.session.pop(_CODE_ENTERED, None)

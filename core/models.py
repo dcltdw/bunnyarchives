@@ -1,4 +1,6 @@
-"""core's tables: the change log, the version of each part, refused edits, Roles and grants."""
+"""core's tables: the change log, the root log, the version of each part, refused edits, Roles
+and grants.
+"""
 
 import uuid
 
@@ -34,6 +36,34 @@ class Change(Guarded):
     class Meta:
         ordering = ["seq"]
         indexes = [models.Index(fields=["record_kind", "record_id"], name="change_record")]
+
+
+class RootLogEntry(Guarded):
+    """One line of the root log: what someone did in root mode, or their going in or out of it.
+
+    The database refuses to change or delete a line (migration 0004), and nothing clears old
+    ones. So it holds no value of a medical or contact part: see core.root_log. A migration that
+    remakes this table would drop the triggers that refuse, and has to make them again.
+    """
+
+    seq = models.BigAutoField(primary_key=True)  # the order they were written in
+    id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    at = models.DateTimeField()  # this machine's clock as it was written, whatever made_at said
+    actor_id = models.UUIDField()
+    what = models.CharField(max_length=10)  # "entered", "left" or "change"
+    # The rest are filled in only for a change, and then as its line in the change log has them.
+    change_id = models.UUIDField(null=True)
+    action_id = models.UUIDField(null=True)
+    op = models.CharField(max_length=10, blank=True)
+    record_kind = models.CharField(max_length=40, blank=True)
+    record_id = models.UUIDField(null=True)
+    part = models.CharField(max_length=100, blank=True)
+    before = models.JSONField(null=True)
+    after = models.JSONField(null=True)
+    superseded = models.BooleanField(default=False)  # it arrived late and changed nothing
+
+    class Meta:
+        ordering = ["seq"]
 
 
 class PartVersion(Guarded):

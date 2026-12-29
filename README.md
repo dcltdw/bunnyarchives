@@ -8,8 +8,8 @@ Repo created at: 2026-08-20T20:04:31Z
 ## Run it on your own computer
 
 So far there is only a front page, signing in (with a code from an authenticator app for those who
-need one), changing your password, and a list of your edits awaiting merge, which stays empty until
-there are pages that edit things. You need a Mac or Linux
+need one), changing your password, root mode and its log, and a list of your edits awaiting merge,
+which stays empty until there are pages that edit things. You need a Mac or Linux
 computer with Python 3.15, and these commands typed in a terminal, in this folder.
 
 1. Install the packages it needs, kept apart from the rest of your computer:
@@ -98,6 +98,30 @@ Ten wrong codes for one account within 15 minutes, from any addresses, stop furt
 while. A key file made by `bunnyarchives.keys make` already has the key that protects the app's
 secret.
 
+### Root mode
+
+Holding root allows nothing until you switch to root mode. To try it, give your account the root
+tag:
+
+```sh
+python manage.py shell -c "
+from core.grants import give
+from core.save import SYSTEM
+from people.models import Person
+give(Person.objects.get(email='ada@example.org').pk, tag='root', by=SYSTEM)
+"
+```
+
+The only holder of root can't have it taken away again until someone else holds it too.
+
+Sign in and enter a code as above, follow **Switch to root mode** at the top of the page, and give
+your password again. Every page then has a banner saying so, with a button to leave. Root mode also
+ends when you sign out, and after an hour in which you do nothing.
+
+What is done in root mode is listed at <http://127.0.0.1:8000/root-log/>. The database refuses to
+change or delete those entries, so to empty the log on your own computer you have to start again
+with a new database, as below.
+
 **If you have a database from before accounts were added**, delete it and start again: stop
 the site, delete the `data` folder (or the folder `BUNNY_DATA_DIR` names), and run
 `python manage.py migrate`. You will also need to install the packages again (step 1).
@@ -107,6 +131,9 @@ the site, delete the `data` folder (or the folder `BUNNY_DATA_DIR` names), and r
 
 **If you have a database from before authenticator codes were added**, keep it: install the
 packages again (step 1), as there are new ones, then run `python manage.py migrate`.
+
+**If you have a database from before root mode was added**, keep it: run
+`python manage.py migrate` once.
 
 ### Settings
 

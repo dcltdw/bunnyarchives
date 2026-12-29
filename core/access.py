@@ -144,6 +144,24 @@ class RootMode(Rule):
         return "root mode"
 
 
+class HoldsRoot(Rule):
+    """Holding a root tag that counts now. For switching root mode on, and nothing else.
+
+    Holding root allows nothing by itself: see RootMode for what takes root mode.
+    """
+
+    def tags(self):
+        return ("root",)
+
+    def judge(self, viewer, record):
+        if "root" in viewer.active:
+            return True, Because.TAGS, "you hold root"
+        return False, Because.MISSING_TAGS, ""
+
+    def takes(self):
+        return "the tag root"
+
+
 class AnyOf(Rule):
     """Any one of these rules."""
 

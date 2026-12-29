@@ -7,7 +7,7 @@ from django.views.decorators.debug import sensitive_post_parameters, sensitive_v
 
 from core.access import SignedIn, declare
 from core.pages import page
-from core.save import Actor, Refusal
+from core.save import Refusal
 from people.forms import ChangePasswordForm
 from people.sign_in import Busy, Locked, set_password, try_password
 from people.views.sign_in import LOCKED
@@ -61,6 +61,6 @@ def _change(request, current_password, new_password) -> bool:
         request.session[HASH_SESSION_KEY] = person.get_session_auth_hash()
         request.session.save()
     # Only if nobody has changed it since it was checked, such as by setting a temporary one.
-    set_password(person, new_password, by=Actor(person.pk), verified_hash=person.password)
+    set_password(person, new_password, by=request.viewer.actor(), verified_hash=person.password)
     update_session_auth_hash(request, person)  # the other sign-ins end, and this one stays
     return True

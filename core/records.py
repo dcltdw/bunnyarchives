@@ -181,6 +181,7 @@ NOT_RECORDS = {
     "sessions.Session": "who is signed in just now, which is nothing to audit or sync",
     "core.Change": "the change log itself",
     "core.PartVersion": "worked out from the change log: the last change to each part",
+    "core.RootLogEntry": "the root log, written only by save and core.root_log",
     "people.FailedSignIn": "a count for the lock on signing in: nothing to audit or sync",
     "people.UsedCode": "so a code works only once, for a minute or so: nothing to audit or sync",
 }

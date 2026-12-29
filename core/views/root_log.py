@@ -1,0 +1,81 @@
+"""The root log, for those who may read it. Shown a page at a time, as it only grows."""
+
+import json
+import re
+
+from django.contrib.auth import get_user_model
+from django.shortcuts import render
+
+from core.access import AnyOf, NeedsTags, RootMode, declare
+from core.models import RootLogEntry
+from core.pages import page
+from core.records import PartKind, all_kinds
+
+declare("rootlog.read", AnyOf(NeedsTags("RootLogReader"), RootMode()), "read the root log")
+
+PAGE_SIZE = 50
+_PLACE = re.compile(r"[0-9]{1,18}")  # a seq, and no longer than the database can hold
+
+_DONE = {
+    "create": "Created",
+    "update": "Changed",
+    "delete": "Deleted",
+    "restore": "Restored",
+    "purge": "Emptied",
+}
+_NOTED = {"entered": "Switched root mode on", "left": "Root mode ended"}
+
+
+@page("rootlog.read")
+def read_root_log(request):
+    before = request.GET.get("before")
+    entries = RootLogEntry.objects.order_by("-seq")
+    if before is not None:
+        if not _PLACE.fullmatch(before):
+            return render(request, "root_log.html", {"no_such_place": True}, status=400)
+        entries = entries.filter(seq__lt=int(before))
+    found = list(entries[: PAGE_SIZE + 1])
+    shown = found[:PAGE_SIZE]
+    ids = {entry.actor_id for entry in shown}
+    # Deleted accounts too: what they did stays theirs.
+    names = dict(get_user_model().all_objects.filter(pk__in=ids).values_list("pk", "name"))
+    context = {
+        "rows": [_row(entry, names) for entry in shown],
+        "newest": before is None,
+        "older": shown[-1].seq if len(found) > PAGE_SIZE else None,
+    }
+    return render(request, "root_log.html", context)
+
+
+def _row(entry, names):
+    """One entry, in the words the page shows."""
+    row = {"entry": entry, "who": names.get(entry.actor_id) or "No name"}
+    if entry.what != "change":
+        return row | {"done": _NOTED.get(entry.what, entry.what)}
+    record_type = all_kinds().get(entry.record_kind)
+    part = record_type.parts.get(entry.part) if record_type else None
+    record = record_type._meta.verbose_name if record_type else entry.record_kind
+    name = record_type._meta.get_field(entry.part).verbose_name if part else entry.part
+    hidden = bool(part) and (part.medical or part.contact or part.kind is PartKind.CREDENTIAL)
+    lines = []
+    if not hidden and entry.op != "purge":
+        for label, value in (("Before", entry.before), ("After", entry.after)):
+            # A change to nothing, or from it, says so. A new record has nothing before.
+            if value is not None or entry.op == "update":
+                lines.append((label, _as_text(value)))
+    return row | {
+        "done": _DONE.get(entry.op, entry.op),
+        "record": record,
+        "part": name,
+        "hidden": hidden,
+        # Not called "values": a row without it would offer a dictionary's own.
+        "lines": lines,
+    }
+
+
+def _as_text(value):
+    if value is None:
+        return "nothing"
+    if isinstance(value, str):
+        return value or "(empty)"
+    return json.dumps(value, ensure_ascii=False, sort_keys=True)

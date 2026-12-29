@@ -26,6 +26,39 @@ header > :nth-child(2) {
   margin-left: auto;
 }
 
+/* The words and the frame say it is root mode. The colour only helps. */
+.root-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 1rem;
+  margin-bottom: 1rem;
+  border: 6px double;
+  padding: 0 1rem 0.5rem;
+  background: rgb(220 0 0 / 0.15);
+  font-weight: bold;
+}
+
+/* Long values and IDs wrap, so a narrow screen needn't scroll sideways. */
+.log {
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.log li {
+  border-top: 1px solid;
+}
+
+.log p {
+  margin: 0.5rem 0;
+}
+
+.log dd {
+  white-space: pre-wrap;
+}
+
 label {
   display: block;
 }

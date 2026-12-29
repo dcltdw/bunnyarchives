@@ -9,11 +9,13 @@ For statuses, signals, credentials and deleted marks the change made last wins: 
 the later `(made_at, id)`. A late one is logged as `superseded` and nothing else happens.
 Times aren't corrected, so a change dated ahead of this machine's clock by more than
 `MAX_CLOCK_AHEAD` is refused: it would beat everything made after it.
+
+What is done in root mode is written to the root log as well (core.root_log).
 """
 
 import datetime
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from django.core.exceptions import ImproperlyConfigured
@@ -30,6 +32,7 @@ from core.records import (
     all_kinds,
     writing,
 )
+from core.root_log import in_root_request, log_change
 from core.values import (
     FIELD_TYPES,  # noqa: F401  (part of this module's interface)
     _check_allowed,
@@ -498,6 +501,8 @@ class _Action:
         )
         with writing():
             Change.objects.bulk_create([change])
+            if self.by.root_mode:
+                log_change(change, part)
             if (name or own_mark) and not superseded:
                 # A version's time never moves back, or a change made in between would get
                 # in. It would after a late purge, and what follows one in the same action.
@@ -532,6 +537,12 @@ def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
         raise TypeError("save() needs to be told who is saving: by=Actor(...).")
     if not isinstance(by.person_id, uuid.UUID | None):
         raise ValueError("The person ID of whoever is saving must be a UUID.")
+    if by.root_mode and by.person_id is None:
+        raise ValueError("Only a person can be in root mode.")
+    # Whoever is in root mode does everything in that request as root, so the root log can't
+    # be missed by a page that built its own Actor.
+    if not by.root_mode and in_root_request(by.person_id):
+        by = replace(by, root_mode=True)
     for op in ops:
         if not isinstance(op, (Create, Update, Delete, Restore, Purge)):
             raise TypeError(f"save() can't do a {type(op).__name__}.")

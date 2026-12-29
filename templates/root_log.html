@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+
+{% block title %}Root log – bunnyarchives{% endblock %}
+
+{% block content %}
+  <h1>Root log</h1>
+  {% if no_such_place %}
+    <p class="error" role="alert">There is no such place in the log.</p>
+    <p><a href="{% url 'root_log' %}">Newest entries</a></p>
+  {% else %}
+    <p>What was done in root mode, newest first. Nobody can change or delete an entry.</p>
+    <p>Passwords, and medical and contact details, are named here but their values are not kept. That root mode ended is written when it is noticed, which can be later than when it ended.</p>
+    {% if rows %}
+      <ul class="log">
+        {% for row in rows %}
+          <li>
+            <p><time datetime="{{ row.entry.at|date:'c' }}">{{ row.entry.at|date:"j F Y, H:i:s T" }}</time> – {{ row.who }} (account {{ row.entry.actor_id }})</p>
+            <p><strong>{{ row.done }}</strong>{% if row.record %}: {{ row.record }} {{ row.entry.record_id }}{% endif %}{% if row.part %}, {{ row.part }}{% endif %}</p>
+            {% if row.hidden %}<p>Values not kept in this log.</p>{% endif %}
+            {% if row.lines %}
+              <dl>
+                {% for label, value in row.lines %}
+                  <dt>{{ label }}</dt>
+                  <dd>{{ value }}</dd>
+                {% endfor %}
+              </dl>
+            {% endif %}
+            {% if row.entry.superseded %}<p>Arrived late, so it changed nothing.</p>{% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    {% elif newest %}
+      <p>Nothing has been done in root mode.</p>
+    {% else %}
+      <p>There is nothing older.</p>
+    {% endif %}
+    <nav aria-label="Pages of the log">
+      <p>
+        {% if not newest %}<a href="{% url 'root_log' %}">Newest entries</a>{% endif %}
+        {% if older %}<a href="{% url 'root_log' %}?before={{ older }}">Older entries</a>{% endif %}
+      </p>
+    </nav>
+  {% endif %}
+{% endblock %}

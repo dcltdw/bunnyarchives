@@ -563,7 +563,7 @@ class AwaitingMergeItemTests(AwaitingMergeTestCase):
 
 
 class AwaitingMergeInRootModeTests(AwaitingMergeTestCase):
-    """Root mode can't be switched on yet, so the viewer is made to be in it."""
+    """The viewer is made to be in root mode. Switching it on is people's, and tested there."""
 
     def setUp(self):
         super().setUp()

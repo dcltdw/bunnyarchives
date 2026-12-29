@@ -3,6 +3,7 @@ from django.contrib.auth.views import redirect_to_login
 from django.shortcuts import redirect
 from django.utils.cache import add_never_cache_headers
 
+from people import root_mode
 from people.second_step import code_is_due
 from people.sign_in import code_entered, sign_in_stands
 
@@ -18,7 +19,8 @@ class SignInLimits:
 
     It sends someone with a temporary password to change it, whatever page they asked for,
     and after that someone who has yet to enter a code to enter one. It tells core whether
-    this sign-in has entered one, by `request.entered_code`.
+    this sign-in has entered one, by `request.entered_code`, and whether it is in root mode,
+    by `request.root_mode` (see people/root_mode.py).
 
     It also tells the browser not to store what a signed-in person is sent. Our own files are
     sent before the request gets this far.
@@ -28,8 +30,15 @@ class SignInLimits:
         self.get_response = get_response
 
     def __call__(self, request):
+        # Read before anything looks at request.user: that empties the session of a sign-in
+        # whose password has changed, and the end of its root mode still has to be written.
+        root_mark = root_mode.session_mark(request)
         signed_in = request.user.is_authenticated
-        if signed_in and not sign_in_stands(request):
+        stands = signed_in and sign_in_stands(request)
+        request.root_mode = root_mode.check(
+            request, root_mark, signed_in=stands and code_entered(request)
+        )
+        if signed_in and not stands:
             logout(request)
         request.entered_code = code_entered(request)
         request.code_due = False  # worked out below, once core has looked up the tags
