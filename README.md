@@ -65,10 +65,13 @@ and then never closes again, whatever changes later:
 - at least one required waiver is defined;
 - the current rulebook edition is set.
 
+**Keep a new site off the public internet until you have typed the code.** A stranger can't get in,
+but five wrong tries lock the code, whoever makes them, and you would need a new one.
+
 1. On the server, run `python manage.py start_setup`. It prints the database folder and a code. The
    code is shown only then. It works once, for 24 hours, and only in the browser you type it in.
-   Five wrong tries lock it. Running the command again makes a new code and shuts out whoever
-   typed an earlier one.
+   Five wrong tries lock it. Running the command again stops the earlier code and shuts out whoever
+   typed it, even if it then refuses the setup file.
 2. Open `/setup/` on the site, type the code, and go through the steps: the site's name and time
    zone, how many may hold root, the rulebook edition, the required waivers, and the root holders.
    Each step is saved as you go, so you can stop and come back, with a new code if need be. To try
@@ -78,9 +81,20 @@ and then never closes again, whatever changes later:
    choose their own password and set up an authenticator app. When enough of them have done so, the
    site opens and the wizard is gone.
 
+When you have finished in the wizard, press **Close the wizard**, above all on a computer that others
+use.
+
+The wizard gives root only to accounts it makes. If someone who is to hold root already has an
+account, use another email address, or have a root holder give that account root in root mode.
+
 Check each email address as you type it: the wizard can't change it. If one is wrong, add the right
 one (raising the maximum first if you are at it), and once the site is open take root from the wrong
 one, in root mode.
+
+**If the server's clock was wrong** while you were setting up, correct it and run `start_setup`
+again. Accounts are different: one made while the clock was ahead can't have its password changed
+until that time comes round. Add another root holder in its place (raising the maximum first if you
+are at it), or, on a site that isn't open yet, delete the `data` folder and start again.
 
 **Writing the answers in advance.** Copy [docs/setup-file.example.toml](docs/setup-file.example.toml)
 to somewhere outside this folder, as it will hold people's names and email addresses, edit it, and
