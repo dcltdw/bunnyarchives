@@ -6,6 +6,7 @@
   <title>{% if request.viewer.root_mode %}[Root mode] {% endif %}{% block title %}bunnyarchives{% endblock %}</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="{% static 'site.css' %}">
+  <script src="{% static 'submit-once.js' %}"></script>
 </head>
 <body>
   {% if request.viewer.root_mode %}
