@@ -1,5 +1,8 @@
 """Every page says who may see it, with `page` or `public_page`. core.middleware holds it to that.
 
+While a new site is being set up (the Bootstrap Lock, first_run), every page is closed unless
+it says during_setup=True, so a new page is closed without anyone having to remember.
+
 One of the two goes on every view. Never use cache_page on any page, wherever it is put and
 even on a public one: every page shows who is signed in, so a stored copy would show the next
 visitor the first one's page.
@@ -24,6 +27,7 @@ class PageMark:
 
     action: str | None = None  # asked before the view runs
     why: str | None = None  # why it is open to everyone
+    during_setup: bool = False  # open on a site whose setup isn't finished
 
 
 class Forbidden(PermissionDenied):
@@ -45,7 +49,7 @@ def _mark(view, mark):
     view.page_mark = mark
 
 
-def page(action: str | None = None, *, per_record: bool = False):
+def page(action: str | None = None, *, per_record: bool = False, during_setup: bool = False):
     """Ask `action` before the view runs, or, with per_record=True, have the view ask.
 
     A per-record view calls `require` once it has the record, and before it changes anything.
@@ -65,19 +69,19 @@ def page(action: str | None = None, *, per_record: bool = False):
                 require(request, action)
             return view(request, *args, **kwargs)
 
-        _mark(asking, PageMark(action=action))
+        _mark(asking, PageMark(action=action, during_setup=during_setup))
         return asking
 
     return decorate
 
 
-def public_page(why: str):
+def public_page(why: str, *, during_setup: bool = False):
     """Open to everyone, signed in or not. `why` is shown at the foot of the page."""
     if not isinstance(why, str) or not why.strip():
         raise ValueError("public_page() needs to be told why the page is open to everyone.")
 
     def decorate(view):
-        _mark(view, PageMark(why=why))
+        _mark(view, PageMark(why=why, during_setup=during_setup))
         return view
 
     return decorate

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+
+{% block title %}Site name and time zone – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Site name and time zone</h1>
+  {% include "_setup_steps.html" %}
+  {% include "_setup_errors.html" %}
+  <form method="post" action="{% url 'setup_site' %}">
+    {% csrf_token %}
+    {% for field, version in seen.items %}<input type="hidden" name="{{ field }}" value="{{ version }}">{% endfor %}
+    <div class="field">
+      <label for="site_name">Site name, shown at the top of every page</label>
+      <input type="text" id="site_name" name="site_name" value="{{ name_in_box }}" autocomplete="off">
+      {% if from_file.site_name %}<p>Filled in from the setup file, and not saved until you press the button. Saved now: {{ from_file.site_name }}.</p>{% endif %}
+    </div>
+    <div class="field">
+      <label for="time_zone">Times are shown in this zone</label>
+      <select id="time_zone" name="time_zone">
+        {% if not known_zone %}<option value="" selected>Choose a time zone</option>{% endif %}
+        {% for name in zones %}<option value="{{ name }}"{% if name == zone_in_box %} selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select>
+      {% if from_file.time_zone %}<p>Filled in from the setup file, and not saved until you press the button. Saved now: {{ from_file.time_zone }}.</p>{% endif %}
+    </div>
+    <p><button type="submit">Save and continue</button></p>
+  </form>
+{% endblock %}

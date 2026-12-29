@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+
+{% block title %}Finish – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Finish</h1>
+  {% include "_setup_steps.html" %}
+  <p>The site opens by itself as soon as nothing is missing, and the wizard is then gone.</p>
+  <h2>Still needed</h2>
+  {% if missing %}
+    <ul>{% for each in missing %}<li>{{ each }}</li>{% endfor %}</ul>
+  {% else %}
+    <p>Nothing.</p>
+  {% endif %}
+  <h2>Root holders</h2>
+  {% if holders %}
+    <ul class="people">
+      {% for holder in holders %}
+        <li><bdi>{{ holder.name|default:"No name" }}</bdi> (<bdi>{{ holder.email }}</bdi>)<br>
+          Authenticator app set up: {% if holder.ready %}Yes{% else %}Not yet{% endif %}</li>
+      {% endfor %}
+    </ul>
+    <p>Each of them now opens <a href="{% url 'sign_in' %}">Sign in</a>, on their own computer or in turn on this one, signs in with their temporary password, chooses their own, and sets up an authenticator app.</p>
+    <p>Signing out on the computer you are using now closes the wizard on it. To open it again, run <code>python manage.py start_setup</code> on the server.</p>
+  {% else %}
+    <p>Nobody yet. <a href="{% url 'setup_root_holders' %}">Add the root holders</a>.</p>
+  {% endif %}
+{% endblock %}

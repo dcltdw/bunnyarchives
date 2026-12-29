@@ -27,7 +27,7 @@ _LOADED = "core.ops-form"  # the salt of what a form was loaded with
 _BOXES = {"site-name": "site", "time-zone": "zone"}
 
 
-@page("ops.edit")
+@page("ops.edit", during_setup=True)
 def server_settings(request):
     if request.method != "POST":
         return _page(request)

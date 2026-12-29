@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+
+{% block title %}Who may hold root – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Who may hold root</h1>
+  {% include "_setup_steps.html" %}
+  <p>Root can see and change everything. The site stays closed until at least the minimum number of people hold it and have set up their authenticator app. The minimum can't be below 2.</p>
+  {% include "_setup_errors.html" %}
+  <form method="post" action="{% url 'setup_limits' %}">
+    {% csrf_token %}
+    {% for field, version in seen.items %}<input type="hidden" name="{{ field }}" value="{{ version }}">{% endfor %}
+    <div class="field">
+      <label for="min">Minimum</label>
+      <input type="text" id="min" name="min" value="{{ min }}" inputmode="numeric" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="max">Maximum</label>
+      <input type="text" id="max" name="max" value="{{ max }}" inputmode="numeric" autocomplete="off">
+    </div>
+    {% if from_file %}<p>Filled in from the setup file, and not saved until you press the button. Saved now: {{ from_file }}.</p>{% endif %}
+    <p><button type="submit">Save and continue</button></p>
+  </form>
+{% endblock %}

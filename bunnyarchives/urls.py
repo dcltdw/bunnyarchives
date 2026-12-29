@@ -8,4 +8,5 @@ urlpatterns = [
     path("", home, name="home"),
     path("", include("core.urls")),
     path("", include("people.urls")),
+    path("", include("first_run.urls")),
 ]

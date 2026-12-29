@@ -30,7 +30,7 @@ UNCHANGED = "You didn't change anything."
 UNREADABLE = "This form couldn't be read, so nothing was changed. Here it is as things are now."
 
 
-@page("policy.edit")
+@page("policy.edit", during_setup=True)
 def policy_list(request):
     rows = [
         {"key": key, "name": policy.name} | _shown(key, policies.get(key))
@@ -40,7 +40,7 @@ def policy_list(request):
     return render(request, "policy_list.html", context)
 
 
-@page("policy.edit")
+@page("policy.edit", during_setup=True)
 def edit_policy(request, key):
     if key not in policies.POLICIES:
         raise Http404

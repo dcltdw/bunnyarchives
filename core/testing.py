@@ -11,6 +11,7 @@ from django.db import connections
 from django.db.backends.signals import connection_created
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.test.runner import DiscoverRunner
+from django.utils.module_loading import import_string
 
 from core.records import Guarded, UseSave, is_writing
 
@@ -99,11 +100,26 @@ class Runner(DiscoverRunner):
         self.database_folder.cleanup()
 
 
-class BunnyTestCase(TestCase):
+class _Site:
+    """Each test starts on a site that has been set up, as most of the program needs.
+
+    Set set_up_site to False for a database nobody has set up. How a site is set up is for
+    the settings to name (TEST_SET_UP_SITE), as core can't import the app that does it.
+    """
+
+    set_up_site = True
+
+    def _callSetUp(self):  # before setUp, whether or not that calls the one above it
+        if self.set_up_site:
+            import_string(settings.TEST_SET_UP_SITE)()
+        super()._callSetUp()
+
+
+class BunnyTestCase(_Site, TestCase):
     """For most database tests. Each test is undone when it ends."""
 
 
-class BunnyTransactionTestCase(TransactionTestCase):
+class BunnyTransactionTestCase(_Site, TransactionTestCase):
     """For tests that need real commits. Tables are emptied after each test.
 
     Not for one that writes the root log: the database won't let that table be emptied.

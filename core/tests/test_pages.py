@@ -67,7 +67,19 @@ class SiteRoutesTests(SimpleTestCase):
     def test_only_these_pages_are_open_to_everyone(self):
         # Adding one is a decision, so it is written down here as well.
         names = {route.name for route in self.routes if getattr(mark_of(route.callback), "why", None)}
-        self.assertEqual(names, {"home", "sign_in", "sign_up", "sign_out"})
+        # The setup wizard's need no account: the code from the server is what lets someone
+        # in, and first_run's tests hold each of them to asking for it.
+        wizard = {
+            "setup",
+            "setup_site",
+            "setup_limits",
+            "setup_edition",
+            "setup_waivers",
+            "setup_root_holders",
+            "setup_temporary_password",
+            "setup_done",
+        }
+        self.assertEqual(names, {"home", "sign_in", "sign_up", "sign_out"} | wizard)
 
 
 class MarkingTests(SimpleTestCase):

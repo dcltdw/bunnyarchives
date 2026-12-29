@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+
+{% block title %}The site is open – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>The site is open</h1>
+  <p class="saved" role="status">Saved. That was the last thing needed, so setup is finished and the wizard is now gone.</p>
+  <p><a href="{% url 'sign_in' %}">Sign in</a></p>
+{% endblock %}
+
+{# No permission was asked about, so there is nothing to explain. #}
+{% block why %}{% endblock %}

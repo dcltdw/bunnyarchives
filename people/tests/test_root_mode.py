@@ -537,6 +537,15 @@ class LookTests(RootModeTestCase):
             "policy_list",
             "edit_policy",
             "server_settings",
+            # The setup wizard's: on a site that is set up, each is the "not found" page.
+            "setup",
+            "setup_site",
+            "setup_limits",
+            "setup_edition",
+            "setup_waivers",
+            "setup_root_holders",
+            "setup_temporary_password",
+            "setup_done",
         }
 
         client = self.signed_in()

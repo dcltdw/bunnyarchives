@@ -233,6 +233,7 @@ class RootLimitTests(PolicyTestCase):
         self.assertEqual(get("root-holders"), {"min": 2, "max": 2})
 
     def test_setup_counts_as_finished_unless_an_app_says_otherwise(self):
+        self.assertTrue(policies._finished_unless_told())
         self.assertTrue(policies.setup_is_finished())
         with mock.patch.object(policies, "_setup_finished", policies._setup_finished):
             policies.set_setup_check(lambda: False)

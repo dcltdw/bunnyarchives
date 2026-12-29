@@ -59,7 +59,7 @@ class GiveForm(forms.Form):
         return cleaned
 
 
-@page("grant.read")
+@page("grant.read", during_setup=True)
 def access_list(request):
     accounts = Person.objects.values_list("pk", "name", "email")
     ordered = sorted(accounts, key=lambda row: (folded(row[1]), row[2], str(row[0])))
@@ -67,7 +67,7 @@ def access_list(request):
     return render(request, "access_list.html", context)
 
 
-@page("grant.read")
+@page("grant.read", during_setup=True)
 def person_access(request, person_id):
     person = Person.objects.filter(pk=person_id).first()
     if person is None:
@@ -100,7 +100,7 @@ def person_access(request, person_id):
     return render(request, "access_person.html", context)
 
 
-@page("grant.create")
+@page("grant.create", during_setup=True)
 def give_access(request, person_id):
     # A link changes nothing. Someone who had to sign in first arrives this way.
     if request.method != "POST":
@@ -122,7 +122,7 @@ def give_access(request, person_id):
     return warn(make({"role": str(role) if role else "", "tag": form.cleaned_data["tag"]}))
 
 
-@page("grant.edit")
+@page("grant.edit", during_setup=True)
 def take_away_access(request, person_id, grant_id):
     if request.method != "POST":
         return redirect("person_access", person_id)
@@ -139,7 +139,7 @@ def take_away_access(request, person_id, grant_id):
     return warn(make({}))
 
 
-@page("grant.edit")
+@page("grant.edit", during_setup=True)
 def remove_access(request, person_id):
     if request.method != "POST":
         return redirect("person_access", person_id)

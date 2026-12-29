@@ -20,7 +20,7 @@ declare("person.leave_root_mode", SignedIn(), "leave root mode")
 @sensitive_variables()
 @sensitive_post_parameters("password")
 @never_cache
-@page("person.enter_root_mode")
+@page("person.enter_root_mode", during_setup=True)
 def enter(request):
     if request.viewer.root_mode:
         return redirect("home")
@@ -50,7 +50,7 @@ def enter(request):
     return render(request, "root_mode.html", {"error": error}, status=status)
 
 
-@page("person.leave_root_mode")
+@page("person.leave_root_mode", during_setup=True)
 def leave(request):
     # A link changes nothing. Someone who had to sign in first arrives this way.
     if request.method == "POST":

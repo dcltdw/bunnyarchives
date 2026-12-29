@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+
+{% block title %}Required waivers – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Required waivers</h1>
+  {% include "_setup_steps.html" %}
+  <p>The waivers players have to sign. The site needs at least one before it opens.</p>
+  {% include "_setup_errors.html" %}
+  {% if waivers %}
+    <ul class="people">
+      {% for waiver in waivers %}
+        <li>
+          <bdi>{{ waiver.name }}</bdi>, version <bdi>{{ waiver.version }}</bdi>
+          <form method="post" action="{% url 'setup_waivers' %}">
+            {% csrf_token %}
+            <button type="submit" name="remove" value="{{ waiver.id }}">Remove <span class="unseen">{{ waiver.name }}</span></button>
+          </form>
+        </li>
+      {% endfor %}
+    </ul>
+    <p><a href="{% url 'setup_root_holders' %}">Continue to the root holders</a></p>
+  {% else %}
+    <p>None yet.</p>
+  {% endif %}
+  <h2>Add a waiver</h2>
+  <form method="post" action="{% url 'setup_waivers' %}">
+    {% csrf_token %}
+    <div class="field">
+      <label for="name">Name</label>
+      <input type="text" id="name" name="name" value="{{ new.name }}" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="version">Version</label>
+      <input type="text" id="version" name="version" value="{{ new.version }}" autocomplete="off">
+    </div>
+    {% if from_file %}<p>Filled in from the setup file, and not saved until you press the button.</p>{% endif %}
+    <p><button type="submit">Add the waiver</button></p>
+  </form>
+{% endblock %}

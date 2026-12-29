@@ -20,7 +20,7 @@ LOCKED = "Too many wrong tries. Wait 15 minutes, then try again."
 @sensitive_variables()
 @sensitive_post_parameters("email", "password")
 @never_cache
-@public_page("it is where you sign in")
+@public_page("it is where you sign in", during_setup=True)
 def sign_in(request):
     next_address = our_address(request, request.POST.get("next") or request.GET.get("next"))
     email, error, status = "", "", 200
@@ -56,7 +56,7 @@ def our_address(request, address):
     return address if ours else ""
 
 
-@public_page("signing out is always allowed")
+@public_page("signing out is always allowed", during_setup=True)
 @require_POST
 def sign_out(request):
     logout(request)
