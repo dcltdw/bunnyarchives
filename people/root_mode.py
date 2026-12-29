@@ -6,11 +6,14 @@ mark and sets `request.root_mode`, which core/middleware.py goes by. It ends:
 
 - when they leave it, sign out, or sign in again;
 - when the sign-in ends in any other way;
-- after an hour without activity;
+- after an hour without activity, or if this machine's clock is put back;
 - when they lose root, even if they have it back before their next page.
 
 Each start and end is written to the root log. An end is written when it is noticed, at the
 next request or at sign-out: nothing runs on a timer.
+
+One that ends also leaves the session under a new key. Another request of the same sign-in may
+still be running with a copy that says it is on, and it mustn't be able to store that again.
 """
 
 import datetime
@@ -24,8 +27,12 @@ from django.utils import timezone
 from core.grants import root_standing
 from core.root_log import end_root_request, note_root
 from core.save import Actor
+from people.sessions import still_stored
 
 IDLE_LIMIT = datetime.timedelta(hours=1)
+# How far back the clock may seem to have gone, as when it is set right, before the time
+# since the last activity can't be trusted.
+CLOCK_ALLOWANCE = datetime.timedelta(seconds=30)
 # A request with this header set to "1", such as from a page refreshing itself, isn't
 # activity, so it doesn't keep root mode going.
 BACKGROUND = "X-Bunny-Background"
@@ -70,28 +77,37 @@ def check(request, mark: dict | None, *, signed_in: bool) -> bool:
 
 
 def _still_holds(request, mark) -> bool:
+    idle = _now() - mark["active_at"]
     return (
         mark["person"] == str(request.user.pk)
-        and _now() - mark["active_at"] < IDLE_LIMIT.total_seconds()
+        and -CLOCK_ALLOWANCE.total_seconds() <= idle < IDLE_LIMIT.total_seconds()
         and not root_standing(request.user.pk).isdisjoint(mark["standing"])
     )
 
 
-def end(request, mark: dict | None = None) -> bool:
-    """End root mode, if this sign-in is in it, and write that it ended. False if it wasn't.
+def end(request, mark: dict | None = None) -> None:
+    """End root mode, if this sign-in is in it, and write that it ended.
 
     `mark` is for when the session may have been emptied already: see check.
     """
     mark = request.session.pop(_MARK, None) or mark
     if mark is None:
-        return False
+        return
     # Nothing done in the rest of this request is root.
     request.root_mode = False
     end_root_request()
     if viewer := getattr(request, "viewer", None):
         request.viewer = replace(viewer, root_mode=False)
-    note_root(Actor(uuid.UUID(mark["person"]), root_mode=True), "left")
-    return True
+    # No key: this request emptied the session itself, so the end is still its to write.
+    key = request.session.session_key
+    with still_stored(request.session) as stored:
+        if key and not stored:
+            # Another request got here first. It wrote the end, or it moved the session to a
+            # new key with root mode still on, and it will be written when that one ends.
+            return
+        note_root(Actor(uuid.UUID(mark["person"]), root_mode=True), "left")
+        if stored:
+            request.session.cycle_key()
 
 
 @receiver(user_logged_out)

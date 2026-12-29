@@ -43,6 +43,8 @@ class Migration(migrations.Migration):
                 ('seq', models.BigAutoField(primary_key=True, serialize=False)),
                 ('id', models.UUIDField(default=uuid.uuid4, editable=False, unique=True)),
                 ('at', models.DateTimeField()),
+                ('made_at', models.DateTimeField()),
+                ('made_where', models.CharField(max_length=36)),
                 ('actor_id', models.UUIDField()),
                 ('what', models.CharField(max_length=10)),
                 ('change_id', models.UUIDField(null=True)),

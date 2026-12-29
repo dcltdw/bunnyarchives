@@ -32,7 +32,7 @@ from core.records import (
     all_kinds,
     writing,
 )
-from core.root_log import in_root_request, log_change
+from core.root_log import log_change, root_request_person
 from core.values import (
     FIELD_TYPES,  # noqa: F401  (part of this module's interface)
     _check_allowed,
@@ -206,9 +206,10 @@ def _deleted_parent(record_type, parent_id):
 class _Action:
     """Everything one call of `save` does."""
 
-    def __init__(self, by, made_at, received_at):
+    def __init__(self, by, made_at, received_at, root_id):
         self.id = uuid.uuid4()
         self.by = by
+        self.root_id = root_id  # whom the root log puts this under. None: it isn't for that log
         self.made_at = made_at
         self.received_at = received_at
         self.changes = []
@@ -496,13 +497,13 @@ class _Action:
             before=before,
             after=after,
             medical=part is not None and part.medical,
-            always_logged=self.by.root_mode or record_type.always_logged,
+            always_logged=self.root_id is not None or record_type.always_logged,
             superseded=superseded,
         )
         with writing():
             Change.objects.bulk_create([change])
-            if self.by.root_mode:
-                log_change(change, part)
+            if self.root_id is not None:
+                log_change(change, part, actor_id=self.root_id)
             if (name or own_mark) and not superseded:
                 # A version's time never moves back, or a change made in between would get
                 # in. It would after a late purge, and what follows one in the same action.
@@ -539,10 +540,14 @@ def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
         raise ValueError("The person ID of whoever is saving must be a UUID.")
     if by.root_mode and by.person_id is None:
         raise ValueError("Only a person can be in root mode.")
-    # Whoever is in root mode does everything in that request as root, so the root log can't
-    # be missed by a page that built its own Actor.
-    if not by.root_mode and in_root_request(by.person_id):
+    # Whoever is in root mode does everything in that request as root, so a page that built
+    # its own Actor doesn't miss the rules for root. Everything saved in that request goes in
+    # the root log under them, even in another name, whose rules stay as they are.
+    root_id = root_request_person()
+    if not by.root_mode and root_id is not None and by.person_id == root_id:
         by = replace(by, root_mode=True)
+    if root_id is None and by.root_mode:
+        root_id = by.person_id
     for op in ops:
         if not isinstance(op, (Create, Update, Delete, Restore, Purge)):
             raise TypeError(f"save() can't do a {type(op).__name__}.")
@@ -569,7 +574,7 @@ def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
             "This change is dated in the future, so it wasn't saved. Check the clock on the "
             "computer it was made on, then try again."
         )
-    action = _Action(by, made_at.astimezone(datetime.UTC), received_at)
+    action = _Action(by, made_at.astimezone(datetime.UTC), received_at, root_id)
     with transaction.atomic():
         checks = [(*entry, entry[2] and entry[2](ops)) for entry in _checks]
         for op in ops:

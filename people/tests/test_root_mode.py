@@ -2,6 +2,9 @@
 
 import datetime
 import re
+import uuid
+from contextlib import contextmanager
+from unittest import mock
 
 from asgiref.sync import sync_to_async
 from django.conf import settings
@@ -10,6 +13,10 @@ from django.test import Client, override_settings
 from django.urls import URLResolver, get_resolver
 from django.utils import timezone
 
+import core.views.home
+import people.root_mode
+import people.views.password
+import people.views.root_mode
 from core import access
 from core.access import HoldsRoot
 from core.grants import give, take_away
@@ -19,7 +26,7 @@ from core.save import SYSTEM, Actor, Create, Delete, Restore, Update, save, vers
 from core.testing import BunnyTestCase
 from people.models import FailedSignIn, Person
 from people.sign_in import end_sign_ins, set_password
-from people.tests.helpers import RIGHT, WRONG, at, make_person
+from people.tests.helpers import RIGHT, WRONG, at, make_person, ours, weaker
 from people.tests.test_second_step import CodeClock
 
 ADA, BEA, CAT, DAN = "ada@example.org", "bea@example.org", "cat@example.org", "dan@example.org"
@@ -238,6 +245,14 @@ class LeavingTests(RootModeTestCase):
             self.assertFalse(self.root_mode(client))
         self.assert_entered_and_left()  # once
 
+    def test_putting_the_clock_back_ends_it(self):
+        client, started = self.in_root()
+        with at(started - datetime.timedelta(seconds=20)):  # as a clock is set right
+            self.assertTrue(self.root_mode(client))
+        with at(started - minutes(5)):
+            self.assertFalse(self.root_mode(client))
+        self.assert_entered_and_left()
+
     def test_a_background_request_is_not_activity(self):
         client, started = self.in_root()
         background = {"X-Bunny-Background": "1"}
@@ -332,6 +347,146 @@ class LeavingTests(RootModeTestCase):
         self.assert_entered_and_left()
 
 
+class OverlapTests(RootModeTestCase):
+    """Two requests of one sign-in at once: what one ends, the other mustn't bring back."""
+
+    def twin(self, client):
+        """Another tab of the same browser: the same cookie, as it is now."""
+        other = Client()
+        other.cookies[settings.SESSION_COOKIE_NAME] = client.cookies[
+            settings.SESSION_COOKIE_NAME
+        ].value
+        return other
+
+    @contextmanager
+    def meanwhile(self, module, name, other):
+        """Have `other()` happen, once, in the middle of whatever next calls module.name."""
+        real, ran = getattr(module, name), []
+
+        def interrupted(*args, **kwargs):
+            if not ran:
+                ran.append(True)
+                other()
+            return real(*args, **kwargs)
+
+        with mock.patch.object(module, name, interrupted):
+            yield
+        self.assertTrue(ran, f"nothing called {name}")
+
+    def marked_sessions(self):
+        """How many stored sessions say they are in root mode."""
+        return sum("root_mode" in each.get_decoded() for each in Session.objects.all())
+
+    def assert_over(self, *clients):
+        for client in clients:
+            self.assertFalse(self.root_mode(client))
+        self.assertEqual(self.marked_sessions(), 0)
+
+    def change_password(self, client):
+        form = {"current_password": RIGHT, "new_password": "a quite different one"}
+        return client.post("/change-password/", form)
+
+    def test_a_page_still_loading_cannot_bring_back_an_expired_root_mode(self):
+        client, started = self.in_root()
+        other = self.twin(client)
+
+        def an_hour_is_up():
+            with at(started + minutes(61)):
+                other.get(LEAVE)  # a link: it only has the mark looked at
+
+        with at(started + minutes(59)), self.meanwhile(core.views.home, "render", an_hour_is_up):
+            client.get("/")
+        with at(started + minutes(62)):
+            self.assert_over(client, other)
+        self.assert_entered_and_left()
+
+    def test_nor_one_that_ended_when_the_tag_was_lost(self):
+        client, _ = self.in_root()
+        other = self.twin(client)
+
+        def lose_it():
+            take_away(self.grants[0], by=SYSTEM)
+            other.get(LEAVE)
+
+        with self.meanwhile(core.views.home, "render", lose_it):
+            client.get("/")
+        give(self.ada.pk, tag="root", by=SYSTEM)
+        self.assert_over(client, other)
+        self.assert_entered_and_left()
+
+    def test_nor_can_a_password_change_that_was_still_being_checked(self):
+        client, _ = self.in_root()
+        other = self.twin(client)
+        leave = lambda: other.post(LEAVE)
+        with self.meanwhile(people.views.password, "try_password", leave):
+            self.change_password(client)
+        self.assert_over(client, other)
+        self.assert_entered_and_left()
+
+    def test_nor_when_that_check_made_the_stored_hash_again(self):
+        with weaker:
+            set_password(self.ada, RIGHT, by=SYSTEM)
+            client, _ = self.in_root()
+        other = self.twin(client)
+        leave = lambda: other.post(LEAVE)
+        with ours, self.meanwhile(people.views.password, "try_password", leave):
+            self.assertLess(self.change_password(client).status_code, 500)
+            self.assert_over(client, other)
+        self.assert_entered_and_left()
+
+    def test_nor_can_it_bring_back_a_sign_in_that_was_signed_out(self):
+        client = self.signed_in()
+        other = self.twin(client)
+        sign_out = lambda: other.post("/sign-out/")
+        with self.meanwhile(people.views.password, "try_password", sign_out):
+            self.change_password(client)
+        self.assertIsNone(self.person_in(client))
+        self.assertIsNone(self.person_in(other))
+
+    def test_no_end_is_written_while_the_session_goes_on_in_root_mode(self):
+        # A password change gets there first, and carries root mode to the new session.
+        client, _ = self.in_root()
+        other = self.twin(client)
+        change = lambda: self.change_password(other)
+        with self.meanwhile(people.root_mode, "end", change):
+            client.post(LEAVE)
+        self.assertEqual(self.noted(), [("entered", self.ada.pk)])
+        self.assertTrue(self.root_mode(other))
+        other.post(LEAVE)
+        self.assert_entered_and_left()
+
+    def test_two_pages_that_notice_the_end_at_once_write_it_once(self):
+        client, started = self.in_root()
+        other = self.twin(client)
+        with at(started + minutes(61)):
+            with self.meanwhile(people.root_mode, "end", lambda: other.get(LEAVE)):
+                client.get("/")
+            self.assert_over(client, other)
+        self.assert_entered_and_left()
+
+    def test_a_double_click_switches_root_mode_on_once(self):
+        client = self.signed_in()
+        other = self.twin(client)
+        second_click = lambda: self.enter(other)
+        with self.meanwhile(people.views.root_mode, "try_password", second_click):
+            response = self.enter(client)
+        self.assertEqual(self.noted(), [("entered", self.ada.pk)])
+        self.assertEqual(self.marked_sessions(), 1)
+        self.assertTrue(self.root_mode(other))
+        # The one that came too late sets no cookie, so it can't undo the other's.
+        self.assertRedirects(response, ENTER, fetch_redirect_response=False)
+        self.assertNotIn(settings.SESSION_COOKIE_NAME, response.cookies)
+
+    def test_signing_out_while_the_password_is_checked_stays_signed_out(self):
+        client = self.signed_in()
+        other = self.twin(client)
+        sign_out = lambda: other.post("/sign-out/")
+        with self.meanwhile(people.views.root_mode, "try_password", sign_out):
+            self.enter(client)
+        self.assertIsNone(self.person_in(client))
+        self.assertEqual((self.noted(), self.marked_sessions()), ([], 0))
+
+
 class LookTests(RootModeTestCase):
     def routes(self, patterns):
         for pattern in patterns:
@@ -390,6 +545,36 @@ class LookTests(RootModeTestCase):
                     r'<input type="hidden" name="csrfmiddlewaretoken" value="\w+">\s*'
                     r'<button type="submit">Leave root mode</button>',
                 )
+
+
+    def test_the_pages_for_what_went_wrong_say_so_too(self):
+        client, _ = self.in_root()
+        strict = Client(enforce_csrf_checks=True)
+        strict.cookies = client.cookies
+        for name, response, status in (
+            ("no such page", client.get("/no-such-page/"), 404),
+            ("no such record", client.get(f"/awaiting-merge/{uuid.uuid4()}/"), 404),
+            ("no token", strict.post(LEAVE), 403),
+        ):
+            with self.subTest(name):
+                html = response.content.decode()
+                self.assertEqual(response.status_code, status)
+                self.assertIn(BANNER, html)
+                self.assertRegex(html, r"<title>\[Root mode\] [^<]+</title>")
+
+    def test_those_pages_tell_someone_signed_out_nothing(self):
+        strict = Client(enforce_csrf_checks=True)
+        for name, response, status, says in (
+            ("no such page", Client().get("/nowhere/typed-by-them/"), 404, "Not found"),
+            ("no token", strict.post("/sign-in/", {"email": "typed-by-them"}), 403, "CSRF"),
+        ):
+            with self.subTest(name):
+                html = response.content.decode()
+                self.assertEqual(response.status_code, status)
+                self.assertIn(says, html)
+                self.assertIn('<a href="/sign-in/">Sign in</a>', html)
+                for unwanted in (BANNER, MARK, "Signed in as", "typed-by-them", "Why can I"):
+                    self.assertNotIn(unwanted, html)
 
 
 class DoingThingsTests(RootModeTestCase):

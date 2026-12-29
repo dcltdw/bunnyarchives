@@ -144,9 +144,7 @@ def finish_sign_in(request, person: Person) -> None:
     at codes by signing in again.
     """
     # Before login, which may empty the session. It belonged to the sign-in there was.
-    if root_mode.end(request):
-        # So a page still loading with the old key can't save the mark back.
-        request.session.cycle_key()
+    root_mode.end(request)
     login(request, person)
     # login keeps what the session holds when the same person signs in again.
     request.session.pop(_CODE_ENTERED, None)

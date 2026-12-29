@@ -116,7 +116,8 @@ The only holder of root can't have it taken away again until someone else holds 
 
 Sign in and enter a code as above, follow **Switch to root mode** at the top of the page, and give
 your password again. Every page then has a banner saying so, with a button to leave. Root mode also
-ends when you sign out, and after an hour in which you do nothing.
+ends when you sign out, after an hour in which you do nothing, or if the computer's clock is put
+back. A double click on the button can sign you out: sign in again.
 
 What is done in root mode is listed at <http://127.0.0.1:8000/root-log/>. The database refuses to
 change or delete those entries, so to empty the log on your own computer you have to start again

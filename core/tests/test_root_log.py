@@ -44,7 +44,43 @@ from core.tests.test_pages import PASSWORD, PageTestCase, make_user
 
 ada = Actor(uuid.uuid4(), root_mode=True)
 bea = Actor(uuid.uuid4())
-TRIGGERS = {"core_rootlog_no_change", "core_rootlog_no_delete", "core_rootlog_no_overwrite"}
+# What protects the log, word for word. A trigger with the right name could let anything by.
+TRIGGERS = {
+    "core_rootlog_no_change": (
+        "CREATE TRIGGER core_rootlog_no_change BEFORE UPDATE ON core_rootlogentry "
+        "BEGIN SELECT RAISE(ABORT, 'A line of the root log is never changed.'); END"
+    ),
+    "core_rootlog_no_delete": (
+        "CREATE TRIGGER core_rootlog_no_delete BEFORE DELETE ON core_rootlogentry "
+        "BEGIN SELECT RAISE(ABORT, 'A line of the root log is never deleted.'); END"
+    ),
+    "core_rootlog_no_overwrite": (
+        "CREATE TRIGGER core_rootlog_no_overwrite BEFORE INSERT ON core_rootlogentry "
+        "WHEN EXISTS (SELECT 1 FROM core_rootlogentry WHERE id = NEW.id OR seq = NEW.seq) "
+        "BEGIN SELECT RAISE(ABORT, 'A line of the root log is never written over.'); END"
+    ),
+}
+
+# Every column the root log has had: its type, and whether it must be filled in. Old lines
+# can't be filled in again, so a column is never taken away or changed. Add new ones here.
+COLUMNS = {
+    "seq": ("integer", True),
+    "id": ("char(32)", True),
+    "at": ("datetime", True),
+    "made_at": ("datetime", True),
+    "made_where": ("varchar(36)", True),
+    "actor_id": ("char(32)", True),
+    "what": ("varchar(10)", True),
+    "change_id": ("char(32)", False),
+    "action_id": ("char(32)", False),
+    "op": ("varchar(10)", True),
+    "record_kind": ("varchar(40)", True),
+    "record_id": ("char(32)", False),
+    "part": ("varchar(100)", True),
+    "before": ("text", False),
+    "after": ("text", False),
+    "superseded": ("bool", True),
+}
 
 
 def lines(**only):
@@ -81,8 +117,7 @@ class ProtectionTests(BunnyTestCase):
 
     def test_nor_by_other_ways_of_saying_it(self):
         # Each column but the two that must be unique, to copy a row over another.
-        rest = "at, actor_id, what, change_id, action_id, op, record_kind, record_id, part, "
-        rest += "before, after, superseded"
+        rest = ", ".join(name for name in COLUMNS if name not in ("seq", "id"))
         new_id = uuid.uuid4().hex
         self.assert_refused(
             "UPDATE OR REPLACE core_rootlogentry SET what = 'x'",
@@ -112,10 +147,17 @@ class ProtectionTests(BunnyTestCase):
     def test_the_triggers_exist_after_every_migration(self):
         with connection.cursor() as cursor:
             cursor.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = %s",
+                "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = %s",
                 [RootLogEntry._meta.db_table],
             )
-            self.assertEqual({name for (name,) in cursor.fetchall()}, TRIGGERS)
+            found = {name: " ".join(sql.split()) for name, sql in cursor.fetchall()}
+        self.assertEqual(found, TRIGGERS)
+
+    def test_no_migration_takes_away_or_changes_a_column(self):
+        with connection.cursor() as cursor:
+            cursor.execute("PRAGMA table_info(core_rootlogentry)")
+            found = {name: (kind.lower(), bool(required)) for _, name, kind, required, *_ in cursor}
+        self.assertEqual({name: found.get(name) for name in COLUMNS}, COLUMNS)
 
     def test_no_migration_takes_the_protection_away_again(self):
         migration = import_module("core.migrations.0004_rootlogentry").Migration
@@ -143,6 +185,8 @@ class SaveTests(BunnyTestCase):
             with self.subTest(change.op, part=change.part):
                 self.assertEqual(entry.what, "change")
                 for name in (
+                    "made_at",
+                    "made_where",
                     "actor_id",
                     "action_id",
                     "op",
@@ -244,6 +288,8 @@ class SaveTests(BunnyTestCase):
             [("entered", ada.person_id, None, None), ("left", ada.person_id, None, None)],
         )
         self.assertLess(timezone.now() - lines()[0].at, datetime.timedelta(minutes=1))
+        for line in lines():
+            self.assertEqual((line.made_at, line.made_where), (line.at, "site"))
         with self.assertRaises(ValueError):
             note_root(ada, "change")
 
@@ -263,17 +309,23 @@ class NetTests(BunnyTestCase):
         return Permissions(lambda request: view(request) or HttpResponse())(request)
 
     def saved(self, by):
+        """Save something as `by`. Returns what the change log says and the root log says:
+        whether it was done as root, and who the root log puts it under, if it has it.
+        """
         note = Note(title="A")
         done = save(Create(note), by=by)
-        flags = {change.root_mode for change in done.changes}
-        logged = RootLogEntry.objects.filter(record_id=note.pk).exists()
-        self.assertEqual(flags, {logged})
-        return logged
+        ((actor, root_mode, always),) = {
+            (change.actor_id, change.root_mode, change.always_logged) for change in done.changes
+        }
+        self.assertEqual(actor, by.person_id)
+        logged = {line.actor_id for line in lines(record_id=note.pk)}
+        self.assertEqual(always, bool(logged))  # what the root log has is never cleared
+        return root_mode, next(iter(logged), None)
 
     def test_a_plain_actor_of_theirs_is_treated_as_root(self):
         results = []
         self.request(lambda request: results.append(self.saved(Actor(self.ada.pk))))
-        self.assertEqual(results, [True])
+        self.assertEqual(results, [(True, self.ada.pk)])
 
     def test_and_the_rules_are_told_so(self):
         # What the log calls root is what the rules judged as root.
@@ -287,21 +339,34 @@ class NetTests(BunnyTestCase):
         self.request(
             lambda request: results.append(self.saved(Actor(self.ada.pk))), root_mode=False
         )
-        self.assertEqual(results, [False])
+        self.assertEqual(results, [(False, None)])
 
-    def test_nobody_else_and_not_the_program(self):
+    def test_what_is_saved_in_another_name_is_logged_under_who_is_in_root_mode(self):
         results = []
+        someone = Actor(uuid.uuid4())
 
         def view(request):
-            results.append(self.saved(Actor(uuid.uuid4())))
+            results.append(self.saved(someone))
             results.append(self.saved(SYSTEM))
+            results.append(self.saved(Actor(uuid.uuid4(), root_mode=True)))
 
         self.request(view)
-        self.assertEqual(results, [False, False])
+        self.assertEqual(results, [(False, self.ada.pk), (False, self.ada.pk), (True, self.ada.pk)])
+        # The request over, there is nobody to put it under.
+        self.assertEqual(self.saved(SYSTEM), (False, None))
+
+    def test_the_rules_treat_another_name_as_before(self):
+        bea = make_user("bea@example.org")
+
+        def view(request):
+            with self.assertRaisesMessage(Refusal, "from root mode"):
+                give(bea.pk, tag="root", by=Actor(bea.pk))
+
+        self.request(view)
 
     def test_it_ends_with_the_request(self):
         self.request(lambda request: None)
-        self.assertFalse(self.saved(Actor(self.ada.pk)))
+        self.assertEqual(self.saved(Actor(self.ada.pk)), (False, None))
 
     def test_it_ends_with_a_request_that_breaks(self):
         def view(request):
@@ -309,13 +374,13 @@ class NetTests(BunnyTestCase):
 
         with self.assertRaises(RuntimeError):
             self.request(view)
-        self.assertFalse(self.saved(Actor(self.ada.pk)))
+        self.assertEqual(self.saved(Actor(self.ada.pk)), (False, None))
 
     def test_no_other_thread_gets_it(self):
         seen = []
 
         def look():
-            seen.append(root_log.in_root_request(self.ada.pk))
+            seen.append(root_log.root_request_person())
 
         def view(request):
             look()
@@ -327,7 +392,7 @@ class NetTests(BunnyTestCase):
                 thread.join()
 
         self.request(view)
-        self.assertEqual(seen, [True, False, False])
+        self.assertEqual(seen, [self.ada.pk, None, None])
 
     def test_it_stops_when_root_mode_is_ended_within_the_request(self):
         results = []
@@ -337,7 +402,7 @@ class NetTests(BunnyTestCase):
             results.append(self.saved(Actor(self.ada.pk)))
 
         self.request(view)
-        self.assertEqual(results, [False])
+        self.assertEqual(results, [(False, None)])
 
     def test_core_wants_both_the_mark_and_a_root_tag_that_counts(self):
         def viewer(**marks):
@@ -479,6 +544,8 @@ class RootLogPageTests(PageTestCase):
                 [
                     RootLogEntry(
                         at=timezone.now(),
+                        made_at=timezone.now(),
+                        made_where="site",
                         actor_id=gone,
                         what="change",
                         change_id=uuid.uuid4(),
@@ -534,13 +601,36 @@ class RootLogPageTests(PageTestCase):
                 response = self.client.get("/root-log/", {"before": place})
                 self.assertContains(response, "no such place in the log", status_code=400)
 
+    def test_it_shows_when_and_where_a_change_was_made_if_not_here_and_then(self):
+        self.enter_root_mode()
+        root = Actor(self.ada.pk, root_mode=True)
+        save(Create(Note(title="now")), by=root)
+        html = self.read().content.decode()
+        self.assertNotIn("Dated", html)
+        self.assertNotIn("Made on", html)
+
+        then = datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.UTC)
+        with mock.patch.object(saving, "here", return_value="a-laptop"):
+            save(Create(Note(title="then")), by=root, made_at=then)
+        html = self.read().content.decode()
+        self.assertRegex(html, r'Dated <time datetime="[^"]+">2 January 2026, 03:04:05 UTC</time>')
+        self.assertIn("Made on a-laptop", html)
+
+    def test_it_says_what_the_names_are(self):
+        give(self.ada.pk, tag="RootLogReader", by=SYSTEM)
+        self.sign_in()
+        self.assertContains(
+            self.read(), "Names are as they are now. The account number says who it was."
+        )
+
     def test_a_change_to_nothing_says_so(self):
         self.enter_root_mode()
         sample = Sample(day=datetime.date(2027, 1, 2))
         save(Create(sample), by=Actor(self.ada.pk, root_mode=True))
         save(Update(sample, {"day": None}), by=Actor(self.ada.pk, root_mode=True))
         html = self.read().content.decode()
-        self.assertRegex(html, r"<dt>Before</dt>\s*<dd>2027-01-02</dd>\s*<dt>After</dt>\s*<dd>nothing</dd>")
+        before = r"<dt>Before</dt>\s*<dd>2027-01-02</dd>"
+        self.assertRegex(html, before + r"\s*<dt>After</dt>\s*<dd>nothing</dd>")
 
     def test_a_page_that_builds_its_own_actor_is_logged_too(self):
         self.enter_root_mode()

@@ -49,7 +49,10 @@ class RootLogEntry(Guarded):
     seq = models.BigAutoField(primary_key=True)  # the order they were written in
     id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     at = models.DateTimeField()  # this machine's clock as it was written, whatever made_at said
-    actor_id = models.UUIDField()
+    # When and where it was done, which a change made elsewhere or dated back has of its own.
+    made_at = models.DateTimeField()
+    made_where = models.CharField(max_length=36)  # see core.place
+    actor_id = models.UUIDField()  # who was in root mode, whoever the change says saved it
     what = models.CharField(max_length=10)  # "entered", "left" or "change"
     # The rest are filled in only for a change, and then as its line in the change log has them.
     change_id = models.UUIDField(null=True)

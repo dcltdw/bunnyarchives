@@ -9,6 +9,7 @@ from django.shortcuts import render
 from core.access import AnyOf, NeedsTags, RootMode, declare
 from core.models import RootLogEntry
 from core.pages import page
+from core.place import here
 from core.records import PartKind, all_kinds
 
 declare("rootlog.read", AnyOf(NeedsTags("RootLogReader"), RootMode()), "read the root log")
@@ -50,6 +51,11 @@ def read_root_log(request):
 def _row(entry, names):
     """One entry, in the words the page shows."""
     row = {"entry": entry, "who": names.get(entry.actor_id) or "No name"}
+    # When and where it was done, only if that isn't when and where it was written down.
+    if entry.made_at.replace(microsecond=0) != entry.at.replace(microsecond=0):
+        row["dated"] = entry.made_at
+    if entry.made_where != here():
+        row["made_on"] = entry.made_where
     if entry.what != "change":
         return row | {"done": _NOTED.get(entry.what, entry.what)}
     record_type = all_kinds().get(entry.record_kind)
