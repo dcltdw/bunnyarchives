@@ -29,10 +29,15 @@ def moment(day):
 
 
 @contextmanager
+def clock(moment):
+    """The clock reads `moment`."""
+    with mock.patch.object(timezone, "now", return_value=moment):
+        yield
+
+
 def on(day):
     """The clock reads `moment(day)`."""
-    with mock.patch.object(timezone, "now", return_value=moment(day)):
-        yield
+    return clock(moment(day))
 
 
 def requirements_table(heading):

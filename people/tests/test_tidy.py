@@ -39,6 +39,22 @@ class TidyTests(BunnyTestCase):
         self.assertEqual(list(Session.objects.values_list("pk", flat=True)), [live])
         self.assertTrue(self.client.get("/").wsgi_request.user.is_authenticated)
 
+    def test_a_clock_ahead_when_tidy_runs_lifts_no_lock(self):
+        for _ in range(failures.LIMIT):
+            self.client.post("/sign-in/", {"email": ADA, "password": WRONG})
+        with at(timezone.now() + datetime.timedelta(days=400)):
+            tidy.run()
+        # The clock is put right, and the lock is still there.
+        self.assertTrue(failures.is_locked(ADA, "127.0.0.1"))
+
+    def test_a_clock_ahead_when_tidy_runs_lets_no_code_be_used_again(self):
+        step = second_step._current_step()
+        second_step._use_up(self.ada.pk, [step])
+        with at(timezone.now() + datetime.timedelta(days=400)):
+            tidy.run()
+        with self.assertRaises(second_step.CodeUsed):
+            second_step._use_up(self.ada.pk, [step])
+
     def test_a_lock_on_signing_in_outlasts_tidy(self):
         for _ in range(failures.LIMIT):
             self.client.post("/sign-in/", {"email": ADA, "password": WRONG})

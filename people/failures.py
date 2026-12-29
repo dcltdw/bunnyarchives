@@ -15,6 +15,7 @@ import datetime
 import ipaddress
 
 from django.db import transaction
+from django.db.models import Max
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
@@ -73,8 +74,15 @@ def withdraw(counted: FailedSignIn) -> None:
 
 
 def forget_old(now: datetime.datetime) -> int:
-    """Clear the tries too old to count towards any lock. Returns how many."""
-    return FailedSignIn.objects.filter(at__lte=now - WINDOW).delete()[0]
+    """Clear the tries too old to count towards any lock. Returns how many.
+
+    Their age is taken from the newest try where that is before `now`, so that a clock set
+    ahead while this runs doesn't clear tries that a lock is still counting.
+    """
+    newest = FailedSignIn.objects.aggregate(Max("at"))["at__max"]
+    if newest is None:
+        return 0
+    return FailedSignIn.objects.filter(at__lte=min(now, newest) - WINDOW).delete()[0]
 
 
 def _codes_of(person_id) -> dict:

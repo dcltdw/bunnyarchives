@@ -2,7 +2,7 @@
 
 import datetime
 import io
-from contextlib import contextmanager
+import uuid
 from unittest import mock
 
 from django.contrib.sessions.models import Session
@@ -14,7 +14,7 @@ from core.access_change import fingerprint, preview, records_stand
 from core.grants import give, root_standing, tags_at, tags_of, take_away
 from core.merge import diff, save_or_keep, settle
 from core.models import AwaitingMerge, Change, PartVersion, Role, RootLogEntry
-from core.records import UseSave, is_writing
+from core.records import UseSave, is_writing, writing
 from core.save import (
     SYSTEM,
     Create,
@@ -26,21 +26,16 @@ from core.save import (
     versions,
 )
 from core.testing import BunnyTestCase
-from core.tests.helpers import ada, make_person, root_mode
+from core.tests.helpers import ada, clock, make_person, root_mode
 from core.tests.models import Note
 
-NOW = datetime.datetime(2026, 8, 1, 12, tzinfo=datetime.UTC)
+# Well after bunnyarchives was begun, so that a line years older than this can be a real one.
+NOW = datetime.datetime(2036, 8, 1, 12, tzinfo=datetime.UTC)
 DAY = datetime.timedelta(days=1)
 
 
 def before(moment, years=0, days=0):
     return moment.replace(year=moment.year - years) - days * DAY
-
-
-@contextmanager
-def clock(moment):
-    with mock.patch.object(timezone, "now", return_value=moment):
-        yield
 
 
 def ids(*actions):
@@ -68,6 +63,22 @@ def note(**values):
 
 def logging_off():
     policies.change("audit-logging", False, by=ada)
+
+
+def line_from(moment):
+    """A bare line in the log, as if written when the clock read `moment`."""
+    with writing():
+        Change.objects.create(
+            action_id=uuid.uuid4(),
+            root_mode=False,
+            made_at=moment,
+            received_at=moment,
+            op="update",
+            record_kind="later",
+            record_id=uuid.uuid4(),
+            medical=False,
+            always_logged=False,
+        )
 
 
 class LoggingOffTests(BunnyTestCase):
@@ -165,15 +176,24 @@ class RetentionTests(BunnyTestCase):
         tidy.run(NOW)
         self.assertEqual(ids(late), written(late))
 
+    def test_a_line_that_says_it_was_made_lately_is_kept_however_early_it_arrived(self):
+        cutoff = before(NOW, years=3)
+        moment = datetime.timedelta(seconds=10)
+        with clock(cutoff - moment):  # made on a machine whose clock is a little ahead
+            ahead = save(Create(Note(title="A")), by=ada, made_at=cutoff + moment)
+        self.note_at(NOW - DAY)
+        tidy.run(NOW)
+        self.assertEqual(ids(ahead), written(ahead))
+
     def test_the_twenty_ninth_of_february(self):
-        leap = datetime.datetime(2028, 2, 29, 12, tzinfo=datetime.UTC)
-        kept = self.note_at(datetime.datetime(2025, 2, 28, 13, tzinfo=datetime.UTC))
-        gone = self.note_at(datetime.datetime(2025, 2, 28, 11, tzinfo=datetime.UTC))
+        leap = datetime.datetime(2032, 2, 29, 12, tzinfo=datetime.UTC)
+        gone = self.note_at(datetime.datetime(2029, 2, 28, 11, tzinfo=datetime.UTC))
+        kept = self.note_at(datetime.datetime(2029, 2, 28, 13, tzinfo=datetime.UTC))
         tidy.run(leap)
         self.assertEqual(ids(kept, gone), written(kept))
 
     def test_more_years_than_there_have_been_keeps_everything(self):
-        done = self.note_at(before(NOW, years=900))
+        done = self.note_at(before(NOW, years=5))
         with clock(NOW):
             policies.change("audit-retention", 10**12, by=ada)
         tidy.run(NOW)
@@ -190,9 +210,13 @@ class StillWorksTests(BunnyTestCase):
             logging_off()
 
     def clear_all(self):
-        """What tidy leaves once every line is older than the retention period."""
-        tidy.run(before(timezone.now(), years=-10))
-        self.assertEqual(Change.objects.count(), 0)
+        """What tidy leaves once every line is older than the retention period: nothing but
+        one written since, without which tidy would take its clock to be wrong.
+        """
+        later = before(timezone.now(), years=-10)
+        line_from(later)
+        tidy.run(later)
+        self.assertEqual(list(Change.objects.values_list("record_kind", flat=True)), ["later"])
 
     def both_ways(self):
         """Run a subtest after tidy now, then one after the retention period."""
@@ -327,6 +351,123 @@ class StillWorksWithLoggingOnTests(StillWorksTests):
     """The same, with P12 on: only the retention period takes lines away."""
 
     logging = True
+
+
+class WrongClockTests(BunnyTestCase):
+    """One wrong clock mustn't cost any history (§15): what is cleared can't be got back."""
+
+    def written_at(self, moment):
+        """An ordinary line and an always-logged one, written with the clock at `moment`."""
+        with clock(moment):
+            ordinary = save(Create(Note(title="A")), by=ada)
+            always = save(Create(Role(name=f"Door {uuid.uuid4()}", tags=[])), by=ada)
+        return ordinary, always
+
+    def said(self, now):
+        said = []
+        tidy.run(now, say=said.append)
+        return " ".join(said)
+
+    def test_lines_written_while_the_clock_was_behind_are_kept(self):
+        old = self.written_at(before(NOW, years=4))
+        recent = self.written_at(NOW - DAY)
+        behind = self.written_at(before(NOW, years=5))  # minutes ago, truly
+        tidy.run(NOW)
+        self.assertEqual(ids(*old), set())  # what was truly old still goes
+        self.assertEqual(ids(*recent, *behind), written(*recent, *behind))
+
+    def test_lines_dated_before_bunnyarchives_was_begun_are_never_too_old(self):
+        # A new site whose machine started at 1970, and was put right afterwards.
+        setup = self.written_at(datetime.datetime(1970, 1, 1, 0, 5, tzinfo=datetime.UTC))
+        later = self.written_at(NOW - DAY)
+        tidy.run(NOW)
+        self.assertEqual(ids(*setup, *later), written(*setup, *later))
+
+    def test_a_clock_far_ahead_clears_nothing_by_age(self):
+        lines = self.written_at(NOW - DAY)
+        tidy.run(before(NOW, years=-10))
+        self.assertEqual(ids(*lines), written(*lines))
+
+    def test_and_it_says_so(self):
+        self.written_at(NOW - DAY)
+        said = self.said(before(NOW, years=-10))
+        self.assertIn("Nothing was cleared for age", said)
+        self.assertIn("clock is ahead", said)
+
+    def test_a_clock_behind_the_last_line_clears_nothing_by_age_and_says_so(self):
+        old = self.written_at(before(NOW, years=4))
+        recent = self.written_at(NOW)
+        said = self.said(NOW - 30 * DAY)
+        self.assertEqual(ids(*old, *recent), written(*old, *recent))
+        self.assertIn("Nothing was cleared for age", said)
+        self.assertIn("after the time on this machine's clock", said)
+
+    def test_nothing_is_said_when_nothing_is_wrong(self):
+        self.assertEqual(self.said(NOW), "")  # an empty log
+        self.written_at(before(NOW, years=4))
+        self.written_at(NOW - DAY)
+        self.assertEqual(self.said(NOW), "")
+
+    def test_the_command_says_so(self):
+        self.written_at(timezone.now())
+        out = io.StringIO()
+        with clock(before(timezone.now(), years=-10)):
+            call_command("tidy", stdout=out)
+        self.assertIn("Nothing was cleared for age", out.getvalue())
+
+    def test_what_was_written_while_logging_was_off_still_goes(self):
+        with clock(NOW - DAY):
+            logging_off()
+            _, ordinary = note()
+        tidy.run(before(NOW, years=-10))
+        self.assertEqual(ids(ordinary), set())
+
+
+class BatchTests(BunnyTestCase):
+    """Deleting is done a batch at a time, so others can write in between."""
+
+    def setUp(self):
+        with clock(before(NOW, years=5)):
+            for _ in range(5):
+                save(Create(Note(title="A")), by=ada)
+        with clock(NOW - DAY):
+            save(Create(Note(title="A")), by=ada)
+        self.lines = Change.objects.count()
+        small = mock.patch.object(tidy, "_BATCH", 2)
+        small.start()
+        self.addCleanup(small.stop)
+
+    def old_lines(self):
+        return Change.objects.filter(received_at__lt=before(NOW, years=3)).count()
+
+    def test_every_batch_is_cleared(self):
+        old = self.old_lines()
+        self.assertGreater(old, 4)  # several batches
+        self.assertEqual(tidy.run(NOW)[0], ("Change log lines", old))
+        self.assertEqual(Change.objects.count(), self.lines - old)
+
+    def test_the_policies_are_read_again_for_each_batch(self):
+        old = self.old_lines()
+        answers = iter([3])  # then someone turns it to forever
+        read = mock.patch.object(policies, "get", lambda key: next(answers, "forever"))
+        with read:
+            tidy.run(NOW)
+        self.assertEqual(self.old_lines(), old - 2)
+
+    def test_each_batch_is_its_own_transaction(self):
+        old = self.old_lines()
+        opened = []
+
+        def fails_the_second_time():
+            opened.append(None)
+            if len(opened) == 2:
+                raise RuntimeError("stopped part way")
+            return writing()
+
+        with mock.patch.object(tidy, "writing", fails_the_second_time):
+            with self.assertRaises(RuntimeError):
+                tidy.run(NOW)
+        self.assertEqual(self.old_lines(), old - 2)  # the first batch stayed done
 
 
 class DoorTests(BunnyTestCase):

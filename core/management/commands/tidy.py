@@ -10,5 +10,5 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         # Counts only: what a command prints can end up in a log.
-        for what, number in tidy.run():
+        for what, number in tidy.run(say=self.stdout.write):
             self.stdout.write(f"{what} cleared: {number}")
