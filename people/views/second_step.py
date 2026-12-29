@@ -8,13 +8,28 @@ from django.views.decorators.debug import sensitive_post_parameters, sensitive_v
 from core.access import SignedIn, declare
 from core.pages import page
 from core.save import Refusal
-from people.second_step import confirm_setup, enter_code, has_authenticator, setup_for
+from people.second_step import (
+    CodeUsed,
+    confirm_setup,
+    enter_code,
+    has_authenticator,
+    setup_for,
+)
 from people.sign_in import Locked
 from people.views.sign_in import LOCKED, our_address
 
 WRONG_CODE = (
-    "That code didn't work. Each code works once, and only for about a minute, so wait for "
-    "your app to show a new one. If it keeps failing, check that your phone's clock is right."
+    "That code didn't work. A code works for only about a minute, so wait for your app to "
+    "show a new one. If it keeps failing, check that your phone's clock is right."
+)
+# When setting up, the likeliest reason is an app that holds an entry for an earlier key.
+WRONG_SET_UP_CODE = (
+    "That code didn't work. Remove any earlier bunnyarchives entry from your app, scan the "
+    "QR code on this page, and enter the code that the new entry shows. If it still fails, "
+    "check that your phone's clock is right."
+)
+USED_CODE = (
+    "That code has already been used. Wait for your app to show the next one, then enter that."
 )
 
 declare("person.enter_code", SignedIn(), "enter a code from your authenticator app")
@@ -47,6 +62,8 @@ def enter(request):
             if enter_code(request, request.POST.get("code", "")):
                 return redirect(next_address or "home")
             error = WRONG_CODE
+        except CodeUsed:
+            error = USED_CODE
         except Locked:
             error = LOCKED
     return render(request, "enter_code.html", {"error": error, "next": next_address})
@@ -66,7 +83,9 @@ def set_up(request):
             try:
                 if confirm_setup(request, request.POST.get("code", "")):
                     return redirect(next_address or "home")
-                error = WRONG_CODE
+                error = WRONG_SET_UP_CODE
+            except CodeUsed:
+                error = USED_CODE
             except Locked:
                 error = LOCKED
         setup = setup_for(request)

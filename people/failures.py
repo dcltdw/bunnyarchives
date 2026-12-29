@@ -72,14 +72,21 @@ def withdraw(counted: FailedSignIn) -> None:
     counted.delete()
 
 
+def _codes_of(person_id) -> dict:
+    """What an account's wrong codes are counted as, whatever the address.
+
+    No address, and a hash made another way, so `clear` and `is_locked` pass these by.
+    """
+    hashed = salted_hmac("people.failures.codes", str(person_id), algorithm="sha256")
+    return {"email_hash": hashed.hexdigest(), "address": ""}
+
+
 def count_code_try(email: str, ip: str, person_id) -> list[FailedSignIn] | None:
     """As count_try, for an authenticator code: it counts in both ways, or neither.
 
     Pass each of what this returns to `withdraw` if the code turns out to be right.
     """
-    hashed = salted_hmac("people.failures.codes", str(person_id), algorithm="sha256")
-    # No address, and a hash made another way, so `clear` and `is_locked` pass these by.
-    account = {"email_hash": hashed.hexdigest(), "address": ""}
+    account = _codes_of(person_id)
     with transaction.atomic():
         since = timezone.now() - WINDOW
         if FailedSignIn.objects.filter(**account, at__gt=since).count() >= CODE_LIMIT:
@@ -97,3 +104,15 @@ def clear(email: str, ip: str) -> None:
     someone who has their password ten more guesses.
     """
     FailedSignIn.objects.filter(**_counted_as(email, ip)).delete()
+
+
+def clear_account(email: str, person_id) -> None:
+    """Forget every wrong try for this account, from every address: for when its
+    authenticator is reset.
+
+    A wrong code and a wrong password are counted alike for an address, so both go.
+    """
+    counted = [_codes_of(person_id)["email_hash"]]
+    if email:  # or this would be everything typed with no email
+        counted.append(_counted_as(email, "")["email_hash"])
+    FailedSignIn.objects.filter(email_hash__in=counted).delete()

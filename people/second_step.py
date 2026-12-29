@@ -5,6 +5,9 @@ people.middleware lets them reach only the pages for it, and core leaves those t
 what counts. Someone with no app yet sets one up, and it is saved only once a code from it
 is right.
 
+Importing this also sets who may make, change or remove an app, whoever calls save, so
+people.apps imports it as the program starts.
+
 The secret that the app and we share is kept encrypted with a key of its own, not the
 database's. No secret or code is put in a message here, and `sensitive_variables` keeps them
 out of error reports.
@@ -24,7 +27,7 @@ from django.utils.crypto import constant_time_compare
 from django.views.decorators.debug import sensitive_variables
 
 from bunnyarchives.keys import BadKey, get_key
-from core.save import Actor, Create, Delete, Purge, Refusal, save
+from core.save import Actor, Create, Delete, Purge, Refusal, Restore, after_save, save
 from core.tags import NEEDS_SECOND_STEP
 from people import failures
 from people.models import Authenticator, Person, UsedCode
@@ -45,6 +48,12 @@ _ALREADY = (
     "reset it."
 )
 _SIGNED_OUT = "You have been signed out meanwhile, so nothing was saved."
+_NOT_YOURS = "Only the owner of an account can set up its authenticator app."
+_NOT_ROOT = "An authenticator app is changed or removed only by resetting it from root mode."
+
+
+class CodeUsed(Exception):
+    """The code is a right one, but it has been used already."""
 
 
 @dataclass(frozen=True)
@@ -54,6 +63,7 @@ class SetupSecret:
     secret: str = field(repr=False)  # to type into the app by hand
     qr_svg: str = field(repr=False)  # the same, to scan
     sealed: str = field(repr=False)  # encrypted, to hold until a code from the app is right
+    new: bool  # not one this sign-in has been shown before
 
 
 def code_is_due(request) -> bool:
@@ -75,6 +85,42 @@ def has_authenticator(person_id) -> bool:
     return _confirmed(person_id).exists()
 
 
+def _refuse_a_second_app(ops):
+    """Before anything is written, or the database would answer with an error of its own."""
+    for op in ops:
+        if op.record.kind != "authenticator":
+            continue
+        if isinstance(op, Create):
+            app = op.record
+        elif isinstance(op, Restore):
+            app = Authenticator.all_objects.filter(pk=op.record.pk).first()
+        else:
+            continue
+        if app and app.secret:  # one that a reset has emptied gets in nobody's way
+            others = Authenticator.objects.filter(person_id=app.person_id).exclude(pk=app.pk)
+            if others.exclude(secret="").exists():
+                raise Refusal(_ALREADY)
+
+
+@after_save("authenticator", before=_refuse_a_second_app)
+def _check_who(ops, by, stood):
+    """Who may make, change or remove an app, however the change is made.
+
+    Only the operations are looked at: deleting or restoring an account carries its app
+    along with it, and that is for whoever may do that to the account.
+    """
+    program = by.person_id is None
+    for op in ops:
+        if op.record.kind != "authenticator":
+            continue
+        if isinstance(op, Create):
+            # Not even from root mode: whoever makes one for another account can get into it.
+            if not (program or by.person_id == op.record.person_id):
+                raise Refusal(_NOT_YOURS)
+        elif not (program or by.root_mode):
+            raise Refusal(_NOT_ROOT)
+
+
 def _refuse_if_set_up(person_id):
     if has_authenticator(person_id):
         raise Refusal(_ALREADY)
@@ -91,7 +137,7 @@ def _encrypt(text: str) -> str:
 
 
 @sensitive_variables()
-def _shown(person, secret: str) -> SetupSecret:
+def _shown(person, secret: str, *, new: bool) -> SetupSecret:
     """`secret` in the forms needed to get it into an app."""
     address = pyotp.TOTP(secret).provisioning_uri(
         name=person.email or person.name, issuer_name=_ISSUER
@@ -100,7 +146,8 @@ def _shown(person, secret: str) -> SetupSecret:
     picture = segno.make_qr(address, error="m").svg_inline(
         dark="#000", light="#fff", border=4, omitsize=True
     )
-    return SetupSecret(secret, picture, _encrypt(json.dumps([str(person.pk), secret])))
+    sealed = _encrypt(json.dumps([str(person.pk), secret]))
+    return SetupSecret(secret, picture, sealed, new)
 
 
 @sensitive_variables()
@@ -110,7 +157,7 @@ def start_setup(person) -> SetupSecret:
     Raises Refusal if they have an app already.
     """
     _refuse_if_set_up(person.pk)
-    return _shown(person, pyotp.random_base32())
+    return _shown(person, pyotp.random_base32(), new=True)
 
 
 @sensitive_variables()
@@ -135,7 +182,7 @@ def setup_for(request) -> SetupSecret:
     """
     _refuse_if_set_up(request.user.pk)
     if secret := _waiting(request):
-        return _shown(request.user, secret)
+        return _shown(request.user, secret, new=False)
     setup = start_setup(request.user)
     request.session[WAITING_SECRET] = setup.sealed
     return setup
@@ -147,7 +194,7 @@ def _matching_steps(secret: str, code: str) -> list[int]:
     code = code.replace(" ", "")  # apps show it as "123 456"
     if not re.fullmatch("[0-9]{6}", code):
         return []
-    now = int(_now()) // _STEP_SECONDS
+    now = _current_step()
     app = pyotp.TOTP(secret)
     return [
         step
@@ -161,17 +208,28 @@ def _now() -> float:
     return timezone.now().timestamp()
 
 
+def _current_step() -> int:
+    """The half-minute it is now, counted from 1970."""
+    return int(_now()) // _STEP_SECONDS
+
+
 @sensitive_variables()
 def _use_up(person_id, steps: list[int]) -> bool:
-    """Note the half-minutes of a right code. False if there are none, or one is used."""
+    """Note the half-minutes of a right code. False if there are none.
+
+    Raises CodeUsed if one of them is noted already.
+    """
     if not steps:
         return False
     try:
         with transaction.atomic():
+            # Those too old for any code to match are of no more use.
+            old = UsedCode.objects.filter(person_id=person_id, step__lt=_current_step() - 1)
+            old.delete()
             for step in steps:
                 UsedCode.objects.create(person_id=person_id, step=step)
     except IntegrityError:
-        return False
+        raise CodeUsed from None
     return True
 
 
@@ -181,6 +239,15 @@ def check_code(person, code: str) -> bool:
 
     This takes no account of the lock: to check what someone typed, use enter_code.
     """
+    try:
+        return _use_code(person, code)
+    except CodeUsed:
+        return False
+
+
+@sensitive_variables()
+def _use_code(person, code: str) -> bool:
+    """As check_code, but raises CodeUsed for a right code that has been used."""
     # Takes the database's write lock as it starts, so the app read here is still theirs
     # when the code is used up.
     with transaction.atomic():
@@ -196,14 +263,17 @@ def check_code(person, code: str) -> bool:
 
 @sensitive_variables()
 def _counted(request, check) -> bool:
-    """What `check()` says of a code, counted towards the locks if it says no."""
+    """What `check()` says of a code, counted towards the locks if it says no.
+
+    A code that was right once, such as one sent twice by a double click, is not counted.
+    """
     person = request.user
     counted = failures.count_code_try(person.email, visitor(request), person.pk)
     if counted is None:
         raise Locked
     try:
         right = check()
-    except Exception:  # something broke, or there was a refusal: nothing was found to be wrong
+    except Exception:  # CodeUsed, a refusal, or something broke: not a wrong guess
         for each in counted:
             failures.withdraw(each)
         raise
@@ -217,10 +287,10 @@ def _counted(request, check) -> bool:
 def enter_code(request, code: str) -> bool:
     """Finish this sign-in if this is a code from their app.
 
-    Raises Locked after too many wrong ones. Call it outside any transaction (see
-    failures.count_try).
+    Raises Locked after too many wrong ones, and CodeUsed for a right one that has been
+    used. Call it outside any transaction (see failures.count_try).
     """
-    if not _counted(request, lambda: check_code(request.user, code)):
+    if not _counted(request, lambda: _use_code(request.user, code)):
         return False
     note_code_entered(request)
     return True
@@ -230,8 +300,9 @@ def enter_code(request, code: str) -> bool:
 def confirm_setup(request, code: str) -> bool:
     """Save the app this sign-in is setting up, if this is a code from it, and finish it.
 
-    Raises Locked after too many wrong codes, and Refusal if there is an app already or the
-    sign-in has ended meanwhile. Call it outside any transaction (see failures.count_try).
+    Raises Locked after too many wrong codes, CodeUsed for a right one that has been used,
+    and Refusal if there is an app already or the sign-in has ended meanwhile. Call it
+    outside any transaction (see failures.count_try).
     """
     _refuse_if_set_up(request.user.pk)
     secret = _waiting(request)
@@ -272,6 +343,7 @@ def reset(person, by: Actor) -> None:
 
     For someone who has lost theirs: they set up a new one when they next sign in. The
     secret is emptied, not only marked deleted, so nothing can bring the old codes back.
+    Their wrong tries are forgotten, so whoever is being helped isn't still locked out.
 
     Raises Refusal unless `by` is in root mode or is the program itself.
     """
@@ -287,4 +359,5 @@ def reset(person, by: Actor) -> None:
             save(*ops, by=by)
         # They were the old app's, and could get in the way of the new one's.
         UsedCode.objects.filter(person_id=person.pk).delete()
+        failures.clear_account(person.email, person.pk)
         end_sign_ins(person, by)

@@ -5,6 +5,8 @@ import datetime
 import io
 import json
 import logging
+import os
+import subprocess
 import sys
 import threading
 import time
@@ -12,11 +14,12 @@ from contextlib import contextmanager
 from unittest import mock
 
 import pyotp
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
+from django.conf import settings
 from django.contrib.sessions.models import Session
 from django.core.signals import got_request_exception
 from django.db import connection
-from django.test import Client, override_settings
+from django.test import Client, SimpleTestCase, override_settings
 from django.urls import get_resolver, reverse
 from django.utils import timezone
 from django.views.debug import ExceptionReporter
@@ -26,10 +29,21 @@ from core.grants import give, take_away
 from core.merge import save_or_keep
 from core.models import AwaitingMerge, Change, Role
 from core.roles import install_default_roles
-from core.save import SYSTEM, Actor, Delete, Refusal, Restore, Update, save, versions
+from core.save import (
+    SYSTEM,
+    Actor,
+    Create,
+    Delete,
+    Purge,
+    Refusal,
+    Restore,
+    Update,
+    save,
+    versions,
+)
 from core.testing import BunnyTestCase, BunnyTransactionTestCase
 from people import failures, second_step
-from people.models import Authenticator, FailedSignIn, Person
+from people.models import Authenticator, FailedSignIn, Person, UsedCode
 from people.sign_in import end_sign_ins, set_password
 from people.tests.helpers import RIGHT, WRONG, at, make_person
 
@@ -38,6 +52,9 @@ ENTER, SET_UP = "/code/", "/code/set-up/"
 NEEDING = ("root", "TagAdmin", "MedicalReader")
 WRONG_CODE = "That code didn&#x27;t work."
 LOCKED = "Too many wrong tries. Wait 15 minutes"
+USED = "That code has already been used."
+REMOVE_OLD = "Remove any earlier bunnyarchives entry from your app"
+NEW_KEY = "This is a new key."
 
 
 class CodeClock:
@@ -372,7 +389,7 @@ class CodeTests(SecondStepTestCase):
         self.assertTrue(second_step.check_code(self.ada, code))
         self.assertFalse(second_step.check_code(self.ada, code))
         client = self.device()
-        self.assertContains(self.send(client, code), WRONG_CODE)
+        self.assertContains(self.send(client, code), USED)
         self.assert_code_due(client)
 
     def test_the_code_that_confirmed_set_up_is_used(self):
@@ -381,7 +398,7 @@ class CodeTests(SecondStepTestCase):
         secret = self.shown_secret(client)
         self.send(client, self.code(secret), SET_UP)
         again = self.device(BEA)
-        self.assertContains(self.send(again, self.code(secret)), WRONG_CODE)
+        self.assertContains(self.send(again, self.code(secret)), USED)
         self.assert_code_due(again)
 
     def test_a_code_typed_with_a_space_on_the_page(self):
@@ -472,7 +489,7 @@ class SetUpTests(SecondStepTestCase):
             self.assertNotIn(secret, json.dumps(session.get_decoded()))
         opened = Fernet(get_key("authenticator")).decrypt(held).decode()
         self.assertIn(secret, opened)
-        with self.assertRaises(Exception):
+        with self.assertRaises(InvalidToken):
             Fernet(base64.urlsafe_b64encode(bytes(32))).decrypt(held)
 
     def test_a_waiting_secret_is_only_for_the_one_it_was_made_for(self):
@@ -725,7 +742,7 @@ class CountingTests(SecondStepTestCase):
         client = self.device()
         client.raise_request_exception = False
         with (
-            mock.patch.object(second_step, "check_code", side_effect=RuntimeError("broke")),
+            mock.patch.object(second_step, "_use_code", side_effect=RuntimeError("broke")),
             self.assertLogs("django.request", "ERROR"),
         ):
             self.assertEqual(self.send(client, "123456").status_code, 500)
@@ -762,6 +779,20 @@ class ResetTests(SecondStepTestCase):
         second_step.reset(self.ada, by=SYSTEM)
         self.assertFalse(second_step.has_authenticator(self.ada.pk))
         self.assertIsNone(self.person_in(client))
+
+    def test_reset_lets_the_person_just_helped_try_again(self):
+        client = self.device()
+        for ip in ("192.0.2.1", "198.51.100.2"):  # five from each: ten in all
+            for _ in range(5):
+                self.send(client, self.wrong_code(self.secret), ip=ip)
+        for _ in range(3):  # someone else's account keeps its count
+            self.client.post("/sign-in/", {"email": BEA, "password": WRONG})
+        second_step.reset(self.ada, by=SYSTEM)
+        self.assertEqual(FailedSignIn.objects.count(), 3)
+        client = self.device()  # not locked, from the address that was
+        secret = self.shown_secret(client)
+        response = self.send(client, self.code(secret), SET_UP)
+        self.assertRedirects(response, "/", fetch_redirect_response=False)
 
     def test_resetting_someone_with_no_app_still_signs_them_out(self):
         client = self.device(BEA)
@@ -893,6 +924,186 @@ class NothingSecretGetsOutTests(SecondStepTestCase):
                     self.assertNotIn(shown, found[0])
 
 
+class OtherWaysOfChangingTests(SecondStepTestCase):
+    """Who may change an app holds whoever calls save, not only through reset."""
+
+    def setUp(self):
+        super().setUp()
+        self.secret = self.with_app()
+        self.app = Authenticator.objects.get()
+
+    def stored(self):
+        return list(Authenticator.all_objects.order_by("pk").values())
+
+    def new_app(self, person):
+        return Authenticator(person=person, secret="a secret", confirmed_at=timezone.now())
+
+    def assert_nothing_happens(self, op, by):
+        before, lines = self.stored(), Change.objects.count()
+        with self.assertRaises(Refusal):
+            save(op, by=by)
+        self.assertEqual((self.stored(), Change.objects.count()), (before, lines))
+
+    def test_only_root_mode_or_the_program_may_change_or_remove_one(self):
+        for op in (
+            Update(self.app, {"secret": "another secret"}),
+            Update(self.app, {"confirmed_at": None}),
+            Delete(self.app),
+            Restore(self.app),
+            Purge(self.app, ("secret",)),
+        ):
+            for who in (self.bea, self.ada):  # someone else, and its owner
+                with self.subTest(op=op, who=who.name):
+                    self.assert_nothing_happens(op, Actor(who.pk))
+
+    def test_root_mode_and_the_program_may(self):
+        save(Update(self.app, {"secret": "another secret"}), by=Actor(self.bea.pk, root_mode=True))
+        save(Delete(self.app), by=SYSTEM)
+        self.assertFalse(second_step.has_authenticator(self.ada.pk))
+
+    def test_only_its_owner_or_the_program_may_make_one(self):
+        cat = make_person(CAT)
+        for by in (Actor(self.ada.pk), Actor(self.ada.pk, root_mode=True)):
+            with self.subTest(root_mode=by.root_mode):
+                self.assert_nothing_happens(Create(self.new_app(self.bea)), by)
+        save(Create(self.new_app(self.bea)), by=Actor(self.bea.pk))
+        save(Create(self.new_app(cat)), by=SYSTEM)
+        self.assertEqual(Authenticator.objects.count(), 3)
+
+    def test_a_second_one_is_refused_in_words(self):
+        for by in (Actor(self.ada.pk), SYSTEM):
+            self.assert_nothing_happens(Create(self.new_app(self.ada)), by)
+
+    def test_restoring_one_over_a_newer_one_is_refused_in_words(self):
+        save(Delete(self.app), by=SYSTEM)
+        self.clock += 60
+        secret = self.enrol()
+        for by in (SYSTEM, Actor(self.bea.pk, root_mode=True), Actor(self.bea.pk)):
+            with self.subTest(by=by):
+                self.assert_nothing_happens(Restore(self.app), by)
+        self.clock += 30
+        self.assertTrue(second_step.check_code(self.ada, self.code(secret)))
+
+    def test_deleting_and_restoring_the_account_carries_the_app_along(self):
+        save(Delete(self.ada), by=Actor(self.bea.pk))
+        app = Authenticator.all_objects.get()
+        self.assertTrue(app.deleted and app.deleted_by_parent)
+        save(Restore(self.ada), by=Actor(self.bea.pk))
+        self.assertTrue(second_step.has_authenticator(self.ada.pk))
+        self.clock += 30
+        self.assertTrue(second_step.check_code(self.ada, self.code(self.secret)))
+
+
+class AtStartUpTests(SimpleTestCase):
+    def test_the_rule_is_there_however_the_program_starts(self):
+        # Not only as a web server, which imports the sign-in code: a command may call save.
+        code = (
+            "import django; django.setup()\n"
+            "from core import save\n"
+            "print(any('authenticator' in kinds for kinds, _, _ in save._checks))\n"
+        )
+        done = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=settings.BASE_DIR,
+            env={**os.environ, "DJANGO_SETTINGS_MODULE": "bunnyarchives.settings"},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(done.stdout.strip(), "True", done.stderr)
+
+
+class SetUpMessageTests(SecondStepTestCase):
+    """What helps someone whose app holds an entry for an earlier key."""
+
+    def setUp(self):
+        super().setUp()
+        self.holder()
+
+    def test_a_wrong_code_says_to_remove_an_earlier_entry(self):
+        client = self.device()
+        secret = self.shown_secret(client)
+        response = self.send(client, self.wrong_code(secret), SET_UP)
+        self.assertContains(response, WRONG_CODE)
+        self.assertContains(response, REMOVE_OLD)
+
+    def test_the_sign_in_message_does_not(self):
+        self.enrol()
+        client = self.device()
+        response = self.send(client, "not a code")
+        self.assertContains(response, WRONG_CODE)
+        self.assertNotContains(response, "bunnyarchives entry")
+
+    def test_the_page_says_when_the_key_is_a_new_one(self):
+        client = self.device()
+        first = client.get(SET_UP)
+        self.assertContains(first, NEW_KEY)
+        secret = first.context["setup"].secret
+        self.assertNotContains(client.get(SET_UP), NEW_KEY)  # the same one as before
+        wrong = self.send(client, self.wrong_code(secret), SET_UP)
+        self.assertNotContains(wrong, NEW_KEY)
+        client.post("/sign-out/")
+        again = self.device()  # as between scanning and typing the code
+        self.assertContains(again.get(SET_UP), NEW_KEY)
+
+    def test_so_when_the_key_waiting_has_gone(self):
+        client = self.device()
+        response = self.send(client, "123456", SET_UP)  # nothing was waiting
+        self.assertContains(response, NEW_KEY)
+        self.assertContains(response, REMOVE_OLD)
+
+
+class UsedCodeTests(SecondStepTestCase):
+    """A right code that has been used, as after a double click, is not a wrong guess."""
+
+    def setUp(self):
+        super().setUp()
+        self.secret = self.with_app()
+        self.clock += 60
+
+    def test_it_says_so_and_is_not_counted(self):
+        code = self.code(self.secret)
+        self.send(self.device(), code)
+        client = self.device()
+        for _ in range(12):  # more than either lock takes
+            response = self.send(client, code)
+            self.assertContains(response, USED)
+            self.assertNotContains(response, WRONG_CODE)
+            self.assertNotContains(response, LOCKED)
+        self.assertFalse(FailedSignIn.objects.exists())
+        self.assert_code_due(client)
+        self.clock += 30
+        response = self.send(client, self.code(self.secret))
+        self.assertRedirects(response, "/", fetch_redirect_response=False)
+
+    def test_on_the_set_up_page_too(self):
+        self.holder(self.bea)
+        client = self.device(BEA)
+        secret = self.shown_secret(client)
+        UsedCode.objects.create(person_id=self.bea.pk, step=self.clock // 30)
+        for _ in range(6):
+            response = self.send(client, self.code(secret), SET_UP)
+            self.assertContains(response, USED)
+        self.assertFalse(FailedSignIn.objects.exists())
+        self.assertFalse(second_step.has_authenticator(self.bea.pk))
+
+    def test_old_used_codes_are_forgotten_as_new_ones_are_noted(self):
+        now = self.clock // 30
+        for person in (self.ada, self.bea):
+            UsedCode.objects.create(person_id=person.pk, step=now - 2)
+        UsedCode.objects.create(person_id=self.ada.pk, step=now - 100)
+        earlier = self.code(self.secret, ago=30)
+        self.assertTrue(second_step.check_code(self.ada, earlier))
+        self.assertTrue(second_step.check_code(self.ada, self.code(self.secret)))
+
+        def steps(person):
+            used = UsedCode.objects.filter(person_id=person.pk)
+            return sorted(used.values_list("step", flat=True))
+
+        self.assertEqual(steps(self.ada), [now - 1, now])  # those that could still match
+        self.assertEqual(steps(self.bea), [now - 2])  # nobody else's are touched
+        self.assertFalse(second_step.check_code(self.ada, earlier))
+
+
 class AtTheSameMomentTests(CodeClock, BunnyTransactionTestCase):
     """With real commits, on the database file."""
 
@@ -939,6 +1150,22 @@ class AtTheSameMomentTests(CodeClock, BunnyTransactionTestCase):
             answers = self.together([lambda: second_step.check_code(self.ada, code)] * 2)
         self.assertCountEqual(answers, [True, False])
 
+    def test_a_double_click_is_not_a_wrong_guess(self):
+        secret = self.enrol()
+        client = self.device()
+        code = self.code(secret)
+
+        def click():
+            other = Client()
+            other.cookies["sessionid"] = client.cookies["sessionid"].value
+            response = self.send(other, code)
+            return response.status_code, USED.encode() in response.content
+
+        with self.slowly("_matching_steps", 0.3):
+            answers = self.together([click] * 2)
+        self.assertCountEqual(answers, [(302, False), (200, True)])
+        self.assertFalse(FailedSignIn.objects.exists())
+
     def test_two_confirmations_at_once_save_one(self):
         clients = [self.device(), self.device()]
         shown = [self.shown_secret(client) for client in clients]
@@ -958,7 +1185,7 @@ class AtTheSameMomentTests(CodeClock, BunnyTransactionTestCase):
         client = self.device()
         wrong = self.wrong_code(secret)
         looked_at = []
-        real, is_locked = second_step.check_code, failures.is_locked
+        real, is_locked = second_step._use_code, failures.is_locked
 
         def check(person, code):
             looked_at.append(1)
@@ -979,7 +1206,7 @@ class AtTheSameMomentTests(CodeClock, BunnyTransactionTestCase):
             return call
 
         with (
-            mock.patch.object(second_step, "check_code", check),
+            mock.patch.object(second_step, "_use_code", check),
             mock.patch.object(failures, "is_locked", look_slowly),
         ):
             answers = self.together([guess(number) for number in range(count)])
