@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+
+{% block title %}People – bunnyarchives{% endblock %}
+
+{% block content %}
+  <h1>People</h1>
+  <ul class="people">
+    {% for who in people %}
+      <li>
+        {% include "_who.html" %}{% if who.pk == request.viewer.person_id %} (you){% elif may_set %}
+          <br><a href="{% url 'temporary_password' who.pk %}">Set a temporary password<span class="unseen"> for {{ who.name }} {{ who.email|default:who.ending }}</span></a>
+        {% endif %}
+      </li>
+    {% endfor %}
+  </ul>
+{% endblock %}

@@ -1,0 +1,1 @@
+{% if who.known %}<bdi>{{ who.name }}</bdi>{% if who.email %} (<bdi>{{ who.email }}</bdi>){% elif who.no_email %} – No email, account ending {{ who.ending }}{% endif %}{% else %}The account ending {{ who.ending }}{% endif %}

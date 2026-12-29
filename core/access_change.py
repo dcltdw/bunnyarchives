@@ -15,12 +15,13 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from django.contrib.auth import get_user_model
 from django.core import signing
 from django.db import transaction
 
 from core.grants import tags_by_person
 from core.models import PartVersion
-from core.tags import TAGS, Tag
+from core.tags import NEEDS_SECOND_STEP, TAGS, Tag
 
 # How long after a warning is shown its button still makes the change.
 LASTS = datetime.timedelta(minutes=10)
@@ -62,6 +63,20 @@ def preview(change: Callable[[], None]) -> tuple[AccessChange, ...]:
     return tuple(found)
 
 
+def temporary_among(changes: tuple[AccessChange, ...]) -> frozenset[uuid.UUID]:
+    """Those who would gain a tag that needs a code, and still have a temporary password.
+
+    Whoever set it knows it, and could sign in as them, so the warning says so.
+    """
+    gaining = [
+        each.person_id
+        for each in changes
+        if NEEDS_SECOND_STEP.intersection(tag.name for tag in each.gained)
+    ]
+    accounts = get_user_model().all_objects.filter(pk__in=gaining, must_change_password=True)
+    return frozenset(accounts.values_list("pk", flat=True))
+
+
 def _hashed(value) -> str:
     return hashlib.sha256(json.dumps(value).encode()).hexdigest()
 
@@ -83,13 +98,15 @@ def fingerprint(changes: tuple[AccessChange, ...]) -> str:
     """Stands for every Role and grant as they are now, and what `changes` says would happen.
 
     Ask in the same transaction as the preview. `changes` is what preview gave: it also
-    moves with things that are no Role or grant, such as an account being deleted.
+    moves with things that are no Role or grant, such as an account being deleted, and with
+    who the warning says has a temporary password.
     """
     would = sorted(
         [str(each.person_id), [t.name for t in each.gained], [t.name for t in each.lost]]
         for each in changes
     )
-    return f"{_records()}.{_hashed(would)}"
+    temporary = sorted(map(str, temporary_among(changes)))
+    return f"{_records()}.{_hashed([would, temporary])}"
 
 
 def records_stand(then: str) -> bool:

@@ -367,7 +367,8 @@ class OverlapTests(RootModeTestCase):
         self.assertEqual(self.marked_sessions(), 0)
 
     def change_password(self, client):
-        form = {"current_password": RIGHT, "new_password": "a quite different one"}
+        new = "a quite different one"
+        form = {"current_password": RIGHT, "new_password": new, "new_password_again": new}
         return client.post("/change-password/", form)
 
     def test_a_page_still_loading_cannot_bring_back_an_expired_root_mode(self):
@@ -527,6 +528,9 @@ class LookTests(RootModeTestCase):
             "edit_role",
             "access_list",
             "person_access",
+            "people_list",
+            "add_account",
+            "temporary_password",
         }
 
         client = self.signed_in()
@@ -638,7 +642,8 @@ class DoingThingsTests(RootModeTestCase):
 
     def test_changing_your_password_is_logged_and_keeps_root_mode(self):
         client, _ = self.in_root()
-        form = {"current_password": RIGHT, "new_password": "a quite different one"}
+        new = "a quite different one"
+        form = {"current_password": RIGHT, "new_password": new, "new_password_again": new}
         self.assertEqual(client.post("/change-password/", form).status_code, 302)
         self.assertTrue(self.root_mode(client))
         entry = RootLogEntry.objects.get(what="change", part="password")

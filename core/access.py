@@ -10,6 +10,7 @@ import uuid
 from dataclasses import dataclass
 from enum import Enum, auto
 
+from core.records import all_kinds
 from core.save import Actor
 from core.tags import TAGS
 
@@ -238,3 +239,20 @@ def may(viewer: Viewer, action: str, record=None) -> Decision:
         them = "them" if len(waiting) > 1 else "it"
         explanation += f" You hold {_listed(waiting)}, but can't use {them} now."
     return decision(False, because, explanation)
+
+
+def refused_reading(viewer: Viewer, kind: str, part_name: str, record=None) -> Decision | None:
+    """Why `viewer` may not read one part of a record of this kind. None if they may.
+
+    That takes "<kind>.read", and also "<kind>.read_medical" for a medical part and
+    "<kind>.read_contact" for a contact one. Without a rule, nobody may.
+    """
+    record_type = all_kinds().get(kind)
+    part = record_type.parts.get(part_name) if record_type else None
+    verbs = ["read"]
+    if part and part.medical:
+        verbs.append("read_medical")
+    if part and part.contact:
+        verbs.append("read_contact")
+    decisions = (may(viewer, f"{kind}.{verb}", record) for verb in verbs)
+    return next((decision for decision in decisions if not decision.allowed), None)

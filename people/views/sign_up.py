@@ -13,7 +13,7 @@ from people.sign_up import sign_up_is_open
 
 
 @sensitive_variables()
-@sensitive_post_parameters("name", "email", "password")
+@sensitive_post_parameters("name", "email", "password", "password_again")
 @never_cache
 @public_page("it is where you make an account, while sign-up is open")
 def sign_up(request):
@@ -22,8 +22,9 @@ def sign_up(request):
     form = SignUpForm(request.POST if request.method == "POST" else None)
     status = 200
     if form.is_valid():
+        typed = form.cleaned_data
         try:
-            make_account(**form.cleaned_data)
+            make_account(typed["name"], typed["email"], typed["password"])
         except Busy as busy:
             form.add_error(None, str(busy))
             status = 503

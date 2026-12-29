@@ -1,0 +1,146 @@
+"""Accounts that staff set up for other people, and temporary passwords (§15).
+
+Both need AccountManager, which the pages ask (people/views/people.py): nothing here does.
+Whoever sets a temporary password knows it, so it is a way into that account. So, here and
+not only on the page:
+
+* nobody can set one for an account that holds root or TagAdmin, or could get one back,
+  except in root mode, or the program itself;
+* nobody can set one for their own account, which would get round needing the current
+  password to change it;
+* a deleted account gets none, as it would work once the account was restored.
+
+The password is returned to be shown once. It is stored only as its hash, and must never be
+put in a message, a log or the session: `sensitive_variables` keeps it out of error reports.
+"""
+
+import secrets
+
+from django.db import IntegrityError, transaction
+from django.views.decorators.debug import sensitive_variables
+
+from core.grants import tags_held_or_waiting, tags_of
+from core.save import Actor, Create, Refusal, save, versions
+from people.forms import AccountForm
+from people.hashing import hash_password
+from people.models import Person
+from people.sign_in import set_password
+
+# Small letters and digits, without i, l, o, 0 and 1, which look like one another.
+_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
+_GROUPS, _GROUP_LENGTH = 4, 4  # about 79 bits
+# Holding one of these, only someone in root mode may set a temporary password for them.
+_ONLY_ROOT_MAY = frozenset({"root", "TagAdmin"})
+
+_KNOWN = "There is already an account with that email address, so no new one was made."
+_DELETED = "That account has been deleted, so there is nothing to change."
+_YOUR_OWN = "This is your own account. To change your password, use Change password."
+_ONLY_ROOT = (
+    "This person holds root or TagAdmin, so only someone in root mode can set a temporary "
+    "password for them."
+)
+_WAITING = (
+    "This person has a Role or tag that has been deleted, which could give them root or "
+    "TagAdmin again if it were restored, so only someone in root mode can set a temporary "
+    "password for them."
+)
+_NO_EMAIL = "This account has no email address, so nobody can sign in to it."
+_CHANGED_SINCE = (
+    "The password has been changed since that page was opened, so nothing was done this "
+    "time. A temporary password is shown only once: if you pressed the button twice or "
+    "reloaded, and don't have it, set another."
+)
+
+
+@sensitive_variables()
+def make_temporary_password() -> str:
+    """Four groups of four letters and digits, such as can be read out and typed."""
+    return "-".join(
+        "".join(secrets.choice(_ALPHABET) for _ in range(_GROUP_LENGTH)) for _ in range(_GROUPS)
+    )
+
+
+def _has_account(email: str) -> bool:
+    """Whether an account, deleted or not, has this tidied email."""
+    return Person.all_objects.filter(email=email).exists()
+
+
+@sensitive_variables()
+def create_account(name: str, email: str, by: Actor) -> tuple[Person, str]:
+    """Make an account for someone else. Returns it and its temporary password.
+
+    The name and email are checked as at sign-up. Raises Refusal, saying why, and Busy.
+    """
+    form = AccountForm({"name": name, "email": email})
+    if not form.is_valid():
+        told = [
+            f"{form.fields[field].label}: {message}"
+            for field, messages in form.errors.items()
+            for message in messages
+        ]
+        raise Refusal(" ".join(told))
+    password = make_temporary_password()
+    hashed = hash_password(password)  # before the database is locked
+    person = Person(**form.cleaned_data, password=hashed, must_change_password=True)
+    # Takes the write lock as it starts, so the answer to the look still holds at the save.
+    with transaction.atomic():
+        if _has_account(person.email):
+            raise Refusal(_KNOWN)
+        try:
+            save(Create(person), by=by)
+        except IntegrityError:
+            # The database has the last word on an email. Anything else is a fault.
+            if not _has_account(person.email):
+                raise
+            raise Refusal(_KNOWN) from None
+    return person, password
+
+
+def why_not_temporary(person: Person, by: Actor) -> str:
+    """Why `by` may not set a temporary password for this account, or "" if they may.
+
+    It goes by what is stored now. It doesn't ask whether they hold AccountManager.
+    """
+    stored = Person.all_objects.get(pk=person.pk)
+    if stored.deleted:
+        return _DELETED
+    if stored.pk == by.person_id:
+        return _YOUR_OWN
+    if not (by.root_mode or by.person_id is None):
+        if tags_of(stored.pk) & _ONLY_ROOT_MAY:
+            return _ONLY_ROOT
+        if tags_held_or_waiting(stored.pk) & _ONLY_ROOT_MAY:
+            return _WAITING
+    if not stored.email:
+        return _NO_EMAIL
+    return ""
+
+
+def password_seen(person: Person) -> str:
+    """Stands for the password this account has now. It says nothing of what it is.
+
+    A page asking to set a temporary password sends it back, so that sending the same form
+    again, as a reload does, doesn't set another.
+    """
+    return str(versions(person)["password"])
+
+
+@sensitive_variables()
+def set_temporary_password(person: Person, by: Actor, *, seen: str | None = None) -> str:
+    """Give an account a temporary password, ending its sign-ins. Returns the password.
+
+    `seen` is what password_seen gave when this was asked for: if the password has been
+    changed since, nothing is done. Raises Refusal, saying why, and Busy.
+    """
+
+    def check():
+        # In the transaction that makes the change, so that nothing can be given to the
+        # account, or done to it, in between.
+        if reason := why_not_temporary(person, by):
+            raise Refusal(reason)
+        if seen is not None and seen != password_seen(person):
+            raise Refusal(_CHANGED_SINCE)
+
+    password = make_temporary_password()
+    set_password(person, password, by=by, must_change=True, check=check)
+    return password

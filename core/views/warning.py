@@ -27,6 +27,7 @@ from core.access_change import (
     read_confirmation,
     records_stand,
     sign_confirmation,
+    temporary_among,
 )
 from core.middleware import viewer_now
 from core.models import Role
@@ -230,12 +231,14 @@ def _warning(proposal, changes, why=""):
     ids = [each.person_id for each in changes]
     accounts = get_user_model().all_objects.filter(pk__in=ids)
     who = {pk: (name, email) for pk, name, email in accounts.values_list("pk", "name", "email")}
+    temporary = temporary_among(changes)
     people = [
         {
             "id": each.person_id,
             "name": who.get(each.person_id, ("", ""))[0],
             "label": person_label(each.person_id, *who.get(each.person_id, ("", ""))),
             "you": each.person_id == request.viewer.person_id,
+            "temporary": each.person_id in temporary,
             "gained": each.gained,
             "lost": each.lost,
         }

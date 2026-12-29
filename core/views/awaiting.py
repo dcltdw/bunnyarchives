@@ -3,7 +3,7 @@
 from django.http import Http404
 from django.shortcuts import redirect, render
 
-from core.access import Decision, Owner, SignedIn, declare, may
+from core.access import Owner, SignedIn, declare, refused_reading
 from core.merge import current_record, diff, settle
 from core.models import AwaitingMerge
 from core.pages import page, require
@@ -27,7 +27,7 @@ def awaiting_item(request, item_id):
     item = _asked_for(request, "awaiting_merge.read", item_id)
     record = current_record(item)
     # What is stored is compared only if they may read it now.
-    refused = _refused_reading(request.viewer, item, record)
+    refused = refused_reading(request.viewer, item.record_kind, item.part, record)
     lines = diff(item, current=None if refused else record)
     kind, part = _names(item)
     # Only root mode gets to see another person's, which the page mustn't call "yours".
@@ -65,23 +65,6 @@ def _asked_for(request, action, item_id) -> AwaitingMerge:
     if item is None:  # only root mode gets this far
         raise Http404
     return item
-
-
-def _refused_reading(viewer, item, record) -> Decision | None:
-    """Why `viewer` may not read what `record` holds now in the item's part. None if they may.
-
-    That takes "<kind>.read", and also "<kind>.read_medical" for a medical part and
-    "<kind>.read_contact" for a contact one. Without a rule, nobody may.
-    """
-    record_type = all_kinds().get(item.record_kind)
-    part = record_type.parts.get(item.part) if record_type else None
-    verbs = ["read"]
-    if part and part.medical:
-        verbs.append("read_medical")
-    if part and part.contact:
-        verbs.append("read_contact")
-    decisions = (may(viewer, f"{item.record_kind}.{verb}", record) for verb in verbs)
-    return next((decision for decision in decisions if not decision.allowed), None)
 
 
 def _names(item):

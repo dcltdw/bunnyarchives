@@ -264,9 +264,11 @@ class NothingElseTests(SecondStepTestCase):
         data = {
             "current_password": RIGHT,
             "new_password": "a made up passphrase",
+            "new_password_again": "a made up passphrase",
             "email": CAT,
             "name": "Cat",
             "password": "a made up passphrase",
+            "password_again": "a made up passphrase",
         }
         for name, address in self.every_address():
             if name in ("enter_code", "set_up_code", "sign_out"):
@@ -307,7 +309,11 @@ class NothingElseTests(SecondStepTestCase):
                 client.get(address), "/change-password/", fetch_redirect_response=False
             )
         self.assertEqual(client.get("/change-password/").status_code, 200)
-        data = {"current_password": RIGHT, "new_password": "a made up passphrase"}
+        data = {
+            "current_password": RIGHT,
+            "new_password": "a made up passphrase",
+            "new_password_again": "a made up passphrase",
+        }
         self.assertRedirects(
             client.post("/change-password/", data),
             "/change-password/",
@@ -622,7 +628,11 @@ class EachSignInTests(SecondStepTestCase):
 
     def test_changing_your_own_password_keeps_the_code_you_entered(self):
         client = self.signed_in_with_a_code()
-        data = {"current_password": RIGHT, "new_password": "a made up passphrase"}
+        data = {
+            "current_password": RIGHT,
+            "new_password": "a made up passphrase",
+            "new_password_again": "a made up passphrase",
+        }
         client.post("/change-password/", data)
         self.assert_code_not_due(client)
 

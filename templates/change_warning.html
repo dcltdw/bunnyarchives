@@ -28,6 +28,9 @@
   {% for person in people %}
     <section class="item">
       <h3>{{ person.label }}{% if person.you %} (you){% endif %}</h3>
+      {% if person.temporary %}
+        <p class="error"><strong>This account still has a temporary password</strong>, which whoever set it knows. Make sure its owner has signed in and chosen their own before you give them this.</p>
+      {% endif %}
       {% if person.lost %}
         <div class="loses">
           <p><strong>Loses:</strong></p>
