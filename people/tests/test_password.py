@@ -5,7 +5,7 @@ import sys
 from unittest import mock
 
 from django.core.signals import got_request_exception
-from django.test import Client, override_settings
+from django.test import Client
 from django.utils import timezone
 from django.views.debug import ExceptionReporter
 
@@ -21,6 +21,7 @@ from people.tests.helpers import (
     counting_hashes,
     every_turn_taken,
     make_person,
+    open_sign_up,
     ours,
     weaker,
 )
@@ -322,8 +323,8 @@ class TemporaryPasswordTests(PasswordTestCase):
         super().setUp()
         set_password(self.ada, TEMPORARY, by=SYSTEM, must_change=True)
 
-    @override_settings(SIGN_UP_OPEN=True)
     def test_must_change_password_blocks_every_other_page(self):  # except signing out
+        open_sign_up()
         make_person(BEA)
         client = self.device(TEMPORARY)
         for response in (

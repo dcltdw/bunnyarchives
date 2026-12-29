@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Access for {{ person.name|default:"No name" }} – bunnyarchives{% endblock %}
+{% block title %}Access for {{ person.name|default:"No name" }} – {{ site_name }}{% endblock %}
 
 {% block content %}
   <h1>Access for <bdi>{{ person.name|default:"No name" }}</bdi></h1>

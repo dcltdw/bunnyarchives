@@ -19,7 +19,7 @@ from django.conf import settings
 from django.contrib.sessions.models import Session
 from django.core.signals import got_request_exception
 from django.db import connection
-from django.test import Client, SimpleTestCase, override_settings
+from django.test import Client, SimpleTestCase
 from django.urls import get_resolver, reverse
 from django.utils import timezone
 from django.views.debug import ExceptionReporter
@@ -45,7 +45,15 @@ from core.testing import BunnyTestCase, BunnyTransactionTestCase
 from people import failures, second_step
 from people.models import Authenticator, FailedSignIn, Person, UsedCode
 from people.sign_in import end_sign_ins, set_password
-from people.tests.helpers import RIGHT, WRONG, at, make_person, meanwhile, same_browser
+from people.tests.helpers import (
+    RIGHT,
+    WRONG,
+    at,
+    make_person,
+    meanwhile,
+    open_sign_up,
+    same_browser,
+)
 
 ADA, BEA, CAT = "ada@example.org", "bea@example.org", "cat@example.org"
 ENTER, SET_UP = "/code/", "/code/set-up/"
@@ -254,8 +262,8 @@ class NothingElseTests(SecondStepTestCase):
         save(Update(self.bea, {"name": "Beatrice"}, old), by=SYSTEM)
         save_or_keep(Update(self.bea, {"name": "Bee"}, old), by=Actor(self.ada.pk))
 
-    @override_settings(SIGN_UP_OPEN=True)
     def test_nothing_else_can_be_reached_or_changed(self):
+        open_sign_up()
         self.kept_edit()
         self.holder()
         client = self.device()

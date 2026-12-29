@@ -8,8 +8,8 @@ from django.views.decorators.debug import sensitive_post_parameters, sensitive_v
 from core.pages import public_page
 from people.forms import SignUpForm
 from people.hashing import Busy
+from people.sign_up import Closed, sign_up_is_open
 from people.sign_up import sign_up as make_account
-from people.sign_up import sign_up_is_open
 
 
 @sensitive_variables()
@@ -25,6 +25,8 @@ def sign_up(request):
         typed = form.cleaned_data
         try:
             make_account(typed["name"], typed["email"], typed["password"])
+        except Closed:
+            raise Http404 from None
         except Busy as busy:
             form.add_error(None, str(busy))
             status = 503

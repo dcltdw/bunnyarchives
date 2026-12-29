@@ -9,8 +9,8 @@ Repo created at: 2026-08-20T20:04:31Z
 
 So far there is only a front page, signing in (with a code from an authenticator app for those who
 need one), changing your password, screens for Roles and for who holds which Roles and tags, a list
-of people and accounts set up by staff, root mode and its log, and a list of your edits awaiting
-merge. You need a Mac or Linux computer with Python 3.15, and these commands typed in a terminal,
+of people and accounts set up by staff, root mode and its log, policies and server settings, and a
+list of your edits awaiting merge. You need a Mac or Linux computer with Python 3.15, and these commands typed in a terminal,
 in this folder.
 
 1. Install the packages it needs, kept apart from the rest of your computer:
@@ -51,10 +51,10 @@ it**, so keep a second copy of the key file somewhere safe, such as a password m
 
 ### An account to try it with
 
-The sign-up page is closed for now: campaigns can't open it yet. It is not ready to be opened on a
-real site. Someone can still learn whether an email has an account, by signing in afterwards with
-the password they chose (until email addresses are confirmed) or by timing the answer, and nothing
-limits how many sign-ups come from one address.
+The sign-up page is closed unless the **New player registration enabled** policy is on (below).
+Leave it off on a real site for now. Someone can still learn whether an email has an account, by
+signing in afterwards with the password they chose (until email addresses are confirmed) or by
+timing the answer, and nothing limits how many sign-ups come from one address.
 
 This makes an account and shows its password, once:
 
@@ -186,6 +186,66 @@ packages again (step 1), as there are new ones, then run `python manage.py migra
 
 **If you have a database from before root mode was added**, keep it: run
 `python manage.py migrate` once.
+
+**If you have a database from before policies were added**, keep it: run
+`python manage.py migrate` once.
+
+### Policies and server settings
+
+Give your account the `PolicyAdmin` and `OpsAdmin` tags:
+
+```sh
+python manage.py shell -c "
+from core.grants import give
+from core.save import SYSTEM
+from people.models import Person
+ada = Person.objects.get(email='ada@example.org')
+give(ada.pk, tag='PolicyAdmin', by=SYSTEM)
+give(ada.pk, tag='OpsAdmin', by=SYSTEM)
+"
+```
+
+The top of each page then links to **Policies** and **Server settings**.
+
+- **Policies** are the campaign's own settings: required waivers, audit logging, how long the change
+  log is kept, how many people may hold root, the rulebook edition and new player registration.
+  Nothing asks for the waivers or the rulebook edition yet.
+- **Root tag count min/max** has to suit whoever holds root now, so with nobody or one person holding
+  it you can't change the limits. Give root to two people first (see Root mode).
+- **Server settings** are the site's name and the time zone that pages show times in. Passwords and
+  keys never go there. The zones offered come from the machine's time zone data (`tzdata` on Linux;
+  macOS has it). A machine without it offers only UTC.
+- If someone else changes the same setting while you have its form open, yours is kept under
+  **My edits awaiting merge** and theirs stays.
+
+### Tidying up
+
+```sh
+python manage.py tidy
+```
+
+This clears what is past its time, and says how many of each:
+
+- change log lines older than the **Audit retention** policy (3 years unless changed);
+- lines written while **Audit logging enabled** was off, except what is always logged: root mode,
+  tags, Roles and policies, and accounts deleted or restored;
+- sign-ins that have run out, and old counts of wrong tries and used codes.
+
+It never touches the root log. **What it clears can't be got back**, so it is wary of the clock:
+
+- age is counted back from today, or from the last thing written down if that is earlier, so a
+  quiet site keeps lines a little longer;
+- a log line goes for its age only if every line written before it is that old too;
+- a line dated before 2026 has a wrong date, so it goes only along with a later one that is old
+  enough;
+- if the last line is dated more than a day ahead of the clock, nothing goes for age.
+
+If the clock looks wrong, the command says so; check the machine's date. These guards are only
+partial: a clock that was wrong when things were written can still lose history, so keep it right.
+
+It deletes a little at a time, so others can use the site while it runs. A real server will run it
+once a day; setting that up isn't written yet. To try it, turn audit logging off, change a Role's
+name, and run it.
 
 ### Settings
 

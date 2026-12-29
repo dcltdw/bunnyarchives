@@ -1,6 +1,7 @@
 {% extends "base.html" %}
+{% load times %}
 
-{% block title %}Root log – bunnyarchives{% endblock %}
+{% block title %}Root log – {{ site_name }}{% endblock %}
 
 {% block content %}
   <h1>Root log</h1>
@@ -15,10 +16,10 @@
       <ul class="log">
         {% for row in rows %}
           <li>
-            <p><time datetime="{{ row.entry.at|date:'c' }}">{{ row.entry.at|date:"j F Y, H:i:s T" }}</time> – {{ row.who }} (account {{ row.entry.actor_id }})</p>
+            <p><time datetime="{{ row.entry.at|date:'c' }}">{{ row.entry.at|with_zone:"j F Y, H:i:s" }}</time> – {{ row.who }} (account {{ row.entry.actor_id }})</p>
             <p><strong>{{ row.done }}</strong>{% if row.record %}: {{ row.record }} {{ row.entry.record_id }}{% endif %}{% if row.part %}, {{ row.part }}{% endif %}</p>
             {% if row.in_another_name %}<p>Saved in the name of {% if row.named %}{{ row.named }} (account {{ row.entry.change_actor_id }}){% else %}the program itself{% endif %}.</p>{% endif %}
-            {% if row.dated %}<p>Dated <time datetime="{{ row.dated|date:'c' }}">{{ row.dated|date:"j F Y, H:i:s T" }}</time>. The time above is when it was written down here.</p>{% endif %}
+            {% if row.dated %}<p>Dated <time datetime="{{ row.dated|date:'c' }}">{{ row.dated|with_zone:"j F Y, H:i:s" }}</time>. The time above is when it was written down here.</p>{% endif %}
             {% if row.made_on %}<p>Made on {{ row.made_on }}, another machine.</p>{% endif %}
             {% if row.hidden %}<p>Values not kept in this log.</p>{% endif %}
             {% if row.lines %}

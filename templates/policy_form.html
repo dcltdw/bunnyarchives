@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+
+{% block title %}{{ name }} – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>{{ name }}</h1>
+  <p><a href="{% url 'policy_list' %}">All policies</a></p>
+  {% if errors %}
+    <ul class="errorlist" role="alert">
+      {% for error in errors %}<li>{{ error }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+  <form method="post" action="{% url 'edit_policy' key %}">
+    {% csrf_token %}
+    <input type="hidden" name="state" value="{{ state }}">
+    {% if key == "required-waivers" %}
+      <p>The waivers players have to sign. Nothing asks for them yet: registration is a later piece. Giving a waiver a new version will mean signing it again.</p>
+      {% for row in rows %}
+        <fieldset>
+          <legend>{% if row.stored %}Waiver {{ forloop.counter }}{% else %}New waiver (leave empty if you have none to add){% endif %}</legend>
+          <div class="field">
+            <label for="name-{{ forloop.counter0 }}">Name</label>
+            <input type="text" id="name-{{ forloop.counter0 }}" name="name-{{ forloop.counter0 }}" value="{{ row.name }}" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="version-{{ forloop.counter0 }}">Version</label>
+            <input type="text" id="version-{{ forloop.counter0 }}" name="version-{{ forloop.counter0 }}" value="{{ row.version }}" autocomplete="off">
+          </div>
+          {% if row.stored %}
+            <label class="check"><input type="checkbox" name="remove-{{ forloop.counter0 }}"{% if row.remove %} checked{% endif %}> <span>Remove this waiver</span></label>
+          {% endif %}
+        </fieldset>
+      {% endfor %}
+      <p>To add more than two, save and come back.</p>
+    {% elif key == "audit-logging" %}
+      <p>Every change is written in the change log as it is made. With this off, what is written from then on is deleted the next time the server tidies up, and can't be got back. What was written while it was on is kept as long as before.</p>
+      <p>Some things are always logged, and kept as long as other entries, whatever this says: what is done in root mode, changes to tags, Roles and policies, and accounts being deleted or restored.</p>
+      <fieldset>
+        <legend>Audit logging</legend>
+        <label class="check"><input type="radio" name="value" value="on"{% if value == "on" %} checked{% endif %}> <span>On</span></label>
+        <label class="check"><input type="radio" name="value" value="off"{% if value == "off" %} checked{% endif %}> <span>Off</span></label>
+      </fieldset>
+    {% elif key == "audit-retention" %}
+      <p>How long entries in the change log are kept. Lowering it deletes the older entries the next time the server tidies up, and they can't be got back. The root log is never cleared.</p>
+      <fieldset>
+        <legend>Keep entries</legend>
+        <label class="check"><input type="radio" name="mode" value="years"{% if mode == "years" %} checked{% endif %}> <span>for the number of years below</span></label>
+        <label class="check"><input type="radio" name="mode" value="forever"{% if mode == "forever" %} checked{% endif %}> <span>forever</span></label>
+        <div class="field">
+          <label for="years">Years (at least 1)</label>
+          <input type="text" id="years" name="years" value="{{ years }}" inputmode="numeric" autocomplete="off">
+        </div>
+      </fieldset>
+    {% elif key == "root-holders" %}
+      <p>How many people may hold root. The minimum can't be below 2.</p>
+      <div class="field">
+        <label for="min">Minimum</label>
+        <input type="text" id="min" name="min" value="{{ min }}" inputmode="numeric" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="max">Maximum</label>
+        <input type="text" id="max" name="max" value="{{ max }}" inputmode="numeric" autocomplete="off">
+      </div>
+    {% elif key == "rulebook-edition" %}
+      <div class="field">
+        <label for="value">The edition of the rulebook in use now</label>
+        <input type="text" id="value" name="value" value="{{ value }}" autocomplete="off">
+      </div>
+    {% elif key == "new-registration" %}
+      <p>With this on, the sign-in page links to a sign-up page, where anyone can make their own account.</p>
+      {% include "_not_ready.html" %}
+      <fieldset>
+        <legend>New player registration</legend>
+        <label class="check"><input type="radio" name="value" value="on"{% if value == "on" %} checked{% endif %}> <span>On</span></label>
+        <label class="check"><input type="radio" name="value" value="off"{% if value == "off" %} checked{% endif %}> <span>Off</span></label>
+      </fieldset>
+    {% endif %}
+    <p><button type="submit">Save</button></p>
+  </form>
+{% endblock %}

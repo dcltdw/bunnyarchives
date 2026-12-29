@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+
+{% block title %}Server settings – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Server settings</h1>
+  {% if saved %}<p class="saved" role="status">The change was saved.</p>{% endif %}
+  <p><strong>Passwords and keys don&#x27;t belong here.</strong> What is typed here is stored as it is, and copied into the change log. Secrets are kept in the server's own files.</p>
+
+  <h2>{{ site.label }}</h2>
+  {% for error in site.errors %}<p class="error" role="alert">{{ error }}</p>{% endfor %}
+  <form method="post" action="{% url 'server_settings' %}">
+    {% csrf_token %}
+    <input type="hidden" name="setting" value="site-name">
+    <input type="hidden" name="state" value="{{ site.state }}">
+    <div class="field">
+      <label for="site-name">Shown at the top of every page</label>
+      <input type="text" id="site-name" name="value" value="{{ site.value }}" autocomplete="off">
+    </div>
+    <p><button type="submit">Save the site name</button></p>
+  </form>
+
+  <h2>{{ zone.label }}</h2>
+  {% for error in zone.errors %}<p class="error" role="alert">{{ error }}</p>{% endfor %}
+  <form method="post" action="{% url 'server_settings' %}">
+    {% csrf_token %}
+    <input type="hidden" name="setting" value="time-zone">
+    <input type="hidden" name="state" value="{{ zone.state }}">
+    <div class="field">
+      <label for="time-zone">Times are shown in this zone</label>
+      <select id="time-zone" name="value">
+        {% if not known_zone %}<option value="" selected>Choose a time zone</option>{% endif %}
+        {% for name in zones %}<option value="{{ name }}"{% if name == zone.value %} selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select>
+    </div>
+    <p><button type="submit">Save the time zone</button></p>
+  </form>
+{% endblock %}

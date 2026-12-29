@@ -22,6 +22,7 @@ import segno
 from cryptography.fernet import Fernet, InvalidToken
 from django.contrib.auth import HASH_SESSION_KEY
 from django.db import IntegrityError, transaction
+from django.db.models import Max
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 from django.views.decorators.debug import sensitive_variables
@@ -246,6 +247,20 @@ def _use_up(person_id, steps: list[int]) -> bool:
     except IntegrityError:
         raise CodeUsed from None
     return True
+
+
+def forget_old_codes(now) -> int:
+    """Clear the notes of codes used too long ago to be accepted again. Returns how many.
+
+    It goes by the clock codes go by, whatever `now` is, as _use_up does. And by the newest
+    code used where that is earlier, so that a clock set ahead while this runs doesn't clear
+    a code that could be used again once the clock is put right.
+    """
+    newest = UsedCode.objects.aggregate(Max("step"))["step__max"]
+    if newest is None:
+        return 0
+    old = min(_current_step(), newest) - _STEPS_KEPT
+    return UsedCode.objects.filter(step__lt=old).delete()[0]
 
 
 @sensitive_variables()

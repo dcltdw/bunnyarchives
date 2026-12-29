@@ -16,6 +16,7 @@ from django.test import RequestFactory
 from django.utils import timezone
 
 from core import models as core_models
+from core import ops
 from core import root_log
 from core import save as saving
 from core.access import HoldsRoot, NeedsTags, Viewer, declare, may
@@ -39,6 +40,7 @@ from core.save import (
     versions,
 )
 from core.testing import BunnyTestCase, unwatched
+from core.tests.helpers import clock
 from core.tests.models import Note, Sample
 from core.tests.test_pages import PASSWORD, PageTestCase, make_user
 
@@ -551,6 +553,18 @@ class RootLogPageTests(PageTestCase):
             self.assertNotIn(hidden, html)
         # Newest first.
         self.assertLess(html.index("Deleted"), html.index("Switched root mode on"))
+
+    def test_the_hour_the_clocks_go_back_says_which_time_it_is(self):
+        give(self.ada.pk, tag="RootLogReader", by=SYSTEM)
+        ops.change("time-zone", "America/New_York", by=SYSTEM)
+        # 05:30 and 06:30 UTC are both 1:30 in New York that night.
+        for hour in (5, 6):
+            with clock(datetime.datetime(2026, 11, 1, hour, 30, tzinfo=datetime.UTC)):
+                save(Create(Note(title="A")), by=Actor(uuid.uuid4(), root_mode=True))
+        self.sign_in()
+        page = self.read()
+        self.assertContains(page, "1 November 2026, 01:30:00 EDT")
+        self.assertContains(page, "1 November 2026, 01:30:00 EST")
 
     def test_it_copes_with_what_is_no_longer_there(self):
         give(self.ada.pk, tag="RootLogReader", by=SYSTEM)

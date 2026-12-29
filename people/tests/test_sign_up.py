@@ -4,19 +4,25 @@ import re
 import sys
 from unittest import mock
 
-from django.conf import settings
 from django.core.signals import got_request_exception
 from django.db import IntegrityError
-from django.test import Client, override_settings
+from django.test import Client
 from django.utils.html import escape
 from django.views.debug import ExceptionReporter
 
 from core.models import Change
+from core.policies import change, get
 from core.save import SYSTEM, Delete, save
 from core.testing import BunnyTestCase
 from people.models import FailedSignIn, Person
-from people.sign_up import sign_up_is_open
-from people.tests.helpers import RIGHT, counting_hashes, every_turn_taken, make_person
+from people.sign_up import sign_up, sign_up_is_open
+from people.tests.helpers import (
+    RIGHT,
+    counting_hashes,
+    every_turn_taken,
+    make_person,
+    open_sign_up,
+)
 
 ADA, NEW = "ada@example.org", "new@example.org"
 CHOSEN = "a made up passphrase"
@@ -46,8 +52,11 @@ class SignUpTestCase(BunnyTestCase):
         self.assertEqual(Person.all_objects.count(), 1)
 
 
-@override_settings(SIGN_UP_OPEN=True)
 class SignUpTests(SignUpTestCase):
+    def setUp(self):
+        super().setUp()
+        open_sign_up()
+
     def test_a_new_email_gets_an_account_it_can_sign_in_to(self):
         response = self.sign_up("  New@Example.org ", name=" Cy ")
         self.assertContains(response, ANSWER)
@@ -288,11 +297,27 @@ class SignUpTests(SignUpTestCase):
 
 
 class ClosedSignUpTests(SignUpTestCase):
-    def test_it_is_closed_unless_opened(self):
-        self.assertIs(settings.SIGN_UP_OPEN, False)
+    def test_sign_up_follows_p30(self):
+        self.assertIs(get("new-registration"), False)
         self.assertFalse(sign_up_is_open())
-        with override_settings(SIGN_UP_OPEN=True):
-            self.assertTrue(sign_up_is_open())
+        self.assertEqual(self.client.get("/sign-up/").status_code, 404)
+        change("new-registration", True, by=SYSTEM)
+        self.assertTrue(sign_up_is_open())
+        self.assertEqual(self.client.get("/sign-up/").status_code, 200)
+        self.assertContains(self.client.get("/sign-in/"), 'href="/sign-up/"')
+        change("new-registration", False, by=SYSTEM)
+        self.assertEqual(self.client.get("/sign-up/").status_code, 404)
+        self.assertNotContains(self.client.get("/sign-in/"), "/sign-up/")
+
+    def test_turned_off_while_a_password_is_being_hashed_makes_no_account(self):
+        change("new-registration", True, by=SYSTEM)
+
+        def turned_off():
+            change("new-registration", False, by=SYSTEM)
+
+        with counting_hashes(during=turned_off):
+            self.assertEqual(self.sign_up(NEW).status_code, 404)
+        self.assert_no_account_was_made()
 
     def test_closed_sign_up_creates_nothing(self):
         self.assertEqual(self.client.get("/sign-up/").status_code, 404)

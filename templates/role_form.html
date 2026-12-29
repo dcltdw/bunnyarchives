@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}{% if role %}Change a Role{% else %}Add a Role{% endif %} – bunnyarchives{% endblock %}
+{% block title %}{% if role %}Change a Role{% else %}Add a Role{% endif %} – {{ site_name }}{% endblock %}
 
 {% block content %}
   <h1>{% if role %}Change the Role “{{ role.name }}”{% else %}Add a Role{% endif %}</h1>
