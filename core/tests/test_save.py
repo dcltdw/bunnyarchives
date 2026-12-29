@@ -359,6 +359,33 @@ class CheckTests(SaveTestCase):
         self.assertEqual(seen[0], (ops, ada, 1, Change.objects.count()))
 
 
+    def test_a_check_can_be_told_what_stood_before(self):
+        note = self.make()
+        seen = []
+
+        def titles(ops):
+            return ops, sorted(Note.objects.values_list("title", flat=True))
+
+        @after_save("note", before=titles)
+        def look(ops, by, stood):
+            seen.append((stood, sorted(Note.objects.values_list("title", flat=True))))
+
+        ops = (Update(note, {"title": "B"}, versions(note)), Create(Note(title="C")))
+        save(*ops, by=ada)
+        self.assertEqual(seen, [((ops, ["A"]), ["B", "C"])])
+
+    def test_what_stood_before_is_read_again_by_each_save(self):
+        note = self.make()
+        seen = []
+
+        @after_save("note", before=lambda ops: Note.objects.get().title)
+        def look(ops, by, stood):
+            seen.append(stood)
+
+        save(Update(note, {"title": "B"}, versions(note)), by=ada)
+        save(Update(note, {"title": "C"}, versions(note)), by=ada)
+        self.assertEqual(seen, ["A", "B"])
+
     def test_a_check_for_no_kind_is_refused(self):
         for attempt in (
             lambda: after_save(),
