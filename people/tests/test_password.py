@@ -214,15 +214,23 @@ class ChangePasswordTests(PasswordTestCase):
         client.raise_request_exception = False
         got_request_exception.connect(report)
         self.addCleanup(got_request_exception.disconnect, report)
-        with (
-            mock.patch("people.sign_in.save", side_effect=RuntimeError("broke")),
-            self.assertLogs("django.request", "ERROR"),
+        # While the password is saved, and while a mismatch is being shown, which never
+        # gets as far as saving.
+        for broken, again in (
+            ("people.sign_in.save", None),
+            ("people.views.password.render", "another to hide"),
         ):
-            self.change(client, current=RIGHT, new="a password to hide")
-            self.change(client, new="a password to hide", again="another to hide")
-        self.assertIn("RuntimeError", reports[0])
-        self.assertNotIn("a password to hide", reports[0])
-        self.assertNotIn(RIGHT, reports[0])
+            with (
+                self.subTest(broken),
+                mock.patch(broken, side_effect=RuntimeError("broke")),
+                self.assertLogs("django.request", "ERROR"),
+            ):
+                self.change(client, new="a password to hide", again=again)
+                self.assertIn("RuntimeError", reports[-1])
+                self.assertNotIn("a password to hide", reports[-1])
+                self.assertNotIn("another to hide", reports[-1])
+                self.assertNotIn(RIGHT, reports[-1])
+        self.assertEqual(len(reports), 2)
 
     def test_the_new_password_is_typed_twice(self):
         client, other = self.device(), self.device()

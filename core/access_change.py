@@ -68,13 +68,29 @@ def temporary_among(changes: tuple[AccessChange, ...]) -> frozenset[uuid.UUID]:
 
     Whoever set it knows it, and could sign in as them, so the warning says so.
     """
-    gaining = [
+    accounts = get_user_model().all_objects.filter(
+        pk__in=_gaining_a_code_tag(changes), must_change_password=True
+    )
+    return frozenset(accounts.values_list("pk", flat=True))
+
+
+def _gaining_a_code_tag(changes: tuple[AccessChange, ...]) -> list[uuid.UUID]:
+    return [
         each.person_id
         for each in changes
         if NEEDS_SECOND_STEP.intersection(tag.name for tag in each.gained)
     ]
-    accounts = get_user_model().all_objects.filter(pk__in=gaining, must_change_password=True)
-    return frozenset(accounts.values_list("pk", flat=True))
+
+
+def _passwords(person_ids: list[uuid.UUID]) -> list[list[str]]:
+    """Which change gave each of these accounts its password. Nothing of the password."""
+    versions = PartVersion.objects.filter(
+        record_kind=get_user_model().kind, part="password", record_id__in=person_ids
+    )
+    return sorted(
+        [str(record_id), str(change_id)]
+        for record_id, change_id in versions.values_list("record_id", "change_id")
+    )
 
 
 def _hashed(value) -> str:
@@ -98,15 +114,18 @@ def fingerprint(changes: tuple[AccessChange, ...]) -> str:
     """Stands for every Role and grant as they are now, and what `changes` says would happen.
 
     Ask in the same transaction as the preview. `changes` is what preview gave: it also
-    moves with things that are no Role or grant, such as an account being deleted, and with
-    who the warning says has a temporary password.
+    moves with things that are no Role or grant, such as an account being deleted, with who
+    the warning says has a temporary password, and with a new password for anyone who would
+    gain a tag that needs a code. Someone could set a temporary one, sign in with it and
+    choose another between the warning and its button, leaving nothing else to show it.
     """
     would = sorted(
         [str(each.person_id), [t.name for t in each.gained], [t.name for t in each.lost]]
         for each in changes
     )
     temporary = sorted(map(str, temporary_among(changes)))
-    return f"{_records()}.{_hashed([would, temporary])}"
+    passwords = _passwords(_gaining_a_code_tag(changes))
+    return f"{_records()}.{_hashed([would, temporary, passwords])}"
 
 
 def records_stand(then: str) -> bool:

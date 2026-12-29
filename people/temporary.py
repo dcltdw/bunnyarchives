@@ -1,6 +1,9 @@
 """Accounts that staff set up for other people, and temporary passwords (§15).
 
-Both need AccountManager, which the pages ask (people/views/people.py): nothing here does.
+Both need AccountManager. The pages ask before doing anything (people/views/people.py),
+and it is asked again here, in the transaction that makes the change, as it may have been
+taken away while the password was being hashed, when nothing was locked.
+
 Whoever sets a temporary password knows it, so it is a way into that account. So, here and
 not only on the page:
 
@@ -19,12 +22,21 @@ import secrets
 from django.db import IntegrityError, transaction
 from django.views.decorators.debug import sensitive_variables
 
+from core.access import NeedsTags, Viewer, declare, may
 from core.grants import tags_held_or_waiting, tags_of
 from core.save import Actor, Create, Refusal, save, versions
+from core.tags import NEEDS_SECOND_STEP
 from people.forms import AccountForm
 from people.hashing import hash_password
 from people.models import Person
 from people.sign_in import set_password
+
+declare("person.create", NeedsTags("AccountManager"), "add an account for someone")
+declare(
+    "person.set_temporary_password",
+    NeedsTags("AccountManager"),
+    "set a temporary password for someone",
+)
 
 # Small letters and digits, without i, l, o, 0 and 1, which look like one another.
 _ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
@@ -32,7 +44,15 @@ _GROUPS, _GROUP_LENGTH = 4, 4  # about 79 bits
 # Holding one of these, only someone in root mode may set a temporary password for them.
 _ONLY_ROOT_MAY = frozenset({"root", "TagAdmin"})
 
-_KNOWN = "There is already an account with that email address, so no new one was made."
+# Also what a form sent twice gets, after the first answer and its password were lost, and
+# what a deleted account's email gets. Whoever reads it may have no list of people.
+_KNOWN = (
+    "There is already an account with that email address, so no new one was made. If you "
+    "have just added it and don't have its temporary password, another can be set from the "
+    "list of people, by an account manager who also has the Staff tag. An account that "
+    "isn't in that list has been deleted."
+)
+_NOT_ANY_MORE = "What you may do has changed since that page was opened, so nothing was done."
 _DELETED = "That account has been deleted, so there is nothing to change."
 _YOUR_OWN = "This is your own account. To change your password, use Change password."
 _ONLY_ROOT = (
@@ -65,6 +85,22 @@ def _has_account(email: str) -> bool:
     return Person.all_objects.filter(email=email).exists()
 
 
+def _ask_again(by: Actor, action: str) -> None:
+    """Refuse unless `by` may still do `action`, going by the tags they have now.
+
+    Call it in the transaction that makes the change. The program itself may.
+    """
+    if by.person_id is None:
+        return
+    held = tags_of(by.person_id)
+    # A change made in root mode takes root still being theirs, whatever else they hold.
+    if by.root_mode and "root" not in held:
+        raise Refusal(_NOT_ANY_MORE)
+    viewer = Viewer(by.person_id, held, held - NEEDS_SECOND_STEP, by.root_mode)
+    if not may(viewer, action).allowed:
+        raise Refusal(_NOT_ANY_MORE)
+
+
 @sensitive_variables()
 def create_account(name: str, email: str, by: Actor) -> tuple[Person, str]:
     """Make an account for someone else. Returns it and its temporary password.
@@ -84,6 +120,7 @@ def create_account(name: str, email: str, by: Actor) -> tuple[Person, str]:
     person = Person(**form.cleaned_data, password=hashed, must_change_password=True)
     # Takes the write lock as it starts, so the answer to the look still holds at the save.
     with transaction.atomic():
+        _ask_again(by, "person.create")
         if _has_account(person.email):
             raise Refusal(_KNOWN)
         try:
@@ -99,7 +136,8 @@ def create_account(name: str, email: str, by: Actor) -> tuple[Person, str]:
 def why_not_temporary(person: Person, by: Actor) -> str:
     """Why `by` may not set a temporary password for this account, or "" if they may.
 
-    It goes by what is stored now. It doesn't ask whether they hold AccountManager.
+    It goes by what is stored about the account now. It doesn't ask whether `by` holds
+    AccountManager.
     """
     stored = Person.all_objects.get(pk=person.pk)
     if stored.deleted:
@@ -135,7 +173,8 @@ def set_temporary_password(person: Person, by: Actor, *, seen: str | None = None
 
     def check():
         # In the transaction that makes the change, so that nothing can be given to the
-        # account, or done to it, in between.
+        # account, or done to it, or taken from `by`, in between.
+        _ask_again(by, "person.set_temporary_password")
         if reason := why_not_temporary(person, by):
             raise Refusal(reason)
         if seen is not None and seen != password_seen(person):

@@ -26,13 +26,10 @@ from people.temporary import (
 
 declare("person.list", NeedsTags("Staff"), "see the list of people")
 declare("person.read", NeedsTags("Staff"), "see who someone is")
+# Contact details are how to reach someone, and any staff may read them. Emergency contacts
+# must also be marked medical=True (core.records.Part), or all staff would see them.
 declare("person.read_contact", NeedsTags("Staff"), "see how to reach someone")
-declare("person.create", NeedsTags("AccountManager"), "add an account for someone")
-declare(
-    "person.set_temporary_password",
-    NeedsTags("AccountManager"),
-    "set a temporary password for someone",
-)
+# Adding an account and setting a temporary password are declared in people.temporary.
 
 
 @page("person.list")
@@ -90,6 +87,12 @@ def temporary_password(request, person_id):
             error, status = str(busy), 503
         else:
             return _password_page(request, who, password, made=False)
+        # It may have been deleted while the password was being hashed.
+        person = Person.all_objects.filter(pk=person_id).first()
+        if person is None:
+            raise Http404
+        if person.deleted:
+            who = None
     why_not = why_not_temporary(person, by)
     context = {
         "who": who,

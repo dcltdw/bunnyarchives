@@ -116,6 +116,8 @@ class PartKind(Enum):
 class Part:
     kind: PartKind
     medical: bool = False
+    # How to reach someone, which all staff may read of a person. Emergency contacts must
+    # also be medical=True, or all staff would see them.
     contact: bool = False
 
 

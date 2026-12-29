@@ -34,7 +34,13 @@ PEOPLE, ADD = "/people/", "/people/new/"
 CHOSEN = "a made up passphrase"
 SHAPE = re.compile(r"\b(?:[a-hjkmnp-z2-9]{4}-){3}[a-hjkmnp-z2-9]{4}\b")
 
-KNOWN = "There is already an account with that email address, so no new one was made."
+KNOWN = (
+    "There is already an account with that email address, so no new one was made. If you "
+    "have just added it and don't have its temporary password, another can be set from the "
+    "list of people, by an account manager who also has the Staff tag. An account that "
+    "isn't in that list has been deleted."
+)
+NOT_ANY_MORE = "What you may do has changed since that page was opened, so nothing was done."
 ONLY_ROOT = (
     "This person holds root or TagAdmin, so only someone in root mode can set a temporary "
     "password for them."
@@ -372,6 +378,14 @@ class PowerfulAccountTests(StaffTestCase):
             temporary.set_temporary_password(self.bea, by=SYSTEM)
         self.assertEqual(stored(self.bea), before)
 
+    def test_someone_deleted_while_it_was_being_made_is_not_named(self):
+        seen = seen_on(self.open_reset(self.bea))
+        with meanwhile(sign_in, "hash_password", lambda: save(Delete(self.bea), by=SYSTEM)):
+            response = self.reset(self.bea, seen=seen)
+        self.assertContains(response, DELETED)
+        self.assertNotContains(response, BEA)
+        self.assertNotContains(response, "Bea")
+
     def test_an_account_with_no_email_gets_none(self):
         cat = make_person("", name="Cat")
         before = stored(cat)
@@ -393,6 +407,58 @@ class PowerfulAccountTests(StaffTestCase):
                 self.assertContains(response, "The site is busy", status_code=503)
         self.assertEqual(stored(self.bea), before)
         self.assertFalse(Person.all_objects.filter(email=NEW).exists())
+
+
+class AskedAgainTests(StaffTestCase):
+    """The page asks before the hash is worked out, when nothing is locked. So it is asked
+    again, in the transaction that makes the change.
+    """
+
+    def stop_managing(self):
+        take_away(Grant.objects.get(person_id=self.ada.pk, tag="AccountManager"), by=SYSTEM)
+
+    def test_setting_a_password_after_the_tag_was_taken_away(self):
+        before = stored(self.bea)
+        seen = seen_on(self.open_reset(self.bea))
+        with meanwhile(sign_in, "hash_password", self.stop_managing):
+            response = self.reset(self.bea, seen=seen)
+        self.assertContains(response, NOT_ANY_MORE)
+        self.assertNotRegex(response.content.decode(), SHAPE)
+        self.assertEqual(stored(self.bea), before)
+
+    def test_adding_an_account_after_the_tag_was_taken_away(self):
+        with meanwhile(temporary, "hash_password", self.stop_managing):
+            response = self.add()
+        self.assertContains(response, NOT_ANY_MORE)
+        self.assertNotRegex(response.content.decode(), SHAPE)
+        self.assertFalse(Person.all_objects.filter(email=NEW).exists())
+
+    def test_the_functions_ask_for_themselves(self):
+        before = stored(self.ada)
+        nobody_much = Actor(self.bea.pk)
+        with self.assertRaisesMessage(Refusal, NOT_ANY_MORE):
+            temporary.set_temporary_password(self.ada, by=nobody_much)
+        with self.assertRaisesMessage(Refusal, NOT_ANY_MORE):
+            temporary.create_account("Cy", NEW, by=nobody_much)
+        self.assertEqual(stored(self.ada), before)
+        self.assertFalse(Person.all_objects.filter(email=NEW).exists())
+
+    def test_root_taken_away_meanwhile_ends_what_root_mode_allowed(self):
+        eve = self.in_root_mode()
+        give(self.bea.pk, tag="TagAdmin", by=SYSTEM)
+        for email in (CAT, DAN):  # two must be left, so hers can go
+            give(make_person(email).pk, tag="root", by=SYSTEM)
+        before = stored(self.bea)
+        seen = seen_on(self.open_reset(self.bea, eve))
+
+        def lose_root():
+            take_away(Grant.objects.get(person_id=self.eve.pk, tag="root"), by=SYSTEM)
+
+        with meanwhile(sign_in, "hash_password", lose_root):
+            response = self.reset(self.bea, client=eve, seen=seen)
+        self.assertContains(response, NOT_ANY_MORE)
+        self.assertNotRegex(response.content.decode(), SHAPE)
+        self.assertEqual(stored(self.bea), before)
 
 
 class ShownOnceTests(StaffTestCase):
@@ -516,7 +582,7 @@ class ShownOnceTests(StaffTestCase):
         password = shown_password(self.add())
         before = list(Person.all_objects.order_by("pk").values())
         again = self.add()
-        self.assertContains(again, KNOWN)
+        self.assertContains(again, escape(KNOWN))
         self.assertNotRegex(again.content.decode(), SHAPE)
         self.assertEqual(list(Person.all_objects.order_by("pk").values()), before)
         self.assertTrue(signs_in(NEW, password))
@@ -576,7 +642,7 @@ class AddingTests(StaffTestCase):
         exists = mock.patch.object(temporary, "_has_account", side_effect=[False, True])
         with exists:
             response = self.add(email=BEA)
-        self.assertContains(response, KNOWN)
+        self.assertContains(response, escape(KNOWN))
         self.assertEqual(Person.all_objects.count(), 2)
 
     def test_another_database_fault_is_not_hidden(self):
@@ -814,6 +880,34 @@ class TemporaryPasswordWarningTests(StaffTestCase):
         # Seen and accepted, it may still be given.
         self.assertEqual(self.press(again, self.bea).status_code, 302)
         self.assertTrue(Grant.objects.filter(person_id=self.bea.pk, tag="TagAdmin").exists())
+
+
+    def use_a_temporary_password(self, person):
+        """Set one, then sign in with it and choose another: all as whoever set it could."""
+        temporary.set_temporary_password(person, by=self.by_ada())
+        sign_in.set_password(person, CHOSEN, by=Actor(person.pk))
+        self.assertFalse(Person.objects.get(pk=person.pk).must_change_password)
+
+    def test_one_used_before_the_button_is_pressed_brings_a_new_warning(self):
+        for tag in ("TagAdmin", "MedicalReader"):
+            with self.subTest(tag):
+                person = make_person(f"{tag.lower()}@example.org", name=tag)
+                warning = self.warning(person, tag)
+                self.use_a_temporary_password(person)
+                again = self.press(warning, person)
+                self.assertContains(again, "Someone else changed something after you were shown")
+                self.assertFalse(Grant.objects.filter(person_id=person.pk).exists())
+
+    def test_a_password_does_not_matter_for_a_tag_that_needs_no_code(self):
+        warning = self.warning(self.bea, "CheckIn")
+        self.use_a_temporary_password(self.bea)
+        self.assertEqual(self.press(warning, self.bea).status_code, 302)
+
+    def test_the_warning_says_so_for_a_role_too(self):
+        install_default_roles(SYSTEM)
+        role = Role.objects.get(default_key="Medical")
+        response = self.admin.post(f"/access/{self.cat.pk}/give/", {"role": str(role.pk)})
+        self.assertContains(response, STILL_TEMPORARY)
 
 
 class OneTransactionTests(Staff, BunnyTransactionTestCase):
