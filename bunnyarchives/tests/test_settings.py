@@ -101,5 +101,11 @@ class SettingsTests(SimpleTestCase):
 
     def test_content_security_policy(self):
         self.assertEqual(
-            settings.SECURE_CSP, {"default-src": ["'self'"], "img-src": ["'self'", "data:"]}
+            settings.SECURE_CSP,
+            {
+                "default-src": ["'self'"],
+                "img-src": ["'self'", "data:"],
+                "form-action": ["'self'"],
+                "base-uri": ["'self'"],
+            },
         )

@@ -7,7 +7,7 @@ Repo created at: 2026-08-20T20:04:31Z
 
 ## Run it on your own computer
 
-So far there is only an empty front page. You need a Mac or Linux computer with Python 3.15,
+So far there is only a front page and signing in. You need a Mac or Linux computer with Python 3.15,
 and these commands typed in a terminal, in this folder.
 
 1. Install the packages it needs, kept apart from the rest of your computer:
@@ -30,18 +30,35 @@ and these commands typed in a terminal, in this folder.
 
    ```sh
    python manage.py migrate
-   uvicorn bunnyarchives.asgi:application
+   BUNNY_DEBUG=1 uvicorn --no-proxy-headers bunnyarchives.asgi:application
    ```
 
    Open <http://127.0.0.1:8000>. Press Ctrl+C to stop.
 
 In a new terminal, run the `source` and `export` lines again first.
 
+`BUNNY_DEBUG=1` is for your own computer only. Without it the sign-in cookies are sent only over
+`https`, so some browsers, such as Safari, can't sign in here.
+
 If a page says "Server Error", the reason is printed in the terminal where you started the
 site. You don't need `BUNNY_DEBUG` to see it.
 
 The database is kept, encrypted, in the `data` folder. **Without the key file nobody can open
 it**, so keep a second copy of the key file somewhere safe, such as a password manager.
+
+### An account to try it with
+
+There is no sign-up page yet. This makes an account and shows its password, once:
+
+```sh
+BUNNY_DEBUG=1 python manage.py dev_person ada@example.org
+```
+
+Five wrong passwords within 15 minutes lock that account for your address for a while.
+
+**If you have a database from before accounts were added**, delete it and start again: stop
+the site, delete the `data` folder (or the folder `BUNNY_DATA_DIR` names), and run
+`python manage.py migrate`. You will also need to install the packages again (step 1).
 
 ### Settings
 
