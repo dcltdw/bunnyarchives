@@ -11,6 +11,7 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 
+from core import policies
 from core.models import Change, Grant, PartVersion, Role
 from core.roles import DEFAULT_ROLES
 from core.save import (
@@ -171,6 +172,32 @@ def _check_root(ops, by, stood):
         )
 
 
+def _limits_before(ops):
+    """The root limits as they stood, if a policy is being saved."""
+    if any(op.record.kind == "policy_value" for op in ops):
+        return root_limits()
+    return None
+
+
+@after_save("policy_value", before=_limits_before)
+def _check_new_limits(ops, by, stood):
+    """New root limits (P14) have to suit who holds root now, once setup is finished.
+
+    It is checked here, inside the save's transaction, so that root can't be given or taken
+    away between the look and the change. core.policies has checked the limits themselves
+    by now, as its check was registered first.
+    """
+    fewest, most = root_limits()
+    if (fewest, most) == stood or not policies.setup_is_finished():
+        return
+    holders = len(root_holder_ids())
+    now = f"{holders} {'person holds' if holders == 1 else 'people hold'} root now"
+    if holders < fewest:
+        raise Refusal(f"{now}, fewer than that minimum. Give root to more people first.")
+    if holders > most:
+        raise Refusal(f"{now}, more than that maximum. Take it away from someone first.")
+
+
 def give(person_id, *, role: Role | None = None, tag: str | None = None, by: Actor) -> Grant:
     """Give a person a Role or a single tag. If they have it already, that grant is returned."""
     _check_person_id(person_id)
@@ -270,7 +297,11 @@ def tags_by_person() -> dict[uuid.UUID, frozenset[str]]:
 
 
 def tags_at(person_id, moment: datetime.datetime) -> frozenset[str]:
-    """The tags a person had at a past moment."""
+    """The tags a person had at a past moment.
+
+    For a moment older than the retention period (P13) the answer may be wrong: the change log
+    lines it would go by have been cleared (core.tidy).
+    """
     _check_person_id(person_id)
     if timezone.is_naive(moment):
         raise ValueError("The moment needs a time zone.")
@@ -346,5 +377,6 @@ def root_standing(person_id) -> frozenset[str]:
 
 
 def root_limits() -> tuple[int, int]:
-    """The fewest and the most people who may hold root (policy P14, from Task 13 on)."""
-    return (2, 4)
+    """The fewest and the most people who may hold root (policy P14)."""
+    limits = policies.get("root-holders")
+    return limits["min"], limits["max"]

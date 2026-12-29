@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block title %}Nothing was changed – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Nothing was changed</h1>
+  <p class="error" role="alert">Someone else changed this after you opened the page, so your change wasn't applied.</p>
+  <p>What you entered is kept for you. Compare it with what is stored:</p>
+  <ul>
+    {% for item in items %}
+      <li><a href="{% url 'awaiting_item' item.pk %}">{{ name }}</a></li>
+    {% endfor %}
+  </ul>
+  <p>You can find it later under <a href="{% url 'awaiting_list' %}">My edits awaiting merge</a>.</p>
+  <h2>{{ name }} as it is now</h2>
+  {% if shown %}<p><bdi>{{ shown }}</bdi></p>{% endif %}
+  {% if waivers %}
+    <ul class="people">
+      {% for waiver in waivers %}<li><bdi>{{ waiver.name }}</bdi> (version <bdi>{{ waiver.version }}</bdi>)</li>{% endfor %}
+    </ul>
+  {% endif %}
+  <p><a href="{{ back }}">Go back</a></p>
+{% endblock %}

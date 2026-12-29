@@ -3,6 +3,7 @@
 from django.http import Http404
 from django.shortcuts import redirect, render
 
+from core import ops, policies
 from core.access import Owner, SignedIn, declare, refused_reading
 from core.merge import current_record, diff, settle
 from core.models import AwaitingMerge
@@ -69,6 +70,11 @@ def _asked_for(request, action, item_id) -> AwaitingMerge:
 
 def _names(item):
     """What the record and the part of it are called."""
+    # A policy or server setting has one part, so it is called by which one it is.
+    if item.record_kind == "policy_value" and (key := policies.key_of(item.record_id)):
+        return "policy", policies.POLICIES[key].name
+    if item.record_kind == "ops_parameter" and (name := ops.name_of(item.record_id)):
+        return "server setting", ops.SETTINGS[name].label
     record_type = all_kinds().get(item.record_kind)
     if record_type is None or item.part not in record_type.parts:
         return item.record_kind, item.part

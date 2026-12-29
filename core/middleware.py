@@ -9,6 +9,8 @@ those tags don't count.
 
 Root mode is the same: whatever switches it says so by setting `request.root_mode` to True,
 and it is on only if a root tag counts too.
+
+CampaignTime, before it, shows every page's times in the campaign's time zone.
 """
 
 import logging
@@ -18,10 +20,12 @@ from django.core.exceptions import BadRequest, PermissionDenied, SuspiciousOpera
 from django.http import Http404
 from django.http.multipartparser import MultiPartParserError
 from django.shortcuts import render
+from django.utils import timezone
 from django.utils.cache import add_never_cache_headers
 
 from core.access import Viewer
 from core.grants import tags_of
+from core.ops import campaign_zone
 from core.pages import Forbidden, mark_of
 from core.root_log import root_request
 from core.tags import NEEDS_SECOND_STEP
@@ -31,6 +35,17 @@ logger = logging.getLogger("django.request")
 
 # What Django answers with a status of its own, rather than as a fault in the program.
 _ANSWERS = (Http404, PermissionDenied, BadRequest, SuspiciousOperation, MultiPartParserError)
+
+
+class CampaignTime:
+    """Times are stored in UTC, and shown in the campaign's time zone (server setting)."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        with timezone.override(campaign_zone()):
+            return self.get_response(request)
 
 
 class Permissions:

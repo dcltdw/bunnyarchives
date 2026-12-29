@@ -72,6 +72,11 @@ def withdraw(counted: FailedSignIn) -> None:
     counted.delete()
 
 
+def forget_old(now: datetime.datetime) -> int:
+    """Clear the tries too old to count towards any lock. Returns how many."""
+    return FailedSignIn.objects.filter(at__lte=now - WINDOW).delete()[0]
+
+
 def _codes_of(person_id) -> dict:
     """What an account's wrong codes are counted as, whatever the address.
 

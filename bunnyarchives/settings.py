@@ -58,6 +58,7 @@ MIDDLEWARE = [
     "people.middleware.SignInLimits",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "django.middleware.csp.ContentSecurityPolicyMiddleware",
+    "core.middleware.CampaignTime",
     "core.middleware.Permissions",  # last: see core/middleware.py
 ]
 
@@ -76,8 +77,6 @@ AUTH_PASSWORD_VALIDATORS = [
     },
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
 ]
-# Whether anyone may make their own account. Policy P30 will take this over.
-SIGN_UP_OPEN = False
 LOGIN_URL = "sign_in"
 # How long a sign-in lasts from when it was made, however much it is used.
 SIGN_IN_LASTS = datetime.timedelta(days=28)
@@ -95,6 +94,7 @@ TEMPLATES = [
             "context_processors": [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
+                "core.ops.context",
             ],
         },
     }

@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+
+{% block title %}Policies – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Policies</h1>
+  {% if saved %}<p class="saved" role="status">The change was saved.</p>{% endif %}
+  <p>The campaign's settings. A change takes effect at once, and is always logged.</p>
+  {% for policy in policies %}
+    <section class="item">
+      <h2>{{ policy.name }}</h2>
+      {% if policy.shown %}<p>{{ policy.shown }}</p>{% endif %}
+      {% if policy.waivers %}
+        <ul class="people">
+          {% for waiver in policy.waivers %}<li><bdi>{{ waiver.name }}</bdi> (version <bdi>{{ waiver.version }}</bdi>)</li>{% endfor %}
+        </ul>
+      {% endif %}
+      {% if policy.key == "new-registration" %}{% include "_not_ready.html" %}{% endif %}
+      <p><a href="{% url 'edit_policy' policy.key %}">Change<span class="unseen"> {{ policy.name }}</span></a></p>
+    </section>
+  {% endfor %}
+{% endblock %}

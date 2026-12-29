@@ -156,6 +156,23 @@ starts a fresh one.
   The site's script takes a temporary password off its page as you leave it.
 - Signing up and changing a password ask for the new password twice, and nothing
   changes if the two differ.
+- Policies, on a screen for holders of `PolicyAdmin` and for root mode: required
+  waivers, audit logging, audit retention, the limits on how many hold root, the
+  current rulebook edition and new player registration, which is off. A value that
+  isn't allowed is refused with the reason, and new root limits must suit whoever
+  holds root at the time. Every change is logged, even with logging off. An edit of
+  a policy that someone else has changed since is kept as *Awaiting Merge*. Nothing
+  asks for waivers or the rulebook edition yet, and registration should stay off on
+  a real site: sign-up still shows who has an account, and addresses aren't
+  confirmed.
+- Server settings, for holders of `OpsAdmin` and for root mode: the site's name,
+  shown on every page, and the time zone that pages show times in.
+- `manage.py tidy`. It deletes change log lines older than the retention period,
+  and those written while audit logging was off unless they are always logged.
+  Lines written while it was on are kept for the whole period. It also clears
+  run-out sign-ins and old sign-in counts, and never touches the root log. Nothing
+  runs it by itself yet. Deleting, restoring and purging an account are now always
+  logged. An existing development database needs `manage.py migrate`.
 
 ### Changed
 

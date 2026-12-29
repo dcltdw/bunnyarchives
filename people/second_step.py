@@ -248,6 +248,15 @@ def _use_up(person_id, steps: list[int]) -> bool:
     return True
 
 
+def forget_old_codes(now) -> int:
+    """Clear the notes of codes used too long ago to be accepted again. Returns how many.
+
+    It goes by the clock codes go by, whatever `now` is, as _use_up does.
+    """
+    old = _current_step() - _STEPS_KEPT
+    return UsedCode.objects.filter(step__lt=old).delete()[0]
+
+
 @sensitive_variables()
 def check_code(person, code: str) -> bool:
     """Whether this is a code of `person`'s app that hasn't been used. It is used up if so.

@@ -31,7 +31,7 @@ _writer = ContextVar("bunnyarchives_writer", default=None)
 
 @contextmanager
 def writing():
-    """For core.save only, and only around its own writes."""
+    """For core.save, core.root_log and core.tidy only, and only around their own writes."""
     token = _writer.set(threading.get_ident())
     try:
         yield
@@ -143,6 +143,8 @@ class Record(Guarded):
     # Its link to the record it is part of, if any: deleting that one deletes this one too.
     parent_field: ClassVar[str | None] = None
     always_logged: ClassVar[bool] = False
+    # The same for some of what happens to a record: "delete", "restore" or "purge".
+    always_logged_ops: ClassVar[frozenset[str]] = frozenset()
 
     objects = LiveManager()
     all_objects = GuardedManager()
@@ -182,7 +184,7 @@ NOT_RECORDS = {
     "auth.Group": "Django's own, not used: we have Roles",
     "sessions.Session": "who is signed in just now, which is nothing to audit or sync",
     "core.Change": "the change log itself",
-    "core.PartVersion": "worked out from the change log: the last change to each part",
+    "core.PartVersion": "the last change to each part, which outlasts its change log line",
     "core.RootLogEntry": "the root log, written only by save and core.root_log",
     "people.FailedSignIn": "a count for the lock on signing in: nothing to audit or sync",
     "people.UsedCode": "so a code works only once, for a minute or so: nothing to audit or sync",

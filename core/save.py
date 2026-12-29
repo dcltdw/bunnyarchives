@@ -11,6 +11,9 @@ Times aren't corrected, so a change dated ahead of this machine's clock by more 
 `MAX_CLOCK_AHEAD` is refused: it would beat everything made after it.
 
 What is done in root mode is written to the root log as well (core.root_log).
+
+With audit logging off (P12) every line is still written, as sync will need it, and marked so
+that core.tidy can clear it.
 """
 
 import datetime
@@ -23,7 +26,7 @@ from django.db import models, transaction
 from django.db.models import Max
 from django.utils import timezone
 
-from core.models import Change, PartVersion
+from core.models import Change, PartVersion, PolicyValue
 from core.place import here
 from core.records import (
     PartKind,
@@ -184,6 +187,12 @@ def _new_change_id():
     return uuid.uuid4()
 
 
+def _logging_is_off():
+    """Whether audit logging is off (P12). Every line is written all the same: see core.tidy."""
+    stored = PolicyValue.objects.filter(key=PolicyValue.AUDIT_LOGGING)
+    return list(stored.values_list("value", flat=True)) == [False]
+
+
 def _marks(deleted, deleted_by_parent):
     """A record's deleted marks, as the change log keeps them."""
     return {"deleted": deleted, "deleted_by_parent": deleted_by_parent}
@@ -214,6 +223,7 @@ class _Action:
         self.id = uuid.uuid4()
         self.by = by
         self.root_id = root_id  # whom the root log puts this under. None: it isn't for that log
+        self.logging_off = False  # as it was before this action
         self.made_at = made_at
         self.received_at = received_at
         self.changes = []
@@ -501,8 +511,13 @@ class _Action:
             before=before,
             after=after,
             medical=part is not None and part.medical,
-            always_logged=self.root_id is not None or record_type.always_logged,
+            always_logged=(
+                self.root_id is not None
+                or record_type.always_logged
+                or op in record_type.always_logged_ops
+            ),
             superseded=superseded,
+            while_logging_off=self.logging_off,
         )
         with writing():
             Change.objects.bulk_create([change])
@@ -580,6 +595,7 @@ def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
         )
     action = _Action(by, made_at.astimezone(datetime.UTC), received_at, root_id)
     with transaction.atomic():
+        action.logging_off = _logging_is_off()
         checks = [(*entry, entry[2] and entry[2](ops)) for entry in _checks]
         for op in ops:
             match op:

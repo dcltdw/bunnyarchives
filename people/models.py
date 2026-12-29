@@ -52,6 +52,9 @@ class Person(Record, AbstractBaseUser):
     sign_in_stamp = models.CharField(max_length=32, blank=True, default=new_stamp)
 
     kind = "person"
+    # §15: account deletions and restores are logged whatever P12 says. core.grants.tags_at
+    # goes by those lines too.
+    always_logged_ops = frozenset({"delete", "restore", "purge"})
     parts = {
         "name": Part(PartKind.CONTENT),
         "email": Part(PartKind.CONTENT, contact=True),

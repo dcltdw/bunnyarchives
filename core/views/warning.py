@@ -218,6 +218,11 @@ def _already_saved(request, proposal) -> HttpResponse:
     return render(request, "change_saved.html", {"message": message, "on": proposal.done})
 
 
+def note_saved(request) -> None:
+    """Have the page a change redirects to say that it was saved."""
+    request.session[_SAVED] = True
+
+
 def saved_just_now(request) -> bool:
     """Whether to say that a change was saved. Says so once."""
     return request.method == "GET" and request.session.pop(_SAVED, False)

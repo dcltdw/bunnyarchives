@@ -1,5 +1,5 @@
-"""core's tables: the change log, the root log, the version of each part, refused edits, Roles
-and grants.
+"""core's tables: the change log, the root log, the version of each part, refused edits, Roles,
+grants, policies and server settings.
 """
 
 import uuid
@@ -32,6 +32,8 @@ class Change(Guarded):
     medical = models.BooleanField()
     always_logged = models.BooleanField()
     superseded = models.BooleanField(default=False)
+    # Written while audit logging was off (P12), so core.tidy may clear it before its time.
+    while_logging_off = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["seq"]
@@ -158,3 +160,38 @@ class Grant(Record):
         "removed_at": Part(PartKind.STATE),
     }
     always_logged = True
+
+
+class PolicyValue(Record):
+    """A policy whose value has been changed (§22). Its rules are in core.policies.
+
+    A policy with no row has its default, which is in the code.
+    """
+
+    AUDIT_LOGGING = "audit-logging"  # P12's key, which core.save reads as well
+
+    key = models.CharField(max_length=40)
+    value = models.JSONField()
+
+    kind = "policy_value"
+    parts = {"key": Part(PartKind.CONTENT), "value": Part(PartKind.CONTENT)}
+    always_logged = True
+
+    class Meta(Record.Meta):
+        constraints = [models.UniqueConstraint(fields=["key"], name="one_value_per_policy")]
+
+
+class OpsParameter(Record):
+    """A server setting that has been changed (§22). Its rules are in core.ops.
+
+    Never a secret: it is stored here and in the change log as it is.
+    """
+
+    name = models.CharField(max_length=40)
+    value = models.CharField(max_length=200)
+
+    kind = "ops_parameter"
+    parts = {"name": Part(PartKind.CONTENT), "value": Part(PartKind.CONTENT)}
+
+    class Meta(Record.Meta):
+        constraints = [models.UniqueConstraint(fields=["name"], name="one_row_per_setting")]

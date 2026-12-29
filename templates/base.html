@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% if request.viewer.root_mode %}[Root mode] {% endif %}{% block title %}bunnyarchives{% endblock %}</title>
+  <title>{% if request.viewer.root_mode %}[Root mode] {% endif %}{% block title %}{{ site_name }}{% endblock %}</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="{% static 'site.css' %}">
   <script src="{% static 'submit-once.js' %}"></script>
@@ -19,7 +19,7 @@
     </aside>
   {% endif %}
   <header>
-    <a href="{% url 'home' %}">bunnyarchives</a>
+    <a href="{% url 'home' %}">{{ site_name }}</a>
     {% if user.is_authenticated %}
       <span>Signed in as {{ user.name|default:user.email }}</span>
       {% if not request.code_due %}
@@ -34,6 +34,12 @@
         {% if request.viewer.root_mode or "TagAdmin" in request.viewer.active %}
           <a href="{% url 'role_list' %}">Roles</a>
           <a href="{% url 'access_list' %}">People's access</a>
+        {% endif %}
+        {% if request.viewer.root_mode or "PolicyAdmin" in request.viewer.active %}
+          <a href="{% url 'policy_list' %}">Policies</a>
+        {% endif %}
+        {% if request.viewer.root_mode or "OpsAdmin" in request.viewer.active %}
+          <a href="{% url 'server_settings' %}">Server settings</a>
         {% endif %}
         {% if request.viewer.root_mode or "RootLogReader" in request.viewer.active %}
           <a href="{% url 'root_log' %}">Root log</a>

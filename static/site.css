@@ -20,6 +20,7 @@ header {
   border-bottom: 1px solid;
   padding-bottom: 0.5rem;
   font-weight: bold;
+  overflow-wrap: anywhere;
 }
 
 header > :nth-child(2) {

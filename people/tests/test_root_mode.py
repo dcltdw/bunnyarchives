@@ -29,6 +29,7 @@ from people.tests.helpers import (
     WRONG,
     at,
     make_person,
+    open_sign_up,
     meanwhile,
     ours,
     same_browser,
@@ -497,19 +498,21 @@ class LookTests(RootModeTestCase):
             "role_id": Role.objects.get().pk,
             "person_id": self.ada.pk,
             "grant_id": self.grants[0].pk,
+            "key": "audit-retention",
         }
         shown = {}
         for route in self.routes(get_resolver("bunnyarchives.urls").url_patterns):
             path = "/" + str(route.pattern)
             for name in route.pattern.converters:
-                path = path.replace(f"<uuid:{name}>", str(ids[name]))
+                for kind in ("uuid", "slug"):
+                    path = path.replace(f"<{kind}:{name}>", str(ids[name]))
             html = client.get(path).content.decode()
             if "<html" in html:
                 shown[route.name] = html
         return shown
 
-    @override_settings(SIGN_UP_OPEN=True)
     def test_every_page_looks_different_in_root_mode(self):
+        open_sign_up()
         role = Role(name="A", tags=[])
         save(Create(role), by=SYSTEM)
         old = versions(role)
@@ -531,6 +534,9 @@ class LookTests(RootModeTestCase):
             "people_list",
             "add_account",
             "temporary_password",
+            "policy_list",
+            "edit_policy",
+            "server_settings",
         }
 
         client = self.signed_in()

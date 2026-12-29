@@ -14,6 +14,7 @@ from django.test import Client, override_settings
 from django.utils import timezone
 
 from bunnyarchives import settings as our_settings
+from core.policies import change
 from core.save import SYSTEM, Create, save
 from people import hashing
 from people.models import Person
@@ -39,6 +40,11 @@ def make_person(email, password=RIGHT, **values):
     person = Person(email=email, password=make_password(password), **values)
     save(Create(person), by=SYSTEM)
     return person
+
+
+def open_sign_up():
+    """Turn P30 on: anyone may make their own account."""
+    change("new-registration", True, by=SYSTEM)
 
 
 def same_browser(client):
