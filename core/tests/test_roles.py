@@ -244,6 +244,8 @@ class RoleRuleTests(BunnyTestCase):
             "Event \u00a0lead",  # one of each kind of space
             "Event \u200b lead",  # a hidden character between two
             "Event\u3000lead",  # a wide space
+            "Event\u3164lead",  # a letter that shows as a blank
+            "Event\u2800lead",  # a symbol that does
             "Cooks crew",
         ):
             with self.subTest(ascii(name)):

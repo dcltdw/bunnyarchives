@@ -327,12 +327,23 @@ class GrantRuleTests(GrantTestCase):
             root, *_ = [give(make_person().pk, tag="root", by=SYSTEM) for _ in range(3)]
         for grant, remover in ((staff, ada), (root, root_mode)):
             with self.subTest(grant.tag), on(8):
-                for op in (
-                    Update(grant, {"removed_by": uuid.uuid4()}),  # on its own
-                    Purge(grant, ("removed_by",)),  # empty already, but a newer version
-                    Purge(grant, ("removed_at",)),
+                by_name, at_now = uuid.uuid4(), timezone.now()
+                for ops in (
+                    (Update(grant, {"removed_by": by_name}),),  # on its own
+                    # Set and put back: nothing is different, but each makes a newer version.
+                    (
+                        Update(grant, {"removed_by": by_name}),
+                        Update(grant, {"removed_by": None}),
+                    ),
+                    (
+                        Update(grant, {"removed_at": at_now}),
+                        Update(grant, {"removed_at": None}),
+                    ),
+                    (Purge(grant, ("removed_by",)),),  # empty already, but a newer version
+                    (Purge(grant, ("removed_at",)),),
                 ):
-                    self.assert_refused("recorded together", lambda: save(op, by=ada))
+                    with self.subTest(ops=ops):
+                        self.assert_refused("recorded together", lambda: save(*ops, by=ada))
                 update, made_at = removed(grant, remover, moment(3))
                 done = save(update, by=remover, made_at=made_at)
                 self.assertEqual(done.superseded, ())

@@ -16,13 +16,13 @@ from core.save import (
     Actor,
     Create,
     Delete,
-    Purge,
     Refusal,
     Restore,
     Update,
     after_save,
     now_or_after,
     save,
+    versions,
 )
 from core.tags import TAGS
 
@@ -45,6 +45,17 @@ def _grants_named(ops):
     """The stored grants that `ops` are about."""
     ids = {op.record.pk for op in ops if op.record.kind == "grant"}
     return {grant.pk: grant for grant in Grant.all_objects.filter(pk__in=ids)}
+
+
+def _removal_versions(grant):
+    """Which changes gave removed_by and removed_at what they hold."""
+    found = versions(grant)
+    return found["removed_by"], found["removed_at"]
+
+
+def _grants_before(ops):
+    """Each stored grant that `ops` are about, with the versions of its removal."""
+    return {pk: (grant, _removal_versions(grant)) for pk, grant in _grants_named(ops).items()}
 
 
 def _need_root(by):
@@ -74,11 +85,6 @@ def _check_removal(grant, by):
         )
 
 
-# Changing either alone, even to what it was, would get in the way of a true removal that
-# arrives later, dated before this change.
-_TOGETHER = "Who took something away, and when, are only recorded together, as it is taken away."
-
-
 def _check_history(grant, was, by):
     """Refuse to make up, or alter, what someone held at a past moment: tags_at goes by it.
 
@@ -99,30 +105,27 @@ def _check_history(grant, was, by):
             raise Refusal("A removal can't be changed or undone: give it again instead.")
     elif grant.removed_at is not None:  # this save records the removal
         _check_removal(grant, by)
-    elif grant.removed_by != was.removed_by:
-        raise Refusal(_TOGETHER)
 
 
-@after_save("grant", before=_grants_named)
+@after_save("grant", before=_grants_before)
 def _check_grants(ops, by, stood):
     marked = {op.record.pk for op in ops if isinstance(op, (Delete, Restore))}
-    # A purge gives a part a new version even if it was empty.
-    purged = {
-        op.record.pk
-        for op in ops
-        if isinstance(op, Purge) and {"removed_by", "removed_at"}.intersection(op.parts)
-    }
     for pk, grant in _grants_named(ops).items():
         # A delete or restore says whether a grant counted from when it is dated, and that
         # can be in the past.
         if pk in marked and grant.tag == "root":
             _need_root(by)
-        was = stood.get(pk)
+        was, versions_were = stood.get(pk, (None, None))
         _check_history(grant, was, by)
-        if pk in purged and was and was.removed_at is None:
-            raise Refusal(_TOGETHER)
-        if was:  # what it gives was checked when it was new, and hasn't changed
-            continue
+        if was:
+            # A new version on a grant still in force, even with nothing changed by the end,
+            # would get in the way of a true removal that arrives later, dated before it.
+            if grant.removed_at is None and _removal_versions(grant) != versions_were:
+                raise Refusal(
+                    "Who took something away, and when, are only recorded together, as it is "
+                    "taken away."
+                )
+            continue  # what it gives was checked when it was new, and hasn't changed
         if (grant.role_id is None) == (grant.tag == ""):
             raise Refusal("A grant gives either a Role or a single tag.")
         if grant.tag and grant.tag not in TAGS:

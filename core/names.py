@@ -48,10 +48,9 @@ def folded(name: str) -> str:
     names can still look alike, such as with letters from another alphabet.
     """
     seen = "".join(
-        character
+        " " if character in _SHOW_AS_BLANK else character
         for character in name
         if unicodedata.category(character) != "Cf"  # hidden, such as a zero-width space
-        and character not in _SHOW_AS_BLANK
         and character not in _UNSEEN_MARKS
     )
     # NFKC also makes one of the kinds of space, such as the one that doesn't break.
