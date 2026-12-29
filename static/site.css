@@ -80,6 +80,11 @@ input {
   margin-bottom: 1rem;
 }
 
+/* A box of fields may shrink with the screen, or a text box inside it makes it too wide. */
+fieldset {
+  min-width: 0;
+}
+
 select {
   font: inherit;
   max-width: 100%;
