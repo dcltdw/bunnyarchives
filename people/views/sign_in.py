@@ -22,7 +22,7 @@ LOCKED = "Too many wrong tries. Wait 15 minutes, then try again."
 @never_cache
 @public_page("it is where you sign in")
 def sign_in(request):
-    next_address = _our_address(request, request.POST.get("next") or request.GET.get("next"))
+    next_address = our_address(request, request.POST.get("next") or request.GET.get("next"))
     email, error, status = "", "", 200
     if request.method == "POST":
         email = request.POST.get("email", "")
@@ -48,7 +48,7 @@ def sign_in(request):
     return render(request, "sign_in.html", context, status=status)
 
 
-def _our_address(request, address):
+def our_address(request, address):
     """`address` if it is on this site, so no link can send someone elsewhere. Else ""."""
     ours = url_has_allowed_host_and_scheme(
         address, allowed_hosts={request.get_host()}, require_https=request.is_secure()

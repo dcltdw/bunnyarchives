@@ -4,6 +4,10 @@ Five in 15 minutes for one account from one internet address stop further tries.
 counted together, so a stranger can't lock someone out from somewhere else. The account is
 counted by its email, known to us or not, so the lock doesn't say who has an account.
 
+Wrong authenticator codes count towards those five too, and also towards ten in 15 minutes
+for the account from all addresses together. Only someone who has the password gets as far
+as a code, so a stranger can't use up the ten.
+
 Each function takes the email as it was typed and the address as the server has it.
 """
 
@@ -17,6 +21,7 @@ from django.utils.crypto import salted_hmac
 from people.models import FailedSignIn, tidy_email
 
 LIMIT = 5
+CODE_LIMIT = 10  # wrong codes for one account, whatever the address
 WINDOW = datetime.timedelta(minutes=15)
 
 
@@ -67,6 +72,47 @@ def withdraw(counted: FailedSignIn) -> None:
     counted.delete()
 
 
+def _codes_of(person_id) -> dict:
+    """What an account's wrong codes are counted as, whatever the address.
+
+    No address, and a hash made another way, so `clear` and `is_locked` pass these by.
+    """
+    hashed = salted_hmac("people.failures.codes", str(person_id), algorithm="sha256")
+    return {"email_hash": hashed.hexdigest(), "address": ""}
+
+
+def count_code_try(email: str, ip: str, person_id) -> list[FailedSignIn] | None:
+    """As count_try, for an authenticator code: it counts in both ways, or neither.
+
+    Pass each of what this returns to `withdraw` if the code turns out to be right.
+    """
+    account = _codes_of(person_id)
+    with transaction.atomic():
+        since = timezone.now() - WINDOW
+        if FailedSignIn.objects.filter(**account, at__gt=since).count() >= CODE_LIMIT:
+            return None
+        here = count_try(email, ip)
+        if here is None:
+            return None
+        return [here, FailedSignIn.objects.create(**account, at=timezone.now())]
+
+
 def clear(email: str, ip: str) -> None:
-    """Forget the wrong tries: for when a sign-in is complete."""
+    """Forget the wrong tries: for when a sign-in is complete.
+
+    The ten for codes are left to run out, or each sign-in of the account's owner would give
+    someone who has their password ten more guesses.
+    """
     FailedSignIn.objects.filter(**_counted_as(email, ip)).delete()
+
+
+def clear_account(email: str, person_id) -> None:
+    """Forget every wrong try for this account, from every address: for when its
+    authenticator is reset.
+
+    A wrong code and a wrong password are counted alike for an address, so both go.
+    """
+    counted = [_codes_of(person_id)["email_hash"]]
+    if email:  # or this would be everything typed with no email
+        counted.append(_counted_as(email, "")["email_hash"])
+    FailedSignIn.objects.filter(email_hash__in=counted).delete()

@@ -93,3 +93,22 @@ footer {
 .diff tr.current {
   background: rgb(255 140 0 / 0.18);
 }
+
+/* The QR code brings its own white background, so it reads in the dark theme too. */
+.qr svg {
+  display: block;
+  width: 16rem;
+  max-width: 100%;
+  height: auto;
+}
+
+/* Gaps made by margin, not spaces, so a copied key has none. */
+.key {
+  font-family: ui-monospace, monospace;
+  font-size: 1.25rem;
+}
+
+.key span {
+  display: inline-block;
+  margin-right: 0.5em;
+}

@@ -22,7 +22,7 @@ class Viewer:
 
     person_id: uuid.UUID | None  # None: not signed in
     held: frozenset[str]  # the tags they have been given
-    active: frozenset[str]  # those that count now, which for the present is all of them
+    active: frozenset[str]  # those that count now: see core/middleware.py
     root_mode: bool = False
 
     def actor(self) -> Actor:

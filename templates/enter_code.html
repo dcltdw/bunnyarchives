@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{% block title %}Enter your code – bunnyarchives{% endblock %}
+
+{% block content %}
+  <h1>Enter your code</h1>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="{% url 'enter_code' %}">
+    {% csrf_token %}
+    <input type="hidden" name="next" value="{{ next }}">
+    <p>
+      <label for="code">Code from your authenticator app</label>
+      <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" required autofocus>
+    </p>
+    <p><button type="submit">Continue</button></p>
+  </form>
+  <p>Lost the app, or the phone it was on? Ask someone with root to reset it.</p>
+{% endblock %}

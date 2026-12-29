@@ -3,17 +3,19 @@
 import re
 from unittest import mock
 
+import pyotp
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import make_password
 from django.core.cache import cache
 from django.http import HttpResponse
-from django.test import Client, SimpleTestCase, override_settings
+from django.test import Client, RequestFactory, SimpleTestCase, override_settings
 from django.urls import URLResolver, get_resolver
 
 from core import access
 from core.access import NeedsTags, SignedIn, Viewer, declare
 from core.grants import give, take_away
 from core.merge import save_or_keep
+from core.middleware import Permissions
 from core.models import AwaitingMerge, Change
 from core.pages import mark_of, page, public_page
 from core.records import Part, PartKind
@@ -115,6 +117,14 @@ class PageTestCase(BunnyTestCase):
         self.assertEqual(response.status_code, 302)
         return client
 
+    def enter_code(self):
+        """For a holder of a tag that needs one. Through the site's own pages, as core's tests
+        can't import people.
+        """
+        secret = self.client.get("/code/set-up/").context["setup"].secret
+        response = self.client.post("/code/set-up/", {"code": pyotp.TOTP(secret).now()})
+        self.assertEqual(response.status_code, 302)
+
     def assert_refused(self, response, *, status=403):
         self.assertNotIn(pages.SECRET.encode(), response.content)
         self.assertEqual(response.status_code, status)
@@ -122,6 +132,32 @@ class PageTestCase(BunnyTestCase):
         # Refusals are ours too, with the same protections as any page.
         self.assertIn("default-src 'self'", response["Content-Security-Policy"])
         self.assertEqual(response["X-Frame-Options"], "DENY")
+
+
+class SecondStepTagsTests(BunnyTestCase):
+    """core on its own, with nothing else in front of it to turn anyone away."""
+
+    def viewer(self, **marks):
+        request = RequestFactory().get("/")
+        request.user = make_user("cat@example.org")
+        for tag in ("root", "TagAdmin", "MedicalReader", "CheckIn"):
+            give(request.user.pk, tag=tag, by=SYSTEM)
+        for name, value in marks.items():
+            setattr(request, name, value)
+        Permissions(lambda request: HttpResponse())(request)
+        return request.viewer
+
+    def test_tags_that_need_a_code_do_not_count_until_one_is_entered(self):
+        viewer = self.viewer()
+        self.assertEqual(viewer.held, {"root", "TagAdmin", "MedicalReader", "CheckIn"})
+        self.assertEqual(viewer.active, {"CheckIn"})
+
+    def test_they_count_once_the_request_says_a_code_was_entered(self):
+        viewer = self.viewer(entered_code=True)
+        self.assertEqual(viewer.active, viewer.held)
+
+    def test_only_a_plain_yes_counts(self):
+        self.assertEqual(self.viewer(entered_code="no").active, {"CheckIn"})
 
 
 class MiddlewareTests(PageTestCase):
@@ -247,6 +283,7 @@ class MiddlewareTests(PageTestCase):
     def test_holding_root_allows_nothing_by_itself(self):
         give(self.ada.pk, tag="root", by=SYSTEM)
         self.sign_in()
+        self.enter_code()
         self.assertEqual(self.client.get("/test/tagged/").status_code, 403)
 
     def test_tags_are_read_fresh_on_every_page(self):
@@ -390,6 +427,7 @@ class AwaitingMergeListTests(AwaitingMergeTestCase):
         for tag in ("Staff", "TagAdmin", "AuditReader"):
             give(self.ada.pk, tag=tag, by=SYSTEM)
         self.sign_in()
+        self.enter_code()
         response = self.client.get(self.address(self.hers))
         self.assert_refused(response)
         self.assertNotContains(response, "what Bea typed", status_code=403)
@@ -532,6 +570,7 @@ class AwaitingMergeInRootModeTests(AwaitingMergeTestCase):
         self.sign_in()
         root = Viewer(self.ada.pk, frozenset({"root"}), frozenset({"root"}), root_mode=True)
         self.enterContext(mock.patch("core.middleware._viewer", return_value=root))
+        self.enter_code()
 
     def test_it_may_see_and_settle_someone_elses_but_the_list_is_still_your_own(self):
         self.assertContains(self.client.get(self.address(self.hers)), "what Bea typed")
@@ -579,6 +618,7 @@ class MedicalAndContactTests(AwaitingMergeTestCase):
         declare(f"{read}_{extra}", NeedsTags("MedicalReader"), f"read its {extra} parts")
         self.assert_hidden(item, stored)  # the rule says no
         give(self.ada.pk, tag="MedicalReader", by=SYSTEM)
+        self.enter_code()
         self.assertIn(("current", stored), self.diff_lines(self.shown(item)))
         take_away(staff, by=SYSTEM)
         self.assert_hidden(item, stored)  # reading the record is still needed
