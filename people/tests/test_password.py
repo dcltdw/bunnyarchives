@@ -5,7 +5,7 @@ import sys
 from unittest import mock
 
 from django.core.signals import got_request_exception
-from django.test import Client, override_settings
+from django.test import Client
 from django.utils import timezone
 from django.views.debug import ExceptionReporter
 

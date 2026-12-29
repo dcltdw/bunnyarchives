@@ -33,6 +33,7 @@ from core.save import (
     Update,
     after_save,
     save,
+    value_and_version,
     versions,
 )
 
@@ -44,8 +45,11 @@ _NOT_ZONES = {"Factory", "localtime", "posixrules"}
 
 @functools.cache
 def time_zones() -> frozenset[str]:
-    """The names of the time zones this machine knows."""
-    return frozenset(zoneinfo.available_timezones()) - _NOT_ZONES
+    """The names of the time zones this machine knows, and UTC, which needs no knowing.
+
+    The rest come from the machine's time zone data, which whoever hosts the site provides.
+    """
+    return frozenset(zoneinfo.available_timezones()) - _NOT_ZONES | {"UTC"}
 
 
 def _check_site_name(value):
@@ -96,10 +100,13 @@ def name_of(record_id) -> str | None:
     return OpsParameter.all_objects.filter(pk=record_id).values_list("name", flat=True).first()
 
 
-def version(name: str) -> uuid.UUID | None:
-    """The version of a setting's value. None while it has never been changed."""
-    row = _row(name)
-    return None if row is None else versions(row)["value"]
+def stored(name: str) -> tuple[str, uuid.UUID | None]:
+    """A setting's value now and its version, which is None while it has never been changed.
+
+    The two belong together, and reading them doesn't take the write lock.
+    """
+    found = value_and_version(OpsParameter.objects.filter(name=name), "value")
+    return (SETTINGS[name].default, None) if found is None else found
 
 
 def _operations(name, value, based_on):
@@ -150,6 +157,8 @@ def campaign_zone() -> datetime.tzinfo:
     a move to another machine: a page that failed instead couldn't be used to mend it.
     """
     name = _to_draw_with("time-zone")
+    if name == "UTC":
+        return datetime.UTC
     try:
         return zoneinfo.ZoneInfo(name)
     except (KeyError, ValueError):

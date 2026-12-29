@@ -1,13 +1,19 @@
 """Server settings (§22): the site's name and time zone, and the screen for them."""
 
 import datetime
+from unittest import mock
 
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+
+from core import ops
 from core.merge import save_or_keep
 from core.models import AwaitingMerge, Change, OpsParameter
-from core.ops import change, get
+from core.ops import change, get, time_zones
 from core.save import SYSTEM, Create, Delete, Refusal, Update, save, versions
 from core.testing import BunnyTestCase
-from core.tests.helpers import ada
+from core.tests.helpers import ada, clock
 from core.tests.models import Note
 from core.tests.test_policies import STATE, ScreenTestCase, make_user
 
@@ -26,6 +32,15 @@ class ValueTests(BunnyTestCase):
         self.assertEqual((get("site-name"), get("time-zone")), ("bunnyarchives", "UTC"))
         self.assertEqual(change("time-zone", "UTC", by=ada).changes, ())
         self.assertEqual(OpsParameter.all_objects.count(), 0)
+
+    def test_the_value_and_its_version_are_read_in_one_query(self):
+        with self.assertNumQueries(1):
+            self.assertEqual(ops.stored("site-name"), ("bunnyarchives", None))
+        change("site-name", "Winter", by=ada)
+        row = OpsParameter.objects.get()
+        with self.assertNumQueries(1):
+            found = ops.stored("site-name")
+        self.assertEqual(found, ("Winter", versions(row)["value"]))
 
     def test_a_change_is_kept_and_logged(self):
         change("site-name", "The Long Winter", by=ada)
@@ -71,6 +86,27 @@ class ValueTests(BunnyTestCase):
             with self.subTest(op), self.assertRaises(Refusal):
                 save(op, by=ada)
         self.assertEqual(get("site-name"), "Winter")
+
+
+class NoZoneDataTests(BunnyTestCase):
+    """A machine with no time zone data, so that Python knows no zone by name."""
+
+    def without_zone_data(self):
+        time_zones.cache_clear()
+        self.addCleanup(time_zones.cache_clear)
+        return mock.patch("zoneinfo.available_timezones", return_value=set())
+
+    def test_utc_can_still_be_chosen(self):
+        change("time-zone", "America/New_York", by=ada)
+        with self.without_zone_data():
+            self.assertEqual(time_zones(), {"UTC"})
+            change("time-zone", "UTC", by=ada)
+        self.assertEqual(get("time-zone"), "UTC")
+
+    def test_utc_is_shown_without_looking_it_up(self):
+        with mock.patch.object(ops, "zoneinfo") as missing, self.assertNoLogs("core.ops"):
+            missing.ZoneInfo.side_effect = KeyError("no data")
+            self.assertIs(ops.campaign_zone(), datetime.UTC)
 
 
 class OpsScreenTests(ScreenTestCase):
@@ -173,16 +209,37 @@ class OpsScreenTests(ScreenTestCase):
             self.assertContains(self.client.get(url), "1 July 2026, 08:00 EDT")
         # What is stored stays UTC, and nothing of the zone outlasts the request.
         self.assertEqual(item.created_at, self.made_at)
-        from django.utils import timezone
-
         self.assertEqual(timezone.get_current_timezone_name(), "UTC")
+
+    def test_the_hour_the_clocks_go_back_says_which_time_it_is(self):
+        change("time-zone", "America/New_York", by=ada)
+        note = Note(title="A")
+        save(Create(note), by=SYSTEM, made_at=self.made_at)
+        seen = versions(note)
+        save(Update(note, {"title": "B"}, seen), by=ada, made_at=self.made_at)
+        by = type(ada)(self.ops.pk)
+        # 05:30 and 06:30 UTC are both 1:30 in New York that night.
+        for hour, title in ((5, "C"), (6, "D")):
+            moment = datetime.datetime(2026, 11, 1, hour, 30, tzinfo=datetime.UTC)
+            with clock(moment):
+                save_or_keep(Update(note, {"title": title}, seen), by=by, made_at=moment)
+        first, second = AwaitingMerge.objects.order_by("created_at")
+        listed = self.client.get("/awaiting-merge/")
+        self.assertContains(listed, "1 November 2026, 01:30 EDT")
+        self.assertContains(listed, "1 November 2026, 01:30 EST")
+        for item, zone in ((first, "EDT"), (second, "EST")):
+            page = self.client.get(f"/awaiting-merge/{item.pk}/")
+            self.assertContains(page, f"refused 1 November 2026, 01:30 {zone}")
+
+    def test_opening_the_page_doesnt_take_the_write_lock(self):
+        change("site-name", "Winter", by=ada)
+        with CaptureQueriesContext(connection) as queries:
+            self.assertEqual(self.client.get(PAGE).status_code, 200)
+        opened = [q["sql"] for q in queries if q["sql"].startswith(("SAVEPOINT", "BEGIN"))]
+        self.assertEqual(opened, [])
 
     def test_a_zone_this_machine_doesnt_know_shows_utc_rather_than_breaking(self):
         change("time-zone", "Europe/Paris", by=ada)
-        from unittest import mock
-
-        from core import ops
-
         with mock.patch.object(ops, "zoneinfo") as missing, self.assertLogs("core.ops", "ERROR"):
             missing.ZoneInfo.side_effect = KeyError("gone")
             self.assertEqual(self.client.get(PAGE).status_code, 200)

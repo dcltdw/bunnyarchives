@@ -1,10 +1,11 @@
 {% extends "base.html" %}
+{% load times %}
 
 {% block title %}Edit awaiting merge – {{ site_name }}{% endblock %}
 
 {% block content %}
   <h1>Edit awaiting merge</h1>
-  <p>{{ kind|capfirst }}: {{ part }}, refused {{ item.created_at|date:"j F Y, H:i T" }}</p>
+  <p>{{ kind|capfirst }}: {{ part }}, refused {{ item.created_at|with_zone:"j F Y, H:i" }}</p>
   {% if theirs %}
     <p>This is someone else's edit. You can see it because you are in root mode.</p>
     <p>None of it was applied, because something in it had already been changed.</p>

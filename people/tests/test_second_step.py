@@ -19,7 +19,7 @@ from django.conf import settings
 from django.contrib.sessions.models import Session
 from django.core.signals import got_request_exception
 from django.db import connection
-from django.test import Client, SimpleTestCase, override_settings
+from django.test import Client, SimpleTestCase
 from django.urls import get_resolver, reverse
 from django.utils import timezone
 from django.views.debug import ExceptionReporter

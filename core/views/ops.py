@@ -7,7 +7,6 @@ what someone else has changed since is kept as Awaiting Merge (§12).
 import uuid
 
 from django.core import signing
-from django.db import transaction
 from django.shortcuts import redirect, render
 from django.urls import reverse
 
@@ -81,8 +80,7 @@ def _page(request, wrong="", errors=(), typed=None, state=None):
     """
     boxes = {}
     for name, setting in ops.SETTINGS.items():
-        with transaction.atomic():  # so the value and its version belong together
-            value, version = ops.get(name), ops.version(name)
+        value, version = ops.stored(name)
         loaded = {"name": name, "value": value, "version": version and str(version)}
         box = {
             "label": setting.label,

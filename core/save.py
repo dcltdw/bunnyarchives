@@ -23,7 +23,7 @@ from typing import Any
 
 from django.core.exceptions import ImproperlyConfigured
 from django.db import models, transaction
-from django.db.models import Max
+from django.db.models import Max, OuterRef, QuerySet, Subquery
 from django.utils import timezone
 
 from core.models import Change, PartVersion, PolicyValue
@@ -166,6 +166,18 @@ def versions(record: Record) -> dict[str, uuid.UUID | None]:
         )
     )
     return {part: found.get(part) for part in record.parts}
+
+
+def value_and_version(records: QuerySet, part: str) -> tuple[Any, uuid.UUID | None] | None:
+    """`part` of the first of `records`, and its version. None if there are no records.
+
+    Read in one query, which sees the database at one moment, so the two belong together
+    without a transaction: one would hold the write lock (see the settings).
+    """
+    version = PartVersion.objects.filter(
+        record_kind=records.model.kind, record_id=OuterRef("pk"), part=part
+    ).values("change_id")[:1]
+    return records.annotate(version=Subquery(version)).values_list(part, "version").first()
 
 
 def now_or_after(record: Record, *parts: str) -> datetime.datetime:

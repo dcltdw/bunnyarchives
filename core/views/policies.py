@@ -10,7 +10,6 @@ import re
 import uuid
 
 from django.core import signing
-from django.db import transaction
 from django.http import Http404
 from django.shortcuts import redirect, render
 
@@ -89,9 +88,7 @@ def _shown(key, value) -> dict:
 
 def _loaded_form(request, key, errors=()):
     """The form, with what is stored now."""
-    with transaction.atomic():  # so the value and its version belong together
-        value = policies.get(key)
-        version = policies.version(key)
+    value, version = policies.stored(key)
     loaded = {"key": key, "value": value, "version": version and str(version)}
     if key == "required-waivers":
         # A new waiver's ID is chosen now, so that sending the form twice adds it once.

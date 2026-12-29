@@ -6,7 +6,7 @@ from unittest import mock
 
 from django.core.signals import got_request_exception
 from django.db import IntegrityError
-from django.test import Client, override_settings
+from django.test import Client
 from django.utils.html import escape
 from django.views.debug import ExceptionReporter
 

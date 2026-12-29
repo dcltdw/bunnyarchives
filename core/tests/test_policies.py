@@ -6,6 +6,8 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import make_password
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from core import policies
 from core.grants import give, root_limits, take_away
@@ -50,6 +52,17 @@ class PolicyTestCase(BunnyTestCase):
             with self.assertRaisesMessage(Refusal, message):
                 change(key, value, by=ada)
             self.assertEqual((get(key), list(Change.objects.values_list("id", flat=True))), before)
+
+
+class StoredTests(PolicyTestCase):
+    def test_the_value_and_its_version_are_read_in_one_query(self):
+        with self.assertNumQueries(1):
+            self.assertEqual(policies.stored("audit-retention"), (3, None))
+        change("audit-retention", 5, by=ada)
+        row = PolicyValue.objects.get()
+        with self.assertNumQueries(1):
+            found = policies.stored("audit-retention")
+        self.assertEqual(found, (5, versions(row)["value"]))
 
 
 class RegistryTests(PolicyTestCase):
@@ -271,11 +284,22 @@ class PolicyScreenTests(ScreenTestCase):
     def test_the_list_shows_each_policy_and_its_value(self):
         response = self.client.get(LIST)
         for policy in POLICIES.values():
-            self.assertContains(response, policy.name.replace("/", "/"))
+            self.assertContains(response, policy.name)
         for shown in ("At least 2, at most 4", "3 years", "Not set yet", "None yet"):
             self.assertContains(response, shown)
         for key in POLICIES:
             self.assertContains(response, f'href="{address(key)}"')
+
+    def test_opening_a_form_doesnt_take_the_write_lock(self):
+        change("rulebook-edition", "Third", by=ada)
+        for key in ("rulebook-edition", "required-waivers"):
+            with self.subTest(key):
+                with CaptureQueriesContext(connection) as queries:
+                    self.assertEqual(self.client.get(address(key)).status_code, 200)
+                opened = [
+                    q["sql"] for q in queries if q["sql"].startswith(("SAVEPOINT", "BEGIN"))
+                ]
+                self.assertEqual(opened, [])
 
     def test_the_registration_switch_says_it_is_not_ready(self):
         for url in (LIST, address("new-registration")):

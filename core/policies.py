@@ -30,6 +30,7 @@ from core.save import (
     Update,
     after_save,
     save,
+    value_and_version,
     versions,
 )
 
@@ -151,10 +152,13 @@ def key_of(record_id) -> str | None:
     return PolicyValue.all_objects.filter(pk=record_id).values_list("key", flat=True).first()
 
 
-def version(key: str) -> uuid.UUID | None:
-    """The version of a policy's value. None while it has never been changed."""
-    row = _row(key)
-    return None if row is None else versions(row)["value"]
+def stored(key: str) -> tuple[Any, uuid.UUID | None]:
+    """A policy's value now and its version, which is None while it has never been changed.
+
+    The two belong together, and reading them doesn't take the write lock.
+    """
+    found = value_and_version(PolicyValue.objects.filter(key=key), "value")
+    return (copy.deepcopy(POLICIES[key].default), None) if found is None else found
 
 
 def _operations(key, value, based_on):
