@@ -1,6 +1,7 @@
 """Making your own account.
 
-It is open only while policy P30 is on, which it isn't unless someone turns it on.
+It is open only while policy P30 is on, which it isn't unless someone turns it on, and never
+while the site is still being set up (§15).
 
 The answer here says nothing about whether an email already has an account. Even so, this is
 not ready to be opened on a real site:
@@ -26,8 +27,8 @@ class Closed(Exception):
 
 
 def sign_up_is_open() -> bool:
-    """Whether anyone may make their own account: policy P30."""
-    return policies.get("new-registration")
+    """Whether anyone may make their own account: policy P30, once the site is set up."""
+    return policies.setup_is_finished() and policies.get("new-registration")
 
 
 @sensitive_variables()

@@ -9,3 +9,7 @@ __pycache__/
 # Key files and database files, wherever they are put. Never commit either one.
 *keys*.json
 *.sqlite3*
+
+# Setup files hold people's names and email addresses. Only the made-up example is committed.
+*setup*.toml
+!docs/setup-file.example.toml

@@ -7,7 +7,9 @@ from bunnyarchives.urls import urlpatterns as the_site
 from core.pages import public_page
 
 
-@public_page("it is for the logging tests")
+# during_setup: these tests use a database with no tables, so it mustn't ask whether setup
+# is finished before the page runs.
+@public_page("it is for the logging tests", during_setup=True)
 def database(request):
     with connection.cursor() as cursor:
         cursor.execute("SELECT 1")

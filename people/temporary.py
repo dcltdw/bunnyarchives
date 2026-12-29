@@ -21,6 +21,7 @@ put in a message, a log or the session: `sensitive_variables` keeps it out of er
 """
 
 import secrets
+from collections.abc import Callable
 
 from django.db import IntegrityError, transaction
 from django.views.decorators.debug import sensitive_variables
@@ -121,6 +122,20 @@ def create_account(name: str, email: str, by: Actor) -> tuple[Person, str]:
 
     The name and email are checked as at sign-up. Raises Refusal, saying why, and Busy.
     """
+    person, password = new_account(name, email)
+    # Takes the write lock as it starts, so the answer to the look still holds at the save.
+    with transaction.atomic():
+        save_new_account(person, by)
+    return person, password
+
+
+@sensitive_variables()
+def new_account(name: str, email: str) -> tuple[Person, str]:
+    """The first half of create_account: an account, not yet saved, and its password.
+
+    The password is hashed here, so call this before the database is locked, and then
+    save_new_account in the transaction. Raises Refusal and Busy, as create_account does.
+    """
     form = AccountForm({"name": name, "email": email})
     if not form.is_valid():
         told = [
@@ -130,21 +145,26 @@ def create_account(name: str, email: str, by: Actor) -> tuple[Person, str]:
         ]
         raise Refusal(" ".join(told))
     password = make_temporary_password()
-    hashed = hash_password(password)  # before the database is locked
-    person = Person(**form.cleaned_data, password=hashed, must_change_password=True)
-    # Takes the write lock as it starts, so the answer to the look still holds at the save.
-    with transaction.atomic():
-        _ask_again(by, "person.create")
-        if _has_account(person.email):
-            raise Refusal(_KNOWN)
-        try:
-            save(Create(person), by=by)
-        except IntegrityError:
-            # The database has the last word on an email. Anything else is a fault.
-            if not _has_account(person.email):
-                raise
-            raise Refusal(_KNOWN) from None
-    return person, password
+    hashed = hash_password(password)
+    return Person(**form.cleaned_data, password=hashed, must_change_password=True), password
+
+
+@sensitive_variables()
+def save_new_account(person: Person, by: Actor) -> None:
+    """Save what new_account made, if `by` may and the email is free.
+
+    Call it in a transaction, so that what is looked at here still holds at the save.
+    """
+    _ask_again(by, "person.create")
+    if _has_account(person.email):
+        raise Refusal(_KNOWN)
+    try:
+        save(Create(person), by=by)
+    except IntegrityError:
+        # The database has the last word on an email. Anything else is a fault.
+        if not _has_account(person.email):
+            raise
+        raise Refusal(_KNOWN) from None
 
 
 def why_not_temporary(person: Person, by: Actor) -> str:
@@ -181,14 +201,23 @@ def password_seen(person: Person) -> str:
 
 
 @sensitive_variables()
-def set_temporary_password(person: Person, by: Actor, *, seen: str | None = None) -> str:
+def set_temporary_password(
+    person: Person,
+    by: Actor,
+    *,
+    seen: str | None = None,
+    check: Callable[[], None] | None = None,
+) -> str:
     """Give an account a temporary password, ending its sign-ins. Returns the password.
 
     `seen` is what password_seen gave when this was asked for: if the password has been
     changed since, nothing is done. Raises Refusal, saying why, and Busy.
+
+    `check()` is run with the database locked, before anything is written, so what it finds
+    still holds when the password is. What it raises undoes nothing, as nothing is yet done.
     """
 
-    def check():
+    def ask():
         # In the transaction that makes the change, so that nothing can be given to the
         # account, or done to it, or taken from `by`, in between.
         _ask_again(by, "person.set_temporary_password")
@@ -196,7 +225,9 @@ def set_temporary_password(person: Person, by: Actor, *, seen: str | None = None
             raise Refusal(reason)
         if seen is not None and seen != password_seen(person):
             raise Refusal(_CHANGED_SINCE)
+        if check is not None:
+            check()
 
     password = make_temporary_password()
-    set_password(person, password, by=by, must_change=True, check=check)
+    set_password(person, password, by=by, must_change=True, check=ask)
     return password

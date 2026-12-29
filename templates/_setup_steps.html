@@ -1,0 +1,7 @@
+<nav aria-label="Setup steps">
+  <ol class="steps">
+    {% for name, label in steps %}
+      <li><a href="{% url name %}"{% if name == step %} aria-current="step"{% endif %}>{{ label }}</a></li>
+    {% endfor %}
+  </ol>
+</nav>

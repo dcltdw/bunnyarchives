@@ -70,7 +70,7 @@ class RoleForm(forms.Form):
         return [f"{labels[box]}: {told}" for box, errors in self.errors.items() for told in errors]
 
 
-@page("role.read")
+@page("role.read", during_setup=True)
 def role_list(request):
     roles = sorted(Role.objects.all(), key=lambda role: folded(role.name))
     live_defaults = {role.default_key for role in roles}
@@ -85,7 +85,7 @@ def role_list(request):
     return render(request, "role_list.html", context)
 
 
-@page("role.create")
+@page("role.create", during_setup=True)
 def new_role(request):
     if request.method != "POST":
         return _form(request, None, name="", chosen=())
@@ -99,7 +99,7 @@ def new_role(request):
     return warn(RoleCreate(request, data))
 
 
-@page("role.edit")
+@page("role.edit", during_setup=True)
 def edit_role(request, role_id):
     role = _role(role_id)
     if request.method != "POST":
@@ -116,7 +116,7 @@ def edit_role(request, role_id):
     return _edit_posted(request, role_id)
 
 
-@page("role.delete")
+@page("role.delete", during_setup=True)
 def delete_role(request, role_id):
     # A link changes nothing. Someone who had to sign in first arrives this way.
     if request.method != "POST":
@@ -124,7 +124,7 @@ def delete_role(request, role_id):
     return _one_button(request, role_id, "role.delete", RoleDelete)
 
 
-@page("role.edit")
+@page("role.edit", during_setup=True)
 def put_back_role(request, role_id):
     if request.method != "POST":
         return redirect("role_list")

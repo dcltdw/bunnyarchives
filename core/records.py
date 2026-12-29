@@ -145,6 +145,10 @@ class Record(Guarded):
     always_logged: ClassVar[bool] = False
     # The same for some of what happens to a record: "delete", "restore" or "purge".
     always_logged_ops: ClassVar[frozenset[str]] = frozenset()
+    # For a record that only the program writes, about this machine alone: a change to it is
+    # never late, however what is stored was dated. Without this, a clock set ahead and then
+    # put right would leave it unchangeable until that date came round. See core.save.
+    last_save_wins: ClassVar[bool] = False
 
     objects = LiveManager()
     all_objects = GuardedManager()
@@ -188,4 +192,5 @@ NOT_RECORDS = {
     "core.RootLogEntry": "the root log, written only by save and core.root_log",
     "people.FailedSignIn": "a count for the lock on signing in: nothing to audit or sync",
     "people.UsedCode": "so a code works only once, for a minute or so: nothing to audit or sync",
+    "first_run.WrongSetupCode": "a count for the lock on the setup code: nothing to audit or sync",
 }

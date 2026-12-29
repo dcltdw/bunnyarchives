@@ -41,6 +41,32 @@ header > :nth-child(2) {
   font-weight: bold;
 }
 
+/* The words and the frame say the site isn't open. The colour only helps. */
+.setup-banner {
+  margin-bottom: 1rem;
+  border: 6px double;
+  padding: 0 1rem;
+  background: rgb(255 150 0 / 0.18);
+  font-weight: bold;
+  overflow-wrap: anywhere;
+}
+
+/* Set apart from the step's own form, which is what Enter and Tab should reach first. */
+.close-wizard {
+  margin-top: 2rem;
+  border-top: 1px solid;
+}
+
+/* The wizard's steps. The one being shown is marked by more than colour. */
+.steps a[aria-current="step"] {
+  font-weight: bold;
+  text-decoration: none;
+}
+
+.steps li:has([aria-current="step"])::after {
+  content: " (this page)";
+}
+
 /* Long values and IDs wrap, so a narrow screen needn't scroll sideways. */
 .log {
   padding: 0;

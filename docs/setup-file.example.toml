@@ -1,0 +1,32 @@
+# Answers for the setup wizard, written in advance. Optional.
+#
+# Copy this outside the bunnyarchives folder, edit the copy, and name it in BUNNY_SETUP_FILE
+# before running "python manage.py start_setup" and before starting the site. The wizard fills
+# its boxes from it: nothing is saved until you press each button. Leave out anything you would
+# rather type in. Anything wrong, or unknown, refuses the whole file and says why. Once setup is
+# finished the file is not read again.
+#
+# The people here are made up. A real file holds real names and addresses, so never commit one.
+
+site-name = "Stoneharbor"
+time-zone = "America/New_York"
+
+# How many people may hold root. The minimum can't be below 2.
+root-min = 2
+root-max = 4
+
+rulebook-edition = "First edition"
+
+# One table for each waiver that players have to sign. At least one is needed.
+[[waiver]]
+name = "General liability waiver"
+version = "2027"
+
+# One table for each person who is to hold root: at least root-min of them.
+[[root-holder]]
+name = "Ada Example"
+email = "ada@example.org"
+
+[[root-holder]]
+name = "Bea Example"
+email = "bea@example.org"

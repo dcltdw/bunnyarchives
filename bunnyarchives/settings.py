@@ -7,6 +7,7 @@ BUNNY_KEYS_FILE  the key file (see bunnyarchives/keys.py).
 BUNNY_DATA_DIR   the folder for the database. Default: data/ in this folder.
 BUNNY_HOSTS      web addresses the site answers to, separated by commas. Default: this computer.
 BUNNY_DEBUG      "1" or "on" while developing. Never on a real site.
+BUNNY_SETUP_FILE answers for the setup wizard, written in advance (see first_run). Optional.
 """
 
 import copy
@@ -46,6 +47,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "core",
     "people",
+    "first_run",
 ]
 
 MIDDLEWARE = [
@@ -59,6 +61,7 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "django.middleware.csp.ContentSecurityPolicyMiddleware",
     "core.middleware.CampaignTime",
+    "first_run.middleware.BootstrapLock",
     "core.middleware.Permissions",  # last: see core/middleware.py
 ]
 
@@ -95,6 +98,7 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "core.ops.context",
+                "first_run.context.banner",
             ],
         },
     }
@@ -106,6 +110,7 @@ STATICFILES_DIRS = [BASE_DIR / "static"]
 WHITENOISE_USE_FINDERS = True
 
 DATA_DIR = Path(os.environ.get("BUNNY_DATA_DIR") or BASE_DIR / "data")
+SETUP_FILE = os.environ.get("BUNNY_SETUP_FILE") or None
 
 DATABASES = {
     "default": {
@@ -151,3 +156,5 @@ LOGGING["handlers"]["errors_without_debug"] = {
 LOGGING["loggers"]["django"]["handlers"].append("errors_without_debug")
 
 TEST_RUNNER = "core.testing.Runner"
+# What core.testing runs before each test that is not about a new site.
+TEST_SET_UP_SITE = "first_run.testing.set_up_site"

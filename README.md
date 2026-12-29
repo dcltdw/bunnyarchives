@@ -7,11 +7,11 @@ Repo created at: 2026-08-20T20:04:31Z
 
 ## Run it on your own computer
 
-So far there is only a front page, signing in (with a code from an authenticator app for those who
-need one), changing your password, screens for Roles and for who holds which Roles and tags, a list
-of people and accounts set up by staff, root mode and its log, policies and server settings, and a
-list of your edits awaiting merge. You need a Mac or Linux computer with Python 3.15, and these commands typed in a terminal,
-in this folder.
+So far there is only the setup wizard, a front page, signing in (with a code from an authenticator
+app for those who need one), changing your password, screens for Roles and for who holds which Roles
+and tags, a list of people and accounts set up by staff, root mode and its log, policies and server
+settings, and a list of your edits awaiting merge. You need a Mac or Linux computer with Python 3.15,
+and these commands typed in a terminal, in this folder.
 
 1. Install the packages it needs, kept apart from the rest of your computer:
 
@@ -29,14 +29,16 @@ in this folder.
    export BUNNY_KEYS_FILE=~/bunnyarchives-keys.json
    ```
 
-3. Set up the database, then start the site:
+3. Set up the database, get the code that opens the setup wizard, then start the site:
 
    ```sh
    python manage.py migrate
+   python manage.py start_setup
    BUNNY_DEBUG=1 uvicorn --no-proxy-headers bunnyarchives.asgi:application
    ```
 
-   Open <http://127.0.0.1:8000>. Press Ctrl+C to stop.
+   Open <http://127.0.0.1:8000/setup/> and type the code (see **Set up a new site**, below).
+   Press Ctrl+C to stop.
 
 In a new terminal, run the `source` and `export` lines again first.
 
@@ -49,6 +51,62 @@ site. You don't need `BUNNY_DEBUG` to see it.
 The database is kept, encrypted, in the `data` folder. **Without the key file nobody can open
 it**, so keep a second copy of the key file somewhere safe, such as a password manager.
 
+**Check `BUNNY_DATA_DIR`** if you set it (see **Settings**). If it names the wrong folder, the
+program doesn't complain: `python manage.py migrate` makes a new, empty database there, which is a
+new site, closed and with none of your people in it. `start_setup` prints the folder it is using.
+
+### Set up a new site
+
+A new site is closed. Only the setup wizard, signing in and out, and the screens the people setting
+it up need are open, and every page says what is still missing. It opens once all of these are true,
+and then never closes again, whatever changes later:
+
+- enough people (2, unless you choose more) hold root and have set up their authenticator app;
+- at least one required waiver is defined;
+- the current rulebook edition is set.
+
+**Keep a new site off the public internet until you have typed the code.** A stranger can't get in,
+but five wrong tries lock the code, whoever makes them, and you would need a new one.
+
+1. On the server, run `python manage.py start_setup`. It prints the database folder and a code. The
+   code is shown only then. It works once, for 24 hours, and only in the browser you type it in.
+   Five wrong tries lock it. Running the command again stops the earlier code and shuts out whoever
+   typed it, even if it then refuses the setup file.
+2. Open `/setup/` on the site, type the code, and go through the steps: the site's name and time
+   zone, how many may hold root, the rulebook edition, the required waivers, and the root holders.
+   Each step is saved as you go, so you can stop and come back, with a new code if need be. To try
+   it on your own computer, make the root holders `ada@example.org` and `bea@example.org`, which
+   the commands below use. You need an authenticator app, such as on your phone.
+3. Each root holder gets a temporary password, shown to you once. Give it to them. They sign in,
+   choose their own password and set up an authenticator app. When enough of them have done so, the
+   site opens and the wizard is gone.
+
+When you have finished in the wizard, press **Close the wizard**, above all on a computer that others
+use.
+
+The wizard gives root only to accounts it makes. If someone who is to hold root already has an
+account, use another email address, or have a root holder give that account root in root mode.
+
+Check each email address as you type it: the wizard can't change it. If one is wrong, add the right
+one (raising the maximum first if you are at it), and once the site is open take root from the wrong
+one, in root mode.
+
+**If the server's clock was wrong** while you were setting up, correct it and run `start_setup`
+again. Accounts are different: one made while the clock was ahead can't have its password changed
+until that time comes round. Add another root holder in its place (raising the maximum first if you
+are at it), or, on a site that isn't open yet, delete the `data` folder and start again.
+
+**Writing the answers in advance.** Copy [docs/setup-file.example.toml](docs/setup-file.example.toml)
+to somewhere outside this folder, as it will hold people's names and email addresses, edit it, and
+name it before both `start_setup` and the command that starts the site:
+
+```sh
+export BUNNY_SETUP_FILE=~/bunnyarchives-setup.toml
+```
+
+The wizard fills its boxes from the file, and nothing is saved until you press each button. A file
+with a mistake in it is refused, with the reason. Once the site is set up, the file is not read.
+
 ### An account to try it with
 
 The sign-up page is closed unless the **New player registration enabled** policy is on (below).
@@ -56,10 +114,10 @@ Leave it off on a real site for now. Someone can still learn whether an email ha
 signing in afterwards with the password they chose (until email addresses are confirmed) or by
 timing the answer, and nothing limits how many sign-ups come from one address.
 
-This makes an account and shows its password, once:
+The root holders are accounts already. This makes another, and shows its password, once:
 
 ```sh
-BUNNY_DEBUG=1 python manage.py dev_person ada@example.org
+BUNNY_DEBUG=1 python manage.py dev_person cat@example.org
 ```
 
 Five wrong passwords within 15 minutes lock that account for your address for a while. The current
@@ -68,8 +126,8 @@ password you type when changing it counts too, and so do wrong codes.
 ### A code from an authenticator app
 
 Holders of root, `TagAdmin` or `MedicalReader` also enter a six-digit code each time they sign in.
-To try it, you need an authenticator app, such as on your phone. The screens for giving tags need
-`TagAdmin`, so give your first account that one from the terminal:
+The screens for giving tags need `TagAdmin`, so give a root holder that one from the terminal (or in
+root mode, below):
 
 ```sh
 python manage.py shell -c "
@@ -96,24 +154,18 @@ reset(Person.objects.get(email='ada@example.org'), by=SYSTEM)
 ```
 
 Ten wrong codes for one account within 15 minutes, from any addresses, stop further codes for a
-while. A key file made by `bunnyarchives.keys make` already has the key that protects the app's
-secret.
+while. Only someone who has the account's password gets as far as a code, so if this happens to
+someone who didn't type those codes, another person has their password and can keep them out. A
+root holder then switches to root mode, opens **People** and sets them a temporary password, which
+ends the old one; the count of wrong codes runs out within 15 minutes.
+
+A key file made by `bunnyarchives.keys make` already has the key that protects the app's secret.
 
 ### Roles and who holds them
 
 With `TagAdmin` (above), and once you have entered a code, the top of each page links to
-**Roles** and **People's access**. The setup wizard that adds the Roles bunnyarchives ships with
-isn't written yet, so add them like this:
-
-```sh
-python manage.py shell -c "
-from core.roles import install_default_roles
-from core.save import SYSTEM
-install_default_roles(SYSTEM)
-"
-```
-
-Make a second account with `dev_person` to have someone to give them to. Every change first shows
+**Roles** and **People's access**. The setup wizard adds the nine Roles bunnyarchives ships with.
+Make an account with `dev_person` to have someone to give them to. Every change first shows
 who would gain and who would lose which tags, and is saved only when you press **Save this
 change**. That button works for 10 minutes, and if anything about Roles or who holds them changes
 meanwhile, you are shown the warning again instead. With JavaScript on, it does nothing for the
@@ -148,21 +200,10 @@ while the warning is on screen, pressing its button saves nothing and the next w
 
 ### Root mode
 
-Holding root allows nothing until you switch to root mode. To try it, give your account the root
-tag:
+Holding root allows nothing until you switch to root mode. The people you made root holders while
+setting up have it. Once the site is open, nobody can bring their number below the minimum.
 
-```sh
-python manage.py shell -c "
-from core.grants import give
-from core.save import SYSTEM
-from people.models import Person
-give(Person.objects.get(email='ada@example.org').pk, tag='root', by=SYSTEM)
-"
-```
-
-The only holder of root can't have it taken away again until someone else holds it too.
-
-Sign in and enter a code as above, follow **Switch to root mode** at the top of the page, and give
+Sign in as one of them and enter a code, follow **Switch to root mode** at the top of the page, and give
 your password again. Every page then has a banner saying so, with a button to leave. Root mode also
 ends when you sign out, after an hour in which you do nothing, or if the computer's clock is put
 back. Root mode expiring can sign you out completely: sign in again. So can a double click on
@@ -190,6 +231,11 @@ packages again (step 1), as there are new ones, then run `python manage.py migra
 **If you have a database from before policies were added**, keep it: run
 `python manage.py migrate` once.
 
+**If you have a database from before the setup wizard was added**, run `python manage.py migrate`.
+The site is then closed, as nothing says it was set up. Either delete the database and start again,
+or keep it and run `python manage.py start_setup`: root holders who have set up their app count,
+and if nothing is missing the command opens the site and says it is already set up.
+
 ### Policies and server settings
 
 Give your account the `PolicyAdmin` and `OpsAdmin` tags:
@@ -209,9 +255,8 @@ The top of each page then links to **Policies** and **Server settings**.
 
 - **Policies** are the campaign's own settings: required waivers, audit logging, how long the change
   log is kept, how many people may hold root, the rulebook edition and new player registration.
-  Nothing asks for the waivers or the rulebook edition yet.
-- **Root tag count min/max** has to suit whoever holds root now, so with nobody or one person holding
-  it you can't change the limits. Give root to two people first (see Root mode).
+  Apart from opening a new site, nothing asks for the waivers or the rulebook edition yet.
+- **Root tag count min/max** has to suit whoever holds root at the time, once the site is open.
 - **Server settings** are the site's name and the time zone that pages show times in. Passwords and
   keys never go there. The zones offered come from the machine's time zone data (`tzdata` on Linux;
   macOS has it). A machine without it offers only UTC.
@@ -258,6 +303,7 @@ These are environment variables, set with `export` like the one above.
 | `BUNNY_HOSTS` | Web addresses the site answers to, separated by commas | Only this computer |
 | `BUNNY_DEBUG` | `1` shows detailed error pages and allows sign-in cookies over plain `http`. **Only while developing** | Off |
 | `BUNNY_MODE` | How the program runs. Only `site` exists so far | `site` |
+| `BUNNY_SETUP_FILE` | Answers for the setup wizard, written in advance | The wizard's boxes start empty or with the usual values |
 
 ### Checking that it works
 

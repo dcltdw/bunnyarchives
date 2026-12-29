@@ -159,12 +159,12 @@ starts a fresh one.
 - Policies, on a screen for holders of `PolicyAdmin` and for root mode: required
   waivers, audit logging, audit retention, the limits on how many hold root, the
   current rulebook edition and new player registration, which is off. A value that
-  isn't allowed is refused with the reason, and new root limits must suit whoever
-  holds root at the time. Every change is logged, even with logging off. An edit of
-  a policy that someone else has changed since is kept as *Awaiting Merge*. Nothing
-  asks for waivers or the rulebook edition yet, and registration should stay off on
-  a real site: sign-up still shows who has an account, and addresses aren't
-  confirmed.
+  isn't allowed is refused with the reason, and new root limits must suit whoever holds
+  root at the time. Every change is logged, even with logging off. An edit of a policy
+  that someone else has changed since is kept as *Awaiting Merge*. Apart from opening a
+  new site, nothing asks for waivers or the rulebook edition yet, and registration
+  should stay off on a real site: sign-up still shows who has an account, and addresses
+  aren't confirmed.
 - Server settings, for holders of `OpsAdmin` and for root mode: the site's name,
   shown on every page, and the time zone that pages show times in. Times say which
   zone they are in, in the hour the clocks go back too. The zones offered are those
@@ -178,6 +178,17 @@ starts a fresh one.
   part against a wrong clock. It works a batch at a time. Nothing runs it by itself yet. Deleting,
   restoring and purging an account are now always logged. An existing development
   database needs `manage.py migrate`.
+- The setup wizard and the Bootstrap Lock. A new site is closed: only the wizard, signing in and the
+  screens needed to set it up are open, every page says what is missing, and sign-up stays closed.
+  It opens once enough people hold root and have set up their authenticator app, a required waiver
+  is defined and the rulebook edition is set, and never closes again. `manage.py start_setup` prints
+  a code that opens the wizard: it works once, for 24 hours, five wrong tries lock it, and only a
+  hash of it is stored. The wizard adds the default Roles, sets the site's name, time zone, root
+  limits, rulebook edition and waivers, and makes the root holders' accounts, showing each temporary
+  password once. A button on each of its pages closes the wizard on that browser. Its answers can be
+  written in advance in a file named by `BUNNY_SETUP_FILE` (`docs/setup-file.example.toml`). An
+  existing development database is closed after `manage.py migrate` until it is set up; the README
+  says how.
 
 ### Changed
 

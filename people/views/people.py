@@ -32,7 +32,7 @@ declare("person.read_contact", NeedsTags("Staff"), "see how to reach someone")
 # Adding an account and setting a temporary password are declared in people.temporary.
 
 
-@page("person.list")
+@page("person.list", during_setup=True)
 def people_list(request):
     ordered = sorted(
         Person.objects.all(), key=lambda each: (folded(each.name), each.email, str(each.pk))
@@ -47,7 +47,7 @@ def people_list(request):
 @sensitive_variables()
 @sensitive_post_parameters("name", "email")
 @never_cache
-@page("person.create")
+@page("person.create", during_setup=True)
 def add_account(request):
     form = AccountForm(request.POST if request.method == "POST" else None)
     status = 200
@@ -68,7 +68,7 @@ def add_account(request):
 
 @sensitive_variables()
 @never_cache
-@page("person.set_temporary_password")
+@page("person.set_temporary_password", during_setup=True)
 def temporary_password(request, person_id):
     person = Person.all_objects.filter(pk=person_id).first()
     if person is None:

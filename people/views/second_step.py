@@ -51,7 +51,7 @@ def _to(name, next_address):
 @sensitive_variables()
 @sensitive_post_parameters("code")
 @never_cache
-@page("person.enter_code")
+@page("person.enter_code", during_setup=True)
 def enter(request):
     next_address = _asked_for(request)
     if not request.code_due:  # none is needed, or it has been entered
@@ -74,7 +74,7 @@ def enter(request):
 @sensitive_variables()
 @sensitive_post_parameters("code")
 @never_cache
-@page("person.set_up_authenticator")
+@page("person.set_up_authenticator", during_setup=True)
 def set_up(request):
     next_address = _asked_for(request)
     if not request.code_due:

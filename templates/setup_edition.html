@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+
+{% block title %}Rulebook edition – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Rulebook edition</h1>
+  {% include "_setup_steps.html" %}
+  {% include "_setup_errors.html" %}
+  <form method="post" action="{% url 'setup_edition' %}">
+    {% csrf_token %}
+    {% for field, version in seen.items %}<input type="hidden" name="{{ field }}" value="{{ version }}">{% endfor %}
+    <div class="field">
+      <label for="edition">The edition of the rulebook in use now</label>
+      <input type="text" id="edition" name="edition" value="{{ edition }}" autocomplete="off">
+      {% if from_file %}<p>Filled in from the setup file, and not saved until you press the button.</p>{% endif %}
+    </div>
+    <p><button type="submit">Save and continue</button></p>
+  </form>
+{% endblock %}

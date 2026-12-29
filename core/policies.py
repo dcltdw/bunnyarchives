@@ -191,7 +191,11 @@ def change_from(key: str, value: Any, seen: uuid.UUID | None, by: Actor) -> Save
         return save_or_keep(*_operations(key, value, lambda row: seen), by=by)
 
 
-_setup_finished: Callable[[], bool] = lambda: True
+def _finished_unless_told() -> bool:
+    return True
+
+
+_setup_finished: Callable[[], bool] = _finished_unless_told
 
 
 def set_setup_check(check: Callable[[], bool]) -> None:

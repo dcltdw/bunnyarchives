@@ -22,7 +22,7 @@ declare("person.change_own_password", SignedIn(), "change your own password")
 @sensitive_variables()
 @sensitive_post_parameters("current_password", "new_password", "new_password_again")
 @never_cache
-@page("person.change_own_password")
+@page("person.change_own_password", during_setup=True)
 def change_password(request):
     form = ChangePasswordForm(request.POST if request.method == "POST" else None)
     status = 200

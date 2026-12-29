@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+
+{% block title %}Root holders – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Root holders</h1>
+  {% include "_setup_steps.html" %}
+  <p>Each gets an account with a temporary password, which is shown to you once. They sign in with it, choose their own, and set up an authenticator app on their phone. Check each email address: it is what they sign in with, and the wizard can't change it.</p>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if holders %}
+    <ul class="people">
+      {% for holder in holders %}
+        <li>
+          <bdi>{{ holder.name|default:"No name" }}</bdi> (<bdi>{{ holder.email }}</bdi>)<br>
+          Authenticator app: {% if holder.ready %}set up{% else %}not yet set up{% endif %}
+          {% if not holder.ready %}
+            <form method="post" action="{% url 'setup_temporary_password' holder.id %}" data-read-first>
+              {% csrf_token %}
+              <input type="hidden" name="seen" value="{{ holder.seen }}">
+              <button type="submit">Set a new temporary password <span class="unseen">for {{ holder.email }}</span></button>
+            </form>
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p>Nobody yet.</p>
+  {% endif %}
+  {% for each in cannot_add %}
+    <p class="error">The setup file names {{ each.name }} (<bdi>{{ each.email }}</bdi>), but that address {% if each.deleted %}belongs to a deleted account, so the wizard can't add them. Use another email address.{% else %}already has an account that doesn't hold root, and the wizard gives root only to accounts it makes. Use another email address, or have someone who holds root give it to that account in root mode.{% endif %}</p>
+  {% endfor %}
+  {% if may_add %}
+    <h2>Add a root holder</h2>
+    {% for message in form.non_field_errors %}<p class="error" role="alert">{{ message }}</p>{% endfor %}
+    <form method="post" action="{% url 'setup_root_holders' %}">
+      {% csrf_token %}
+      <div class="field">{{ form.name.as_field_group }}</div>
+      <div class="field">{{ form.email.as_field_group }}</div>
+      {% if from_file %}<p>Filled in from the setup file. No account is made until you press the button.</p>{% endif %}
+      <p><button type="submit">Add the root holder</button></p>
+    </form>
+  {% else %}
+    {% for message in form.non_field_errors %}<p class="error" role="alert">{{ message }}</p>{% endfor %}
+    <p>{{ most }} people hold root, which is the most allowed.</p>
+  {% endif %}
+  <p><a href="{% url 'setup_done' %}">What happens next</a></p>
+{% endblock %}

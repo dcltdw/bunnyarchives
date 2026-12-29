@@ -18,12 +18,24 @@
       </form>
     </aside>
   {% endif %}
+  {% if setup_banner %}
+    <aside class="setup-banner" aria-label="Setup">
+      <p>This site isn't open yet.</p>
+      {% if setup_banner.missing %}
+        <p>Still needed:</p>
+        <ul>{% for each in setup_banner.missing %}<li>{{ each }}</li>{% endfor %}</ul>
+        <p><a href="{% url 'setup' %}">Set up the site</a></p>
+      {% else %}
+        <p>Everything needed is in place. Run <code>python manage.py start_setup</code> on the server to open it.</p>
+      {% endif %}
+    </aside>
+  {% endif %}
   <header>
     <a href="{% url 'home' %}">{{ site_name }}</a>
     {% if user.is_authenticated %}
       <span>Signed in as {{ user.name|default:user.email }}</span>
       {% if not request.code_due %}
-        <a href="{% url 'awaiting_list' %}">My edits awaiting merge</a>
+        {% if not setup_banner %}<a href="{% url 'awaiting_list' %}">My edits awaiting merge</a>{% endif %}
         <a href="{% url 'change_password' %}">Change password</a>
         {% if request.viewer.root_mode or "Staff" in request.viewer.active %}
           <a href="{% url 'people_list' %}">People</a>
@@ -41,9 +53,9 @@
         {% if request.viewer.root_mode or "OpsAdmin" in request.viewer.active %}
           <a href="{% url 'server_settings' %}">Server settings</a>
         {% endif %}
-        {% if request.viewer.root_mode or "RootLogReader" in request.viewer.active %}
+        {% if not setup_banner %}{% if request.viewer.root_mode or "RootLogReader" in request.viewer.active %}
           <a href="{% url 'root_log' %}">Root log</a>
-        {% endif %}
+        {% endif %}{% endif %}
         {% if not request.viewer.root_mode and "root" in request.viewer.active %}
           <a href="{% url 'root_mode' %}">Switch to root mode</a>
         {% endif %}
@@ -58,6 +70,13 @@
   </header>
   <main>
     {% block content %}{% endblock %}
+    {% if in_wizard %}
+      <form method="post" action="{% url 'setup_close' %}" class="close-wizard">
+        {% csrf_token %}
+        <p>Finished here, or leaving this computer? Closing the wizard ends this browser's access to it. What you have saved stays.</p>
+        <p><button type="submit">Close the wizard</button></p>
+      </form>
+    {% endif %}
   </main>
   <footer>
     {% block why %}{% include "_why.html" with question="Why can I see this?" %}{% endblock %}
