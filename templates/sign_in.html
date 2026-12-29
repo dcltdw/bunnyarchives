@@ -18,4 +18,5 @@
     </p>
     <p><button type="submit">Sign in</button></p>
   </form>
+  {% if sign_up_open %}<p>New here? <a href="{% url 'sign_up' %}">Sign up</a></p>{% endif %}
 {% endblock %}

@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+
+{% block title %}Sign up – bunnyarchives{% endblock %}
+
+{% block content %}
+  <h1>Sign up</h1>
+  <p role="status">If this email is new here, your account is ready. Sign in to continue.</p>
+  <p><a href="{% url 'sign_in' %}">Go to sign-in</a></p>
+{% endblock %}

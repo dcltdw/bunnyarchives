@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+
+{% block title %}Sign up – bunnyarchives{% endblock %}
+
+{% block content %}
+  <h1>Sign up</h1>
+  {% for error in form.non_field_errors %}<p class="error" role="alert">{{ error }}</p>{% endfor %}
+  <form method="post" action="{% url 'sign_up' %}">
+    {% csrf_token %}
+    <div class="field">{{ form.name.as_field_group }}</div>
+    <div class="field">{{ form.email.as_field_group }}</div>
+    <div class="field">{{ form.password.as_field_group }}</div>
+    <p><button type="submit">Sign up</button></p>
+  </form>
+{% endblock %}

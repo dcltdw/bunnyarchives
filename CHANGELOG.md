@@ -57,9 +57,16 @@ starts a fresh one.
   Argon2id hashes. Five wrong tries stop that account from that internet address
   for 15 minutes, and the page answers the same way whether or not the email has
   an account. A sign-in lasts 28 days, and ends at once when the password changes
-  or the account is deleted. There is no sign-up page yet: developers make an
-  account with `manage.py dev_person`. A development database made before this
-  has to be deleted and made again.
+  or the account is deleted. Developers make an account with
+  `manage.py dev_person`. A development database made before this has to be
+  deleted and made again.
+- Signing up and changing a password. A new password needs at least 12
+  characters and may not be a common one. The sign-up page is closed for now.
+  When open, it answers the same way whether or not the email already has an
+  account, and does not sign anyone in. Changing a password takes the current
+  one, keeps you signed in where you are and signs you out everywhere else.
+  Someone with a temporary password has to choose their own, different one
+  before they can use any other page.
 - The site's pages may only send forms to the site itself.
 
 ### Changed

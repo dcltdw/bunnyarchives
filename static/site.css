@@ -42,6 +42,16 @@ input {
   width: 20rem;
 }
 
+.field {
+  margin-bottom: 1rem;
+}
+
+.errorlist {
+  border: 2px solid;
+  padding: 0.5rem 0.5rem 0.5rem 2rem;
+  font-weight: bold;
+}
+
 .error {
   border: 2px solid;
   padding: 0.5rem;

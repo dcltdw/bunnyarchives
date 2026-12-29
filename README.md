@@ -7,8 +7,8 @@ Repo created at: 2026-08-20T20:04:31Z
 
 ## Run it on your own computer
 
-So far there is only a front page and signing in. You need a Mac or Linux computer with Python 3.15,
-and these commands typed in a terminal, in this folder.
+So far there is only a front page, signing in and changing your password. You need a Mac or Linux
+computer with Python 3.15, and these commands typed in a terminal, in this folder.
 
 1. Install the packages it needs, kept apart from the rest of your computer:
 
@@ -48,13 +48,15 @@ it**, so keep a second copy of the key file somewhere safe, such as a password m
 
 ### An account to try it with
 
-There is no sign-up page yet. This makes an account and shows its password, once:
+The sign-up page is closed for now: campaigns can't open it yet. This makes an account and shows
+its password, once:
 
 ```sh
 BUNNY_DEBUG=1 python manage.py dev_person ada@example.org
 ```
 
-Five wrong passwords within 15 minutes lock that account for your address for a while.
+Five wrong passwords within 15 minutes lock that account for your address for a while. The current
+password you type when changing it counts too.
 
 **If you have a database from before accounts were added**, delete it and start again: stop
 the site, delete the `data` folder (or the folder `BUNNY_DATA_DIR` names), and run

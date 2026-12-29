@@ -10,6 +10,7 @@ from django.views.decorators.http import require_POST
 
 from people.models import MAX_EMAIL_LENGTH
 from people.sign_in import Busy, Locked, finish_sign_in, try_password
+from people.sign_up import sign_up_is_open
 
 NO_MATCH = "That email and password don't match."
 LOCKED = "Too many wrong tries. Wait 15 minutes, then try again."
@@ -36,7 +37,12 @@ def sign_in(request):
             error = NO_MATCH
     if len(email) > MAX_EMAIL_LENGTH:
         email = ""  # not sent back
-    context = {"email": email, "error": error, "next": next_address}
+    context = {
+        "email": email,
+        "error": error,
+        "next": next_address,
+        "sign_up_open": sign_up_is_open(),
+    }
     return render(request, "sign_in.html", context, status=status)
 
 
