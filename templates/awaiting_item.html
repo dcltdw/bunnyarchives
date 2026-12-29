@@ -5,7 +5,12 @@
 {% block content %}
   <h1>Edit awaiting merge</h1>
   <p>{{ kind|capfirst }}: {{ part }}, refused {{ item.created_at|date:"j F Y, H:i T" }}</p>
-  <p>None of this edit was applied, because someone else had changed something in it first.</p>
+  {% if theirs %}
+    <p>This is someone else's edit. You can see it because you are in root mode.</p>
+    <p>None of it was applied, because something in it had already been changed.</p>
+  {% else %}
+    <p>None of this edit was applied, because someone else had changed something in it first.</p>
+  {% endif %}
   {% if refused %}
     <p>What is stored now isn't shown. {{ refused.explanation }}</p>
   {% elif not stored %}
@@ -13,21 +18,27 @@
   {% endif %}
   {% if lines %}
     <table class="diff">
-      <caption>Each line says whether it is yours, current (stored now) or the same in both.</caption>
+      <caption>Each line says whether it is {% if theirs %}theirs (what they entered){% else %}yours{% endif %}, current (stored now) or the same in both.</caption>
       <thead><tr><th scope="col">Whose</th><th scope="col">Line</th></tr></thead>
       <tbody>
         {% for line in lines %}
-          <tr class="{{ line.kind }}"><th scope="row">{{ line.kind }}</th><td class="line">{{ line.text }}</td></tr>
+          <tr class="{{ line.kind }}"><th scope="row">{% if theirs and line.kind == "yours" %}theirs{% else %}{{ line.kind }}{% endif %}</th><td class="line">{{ line.text }}</td></tr>
         {% endfor %}
       </tbody>
     </table>
   {% else %}
-    <p>There is no text of yours to show: you left it empty, or it has since been removed.</p>
+    <p>There is no text of {% if theirs %}theirs to show: they{% else %}yours to show: you{% endif %} left it empty, or it has since been removed.</p>
   {% endif %}
-  {% if item.settled %}
+  {% if item.settled and theirs %}
+    <p>Its owner has dealt with this, or it was settled for them.</p>
+  {% elif item.settled %}
     <p>You have dealt with this.</p>
   {% else %}
-    <p>Copy anything you still want, then settle it. That takes it off your list.</p>
+    {% if theirs %}
+      <p>Settling it takes it off their list.</p>
+    {% else %}
+      <p>Copy anything you still want, then settle it. That takes it off your list.</p>
+    {% endif %}
     <form method="post" action="{% url 'settle_item' item.pk %}">
       {% csrf_token %}
       <p><button type="submit">Settle</button></p>

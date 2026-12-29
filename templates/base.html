@@ -3,11 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}bunnyarchives{% endblock %}</title>
+  <title>{% if request.viewer.root_mode %}[Root mode] {% endif %}{% block title %}bunnyarchives{% endblock %}</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="{% static 'site.css' %}">
 </head>
 <body>
+  {% if request.viewer.root_mode %}
+    <aside class="root-banner" aria-label="Root mode">
+      <p>Root mode is on. You can see and change everything, and what you do is logged.</p>
+      <form method="post" action="{% url 'leave_root_mode' %}">
+        {% csrf_token %}
+        <button type="submit">Leave root mode</button>
+      </form>
+    </aside>
+  {% endif %}
   <header>
     <a href="{% url 'home' %}">bunnyarchives</a>
     {% if user.is_authenticated %}
@@ -15,6 +24,12 @@
       {% if not request.code_due %}
         <a href="{% url 'awaiting_list' %}">My edits awaiting merge</a>
         <a href="{% url 'change_password' %}">Change password</a>
+        {% if request.viewer.root_mode or "RootLogReader" in request.viewer.active %}
+          <a href="{% url 'root_log' %}">Root log</a>
+        {% endif %}
+        {% if not request.viewer.root_mode and "root" in request.viewer.active %}
+          <a href="{% url 'root_mode' %}">Switch to root mode</a>
+        {% endif %}
       {% endif %}
       <form method="post" action="{% url 'sign_out' %}">
         {% csrf_token %}

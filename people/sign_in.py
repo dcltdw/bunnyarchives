@@ -16,7 +16,7 @@ from django.views.decorators.debug import sensitive_variables
 from core.grants import tags_of
 from core.save import Actor, Refusal, Update, save
 from core.tags import NEEDS_SECOND_STEP
-from people import failures
+from people import failures, root_mode
 from people.hashing import (
     Busy,  # noqa: F401  (part of this module's interface)
     hash_password,
@@ -24,6 +24,7 @@ from people.hashing import (
     turn,
 )
 from people.models import MAX_EMAIL_LENGTH, Person, new_stamp, tidy_email
+from people.sessions import still_stored
 
 # What a session holds about its sign-in, besides what Django puts there.
 _SIGNED_IN_AT = "signed_in_at"
@@ -143,6 +144,8 @@ def finish_sign_in(request, person: Person) -> None:
     then are their wrong tries forgotten: clearing them here would allow endless guesses
     at codes by signing in again.
     """
+    # Before login, which may empty the session. It belonged to the sign-in there was.
+    root_mode.end(request)
     login(request, person)
     # login keeps what the session holds when the same person signs in again.
     request.session.pop(_CODE_ENTERED, None)
@@ -155,11 +158,17 @@ def finish_sign_in(request, person: Person) -> None:
 
 
 def note_code_entered(request) -> None:
-    """Mark this sign-in as having entered a code, which finishes it."""
+    """Mark this sign-in as having entered a code, which finishes it.
+
+    Not if another request has ended it or moved it to a new key while the code was checked.
+    """
     person = request.user
-    request.session.cycle_key()  # it can now do more, so a copy of the old key must not
-    request.session[_CODE_ENTERED] = True
-    request.entered_code = True
+    with still_stored(request.session) as stored:
+        if stored:
+            request.session.pop(WAITING_SECRET, None)  # an app that was being set up is now
+            request.session.cycle_key()  # it can now do more, so a copy of the old key must not
+            request.session[_CODE_ENTERED] = True
+            request.entered_code = True
     failures.clear(person.email, visitor(request))
 
 

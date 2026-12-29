@@ -3,6 +3,7 @@
 from django.db import connection
 from django.urls import path
 
+from bunnyarchives.urls import urlpatterns as the_site
 from core.pages import public_page
 
 
@@ -13,4 +14,5 @@ def database(request):
     raise RuntimeError("the page broke after reading the database")
 
 
-urlpatterns = [path("database/", database)]
+# With the site's own, as the pages for what went wrong link to them.
+urlpatterns = [path("database/", database), *the_site]

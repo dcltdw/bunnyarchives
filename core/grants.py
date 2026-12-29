@@ -290,6 +290,28 @@ def root_holder_ids() -> frozenset[uuid.UUID]:
     return frozenset(holders)
 
 
+def root_standing(person_id) -> frozenset[str]:
+    """A name for each root grant in force for this person, new if it has ever stopped counting.
+
+    Root mode notes these as it starts, and goes on only while one of them is still here. So
+    taking root away ends it even if root is given back before their next page: that is
+    another grant. So does deleting and restoring the grant or the account, as the name holds
+    the last time each was.
+    """
+    _check_person_id(person_id)
+    grants = list(
+        Grant.objects.filter(
+            person_id=person_id, person__deleted=False, tag="root", removed_at=None
+        ).values_list("pk", flat=True)
+    )
+    marks = dict(
+        PartVersion.objects.filter(
+            record_kind__in=("grant", "person"), record_id__in=[*grants, person_id], part=""
+        ).values_list("record_id", "change_id")
+    )
+    return frozenset(f"{grant} {marks.get(grant)} {marks.get(person_id)}" for grant in grants)
+
+
 def root_limits() -> tuple[int, int]:
     """The fewest and the most people who may hold root (policy P14, from Task 13 on)."""
     return (2, 4)

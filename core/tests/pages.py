@@ -14,6 +14,8 @@ from django.views.decorators.cache import cache_page
 from bunnyarchives.urls import urlpatterns as ours
 from core.access import NeedsTags, declare
 from core.pages import Forbidden, page, require
+from core.save import Actor, Create, save
+from core.tests.models import Note
 
 declare("test_page.use", NeedsTags("CheckIn"), "use the test page")
 
@@ -91,6 +93,13 @@ def cached(request):
     return HttpResponse(SECRET)
 
 
+@page("test_page.use")
+def builds_its_own_actor(request):
+    """A page that forgot to save with request.viewer.actor()."""
+    save(Create(Note(title="made by a page")), by=Actor(request.viewer.person_id))
+    return HttpResponse()
+
+
 # What Django answers with a status of its own, raised before asking.
 EARLY = {
     "bad-request": BadRequest,
@@ -120,6 +129,7 @@ urlpatterns = [
     path("test/unmarked/", unmarked, name="unmarked"),
     path("test/tagged/", tagged, name="tagged"),
     path("test/never-asks/", never_asks, name="never_asks"),
+    path("test/own-actor/", builds_its_own_actor, name="own_actor"),
     path("test/busy/", never_asks_and_says_busy, name="busy"),
     path("test/carries-on/", carries_on, name="carries_on"),
     path("test/not-found/", not_found, name="not_found"),

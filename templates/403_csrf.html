@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+
+{% block title %}Not sent – bunnyarchives{% endblock %}
+
+{% block content %}
+  <h1>Not sent</h1>
+  <p>This form couldn't be checked, so nothing was done (CSRF check failed). Go back, load the page again and send it once more. Your browser has to accept cookies from this site.</p>
+{% endblock %}
+
+{# No permission was asked about, so there is nothing to explain. #}
+{% block why %}{% endblock %}

@@ -7,8 +7,9 @@ from django.views.decorators.debug import sensitive_post_parameters, sensitive_v
 
 from core.access import SignedIn, declare
 from core.pages import page
-from core.save import Actor, Refusal
+from core.save import Refusal
 from people.forms import ChangePasswordForm
+from people.sessions import still_stored
 from people.sign_in import Busy, Locked, set_password, try_password
 from people.views.sign_in import LOCKED
 
@@ -58,9 +59,14 @@ def _change(request, current_password, new_password) -> bool:
         # Checking it made the old hash again, which would end this sign-in even if nothing
         # else happens. Saved now, under the same cookie: Django doesn't save the session
         # when the answer is "busy".
-        request.session[HASH_SESSION_KEY] = person.get_session_auth_hash()
-        request.session.save()
+        with still_stored(request.session) as stored:
+            if stored:
+                request.session[HASH_SESSION_KEY] = person.get_session_auth_hash()
+                request.session.save()
     # Only if nobody has changed it since it was checked, such as by setting a temporary one.
-    set_password(person, new_password, by=Actor(person.pk), verified_hash=person.password)
-    update_session_auth_hash(request, person)  # the other sign-ins end, and this one stays
+    set_password(person, new_password, by=request.viewer.actor(), verified_hash=person.password)
+    with still_stored(request.session) as stored:
+        # Not one that was ended or moved on while the password was checked.
+        if stored:
+            update_session_auth_hash(request, person)  # the others end, and this one stays
     return True

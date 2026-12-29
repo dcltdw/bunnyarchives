@@ -6,6 +6,9 @@ who is still signed in, and inside what protects every response, so that refusal
 Some tags count only once a code from an authenticator app has been entered. Whatever checks
 the codes says so by setting `request.entered_code` to True before this runs. Without that,
 those tags don't count.
+
+Root mode is the same: whatever switches it says so by setting `request.root_mode` to True,
+and it is on only if a root tag counts too.
 """
 
 import logging
@@ -20,6 +23,7 @@ from django.utils.cache import add_never_cache_headers
 from core.access import Viewer
 from core.grants import tags_of
 from core.pages import Forbidden, mark_of
+from core.root_log import root_request
 from core.tags import NEEDS_SECOND_STEP
 
 # Django's own logger for requests, whose errors are printed even with debugging off.
@@ -39,7 +43,9 @@ class Permissions:
         request.must_ask = False
         request.page_broke = False
         request.public_why = None
-        response = self.get_response(request)
+        viewer = request.viewer
+        with root_request(viewer.person_id if viewer.root_mode else None):
+            response = self.get_response(request)
         if getattr(response, "is_refusal", False):
             return response
         if refused := next((each for each in request.decisions if not each.allowed), None):
@@ -83,7 +89,9 @@ def _viewer(request) -> Viewer:
         return Viewer(None, frozenset(), frozenset())
     held = tags_of(user.pk)
     entered = getattr(request, "entered_code", False) is True
-    return Viewer(user.pk, held, held if entered else held - NEEDS_SECOND_STEP)
+    active = held if entered else held - NEEDS_SECOND_STEP
+    root_mode = getattr(request, "root_mode", False) is True and "root" in active
+    return Viewer(user.pk, held, active, root_mode)
 
 
 def _refuse(request, decision):

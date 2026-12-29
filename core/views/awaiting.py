@@ -30,8 +30,11 @@ def awaiting_item(request, item_id):
     refused = _refused_reading(request.viewer, item, record)
     lines = diff(item, current=None if refused else record)
     kind, part = _names(item)
+    # Only root mode gets to see another person's, which the page mustn't call "yours".
+    theirs = item.owner_id != request.viewer.person_id
     context = {
         "item": item,
+        "theirs": theirs,
         "kind": kind,
         "part": part,
         "lines": lines,

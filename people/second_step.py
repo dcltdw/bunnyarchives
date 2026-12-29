@@ -325,7 +325,6 @@ def confirm_setup(request, code: str) -> bool:
         return False
     if not _counted(request, lambda: _save_if_right(request, secret, code)):
         return False
-    del request.session[WAITING_SECRET]
     note_code_entered(request)
     return True
 
@@ -349,7 +348,7 @@ def _save_if_right(request, secret: str, code: str) -> bool:
         if not _use_up(person.pk, _matching_steps(secret, code)):
             return False
         app = Authenticator(person=person, secret=_encrypt(secret), confirmed_at=timezone.now())
-        save(Create(app), by=Actor(person.pk))
+        save(Create(app), by=request.viewer.actor())
     return True
 
 

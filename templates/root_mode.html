@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+
+{% block title %}Switch to root mode – bunnyarchives{% endblock %}
+
+{% block content %}
+  <h1>Switch to root mode</h1>
+  <p>In root mode you can see and change everything. What you do is written to the root log, which nobody can change or delete.</p>
+  <p>It lasts until you leave it or sign out, or until an hour passes without your doing anything.</p>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="{% url 'root_mode' %}">
+    {% csrf_token %}
+    {# So a password manager knows whose password this is. It is not sent. #}
+    <input type="email" value="{{ user.email }}" autocomplete="username" readonly hidden>
+    <p>
+      <label for="password">Your password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+    </p>
+    <p><button type="submit">Switch to root mode</button></p>
+  </form>
+{% endblock %}
