@@ -34,7 +34,7 @@ and these commands typed in a terminal, in this folder.
    ```sh
    python manage.py migrate
    python manage.py start_setup
-   BUNNY_DEBUG=1 uvicorn --no-proxy-headers bunnyarchives.asgi:application
+   BUNNY_DEBUG=1 python -m uvicorn --no-proxy-headers bunnyarchives.asgi:application
    ```
 
    Open <http://127.0.0.1:8000/setup/> and type the code (see **Set up a new site**, below).
@@ -304,7 +304,7 @@ These are environment variables, set with `export` like the one above.
 | `BUNNY_KEYS_FILE` | Where the key file is | The database can't be opened |
 | `BUNNY_DATA_DIR` | The folder for the database | `data` in this folder |
 | `BUNNY_HOSTS` | Web addresses the site answers to, separated by commas | Only this computer |
-| `BUNNY_DEBUG` | `1` shows detailed error pages and allows sign-in cookies over plain `http`. **Only while developing** | Off |
+| `BUNNY_DEBUG` | `1` shows detailed error pages and allows sign-in cookies over plain `http`. **Only while developing**: with it on, the site won't start if `BUNNY_HOSTS` has a public web address | Off |
 | `BUNNY_MODE` | How the program runs. Only `site` exists so far | `site` |
 | `BUNNY_SETUP_FILE` | Answers for the setup wizard, written in advance | The wizard's boxes start empty or with the usual values |
 

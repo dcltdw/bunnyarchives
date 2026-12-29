@@ -1,4 +1,7 @@
-"""The program as uvicorn runs it: uvicorn bunnyarchives.asgi:application"""
+"""The program as uvicorn runs it:
+
+python -m uvicorn --no-proxy-headers bunnyarchives.asgi:application
+"""
 
 import os
 

@@ -189,6 +189,9 @@ starts a fresh one.
   written in advance in a file named by `BUNNY_SETUP_FILE` (`docs/setup-file.example.toml`). An
   existing development database is closed after `manage.py migrate` until it is set up; the README
   says how.
+- The program refuses to start with `BUNNY_DEBUG` on if `BUNNY_HOSTS` has a public web address.
+  This computer, addresses on your own network, names ending `.local` or `.localhost` and a
+  one-word machine name are still allowed.
 
 - The warning about access now says when someone who would gain root, `TagAdmin` or
   `MedicalReader` has no authenticator app, as whoever knows that account's password could set
@@ -207,6 +210,8 @@ starts a fresh one.
   given meanwhile couldn't be taken away, and deleting such an account silently did nothing. The
   change is dated just after what it replaces, so the history can show a date later than the real
   one. Changes that carry their own time, as a laptop's will, follow the old rules.
+- The README starts the site with `python -m uvicorn`, as a plain `uvicorn` can run another
+  Python's copy, which doesn't have the site's packages.
 
 ### Changed
 

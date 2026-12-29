@@ -6,7 +6,8 @@ BUNNY_MODE       how the program runs. Only "site" so far, which is also the def
 BUNNY_KEYS_FILE  the key file (see bunnyarchives/keys.py).
 BUNNY_DATA_DIR   the folder for the database. Default: data/ in this folder.
 BUNNY_HOSTS      web addresses the site answers to, separated by commas. Default: this computer.
-BUNNY_DEBUG      "1" or "on" while developing. Never on a real site.
+BUNNY_DEBUG      "1" or "on" while developing. Never on a real site: it won't start with
+                 a public web address in BUNNY_HOSTS (see bunnyarchives/hosts.py).
 BUNNY_SETUP_FILE answers for the setup wizard, written in advance (see first_run). Optional.
 """
 
@@ -20,6 +21,7 @@ from django.utils.csp import CSP
 from django.utils.functional import SimpleLazyObject
 from django.utils.log import DEFAULT_LOGGING
 
+from bunnyarchives.hosts import is_local
 from bunnyarchives.keys import get_key
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -36,6 +38,13 @@ DEBUG = _SWITCH[_debug]
 
 _hosts = os.environ.get("BUNNY_HOSTS") or "localhost,127.0.0.1,[::1]"
 ALLOWED_HOSTS = [host.strip() for host in _hosts.split(",") if host.strip()]
+if DEBUG and (_public := [host for host in ALLOWED_HOSTS if not is_local(host)]):
+    raise ImproperlyConfigured(
+        f"BUNNY_DEBUG is on, but BUNNY_HOSTS has a public web address: "
+        f"{', '.join(map(repr, _public))}. Debugging shows the program's insides to whoever "
+        "visits, so it is only for this computer and your own network. Turn BUNNY_DEBUG off, "
+        "or take that address out of BUNNY_HOSTS."
+    )
 
 # Lazy, so that loading the settings doesn't read the key file.
 SECRET_KEY = SimpleLazyObject(lambda: get_key("django-secret"))
