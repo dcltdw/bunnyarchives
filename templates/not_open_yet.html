@@ -1,10 +1,22 @@
 {% extends "base.html" %}
 
-{% block title %}Not open yet – {{ site_name }}{% endblock %}
+{% block title %}{% if user.is_authenticated %}You are signed in{% else %}Not open yet{% endif %} – {{ site_name }}{% endblock %}
 
 {% block content %}
-  <h1>Not open yet</h1>
-  <p>This site is still being set up, so this page is closed until that is finished.</p>
+  {% if user.is_authenticated %}
+    {# Where a sign-in, a new app or root mode leads, so it mustn't look as if that failed. #}
+    <h1>You are signed in</h1>
+    <p>Nothing has gone wrong. This page stays closed until the site has been set up.</p>
+    {% if setup_banner.missing %}
+      <p>Still needed before it opens:</p>
+      <ul>{% for each in setup_banner.missing %}<li>{{ each }}</li>{% endfor %}</ul>
+    {% elif setup_banner %}
+      <p>Everything needed is in place. Run <code>python manage.py start_setup</code> on the server to open it.</p>
+    {% endif %}
+  {% else %}
+    <h1>Not open yet</h1>
+    <p>This site is still being set up, so this page is closed until that is finished.</p>
+  {% endif %}
 {% endblock %}
 
 {# No permission was asked about, so there is nothing to explain. #}

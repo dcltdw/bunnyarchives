@@ -1,4 +1,7 @@
-"""What every page shows while the site is locked: that it isn't open, and what it needs."""
+"""What every page shows while the site is locked: that it isn't open, and what it needs.
+
+And that a page is no part of the wizard, unless its view says it is.
+"""
 
 from django.db import DatabaseError
 from django.utils.functional import SimpleLazyObject
@@ -17,4 +20,7 @@ def _banner() -> dict | None:
 
 
 def banner(request) -> dict:
-    return {"setup_banner": SimpleLazyObject(_banner)}
+    # in_wizard is here so that base.html always finds it: the wizard's own views say True.
+    # A variable a template can't find is logged, at DEBUG, with everything it had to draw
+    # with, which can include a temporary password.
+    return {"setup_banner": SimpleLazyObject(_banner), "in_wizard": False}

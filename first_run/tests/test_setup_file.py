@@ -76,6 +76,10 @@ BAD = {
         f'[[root-holder]]\nname = "P{n}"\nemail = "p{n}@example.org"\n' for n in range(3)
     ): "root-holder",
     "this is not TOML": "TOML",
+    "root-max = 1000000": "root-max can be 999999 at the most",
+    "root-min = 1000000\nroot-max = 1000001": "root-min can be 999999 at the most",
+    "root-max = " + "9" * 5000: "can't be read",
+    "x = " + "[" * 100_000 + "]" * 100_000: "too deep",
 }
 
 
@@ -87,6 +91,13 @@ class BadFileTests(NewSiteTestCase):
                 with self.assertRaisesMessage(CommandError, reason):
                     call_command("start_setup", stdout=StringIO())
         self.assertEqual(SetupState.all_objects.count(), 0)  # no code was made
+
+    def test_a_name_in_the_file_is_never_printed_raw(self):
+        self.setup_file('"\\u001b[2Jwiped" = 1')
+        with self.assertRaises(CommandError) as raised:
+            call_command("start_setup", stdout=StringIO())
+        self.assertNotIn("\x1b", str(raised.exception))
+        self.assertIn("wiped", str(raised.exception))
 
     def test_a_file_that_isnt_there_is_refused(self):
         with override_settings(SETUP_FILE="/nowhere/setup.toml"):
@@ -126,6 +137,12 @@ class GoodFileTests(NewSiteTestCase):
         self.assertIsNone(policies.get("rulebook-edition"))
         self.assertEqual(policies.get("required-waivers"), [])
         self.assertFalse(Person.all_objects.exists())
+
+    def test_the_largest_number_it_takes_the_wizard_takes_too(self):
+        self.setup_file("root-max = 999999")
+        self.wizard()
+        response = self.client.post(LIMITS, {"min": "2", "max": "999999"})
+        self.assertRedirects(response, EDITION, fetch_redirect_response=False)
 
     def test_it_offers_the_next_waiver_and_root_holder_it_names(self):
         self.setup_file(GOOD)

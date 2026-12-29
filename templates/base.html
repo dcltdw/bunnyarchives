@@ -70,6 +70,13 @@
   </header>
   <main>
     {% block content %}{% endblock %}
+    {% if in_wizard %}
+      <form method="post" action="{% url 'setup_close' %}" class="close-wizard">
+        {% csrf_token %}
+        <p>Finished here, or leaving this computer? Closing the wizard ends this browser's access to it. What you have saved stays.</p>
+        <p><button type="submit">Close the wizard</button></p>
+      </form>
+    {% endif %}
   </main>
   <footer>
     {% block why %}{% include "_why.html" with question="Why can I see this?" %}{% endblock %}

@@ -2,7 +2,8 @@
 
 Nobody need be signed in: the code from the server is what lets a browser in, and what the
 wizard saves is in the program's own name. So every page after the code's is made with
-`_wizard_page`, and everything one writes is written under first_run.setup.wizard_write.
+`_wizard_page`, and everything one writes is written through first_run.setup, which asks again
+who is writing with the database locked. Closing the wizard writes nothing but the session.
 
 Each page shows what is stored, so the wizard can be left and taken up again, and sending a
 page a second time makes nothing twice. Once setup is finished there is no wizard: every one
@@ -71,7 +72,8 @@ def _wizard_page(view):
         try:
             setup_file = load_setup_file()
         except BadSetupFile as problem:
-            return render(request, "setup_bad_file.html", {"reason": str(problem)})
+            context = {"reason": str(problem), "in_wizard": True}
+            return render(request, "setup_bad_file.html", context)
         try:
             return view(request, setup_file, *args, **kwargs)
         except setup.NotLetIn:  # it was so when the page was asked for, and no longer is
@@ -90,7 +92,7 @@ def _next(request, name):
 
 
 def _step(request, template, step, context, status=200):
-    context = context | {"steps": STEPS, "step": step}
+    context = context | {"steps": STEPS, "step": step, "in_wizard": True}
     return render(request, template, context, status=status)
 
 
@@ -102,6 +104,8 @@ def code(request):
     """Where the code is typed. It is never taken from an address, and never sent back."""
     if not setup.is_locked():
         raise Http404
+    if setup.is_let_in(request):  # also when the right code is sent twice
+        return redirect("setup_site")
     error = ""
     if request.method == "POST":
         typed = request.POST.get("code", "")
@@ -115,13 +119,21 @@ def code(request):
                 error = NOT_THE_CODE
             except setup.NoCode:
                 error = NO_CODE
-            except Refusal as refusal:  # the clock
-                error = str(refusal)
             except setup.Finished:
                 raise Http404 from None
-    elif setup.is_let_in(request):
-        return redirect("setup_site")
     return render(request, "setup_code.html", {"error": error})
+
+
+@never_cache
+@public_page(WHY, during_setup=True)
+def close(request):
+    """Ends this browser's time in the wizard. It needs no code: it only lets go."""
+    if not setup.is_locked():
+        raise Http404
+    if request.method != "POST":  # a link changes nothing
+        return redirect("setup")
+    setup.leave(request)
+    return render(request, "setup_closed.html")
 
 
 def _version(version) -> str:
@@ -201,14 +213,6 @@ def limits(request, setup_file):
                     if seen["seen"] != _version(version):
                         raise Refusal(CHANGED_SINCE)
                     policies.change("root-holders", value, by=SYSTEM)
-                    # core asks this only of a site that is set up, as a minimum above the
-                    # holders there are is how a new one starts. A maximum below them isn't.
-                    holders = len(root_holder_ids())
-                    if holders > value["max"]:
-                        raise Refusal(
-                            f"{holders} people hold root now, more than that maximum. Choose "
-                            "a higher one."
-                        )
         except Refusal as refusal:
             errors = [str(refusal)]
             if str(refusal) == CHANGED_SINCE:
@@ -320,15 +324,23 @@ def _holders() -> list[dict]:
 def _holders_page(request, setup_file, form=None, error="", status=200):
     holders = _holders()
     offered = None
+    # Each account's address, and whether the account is deleted.
+    taken = dict(Person.all_objects.values_list("email", "deleted"))
     if form is None:
-        taken = set(Person.all_objects.values_list("email", flat=True))
         offered = next(
             (each for each in setup_file.root_holders if each["email"] not in taken), None
         )
         form = AccountForm(initial=offered)
     _, most = root_limits()
+    holding = {each["email"] for each in holders}
     context = {
         "holders": holders,
+        # Named in the file, but the wizard can't add them: it would else pass over them.
+        "cannot_add": [
+            each | {"deleted": taken[each["email"]]}
+            for each in setup_file.root_holders
+            if each["email"] in taken and each["email"] not in holding
+        ],
         "form": form,
         "from_file": offered is not None,
         "may_add": len(holders) < most,

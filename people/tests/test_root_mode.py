@@ -546,6 +546,7 @@ class LookTests(RootModeTestCase):
             "setup_root_holders",
             "setup_temporary_password",
             "setup_done",
+            "setup_close",
         }
 
         client = self.signed_in()

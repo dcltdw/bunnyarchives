@@ -42,6 +42,21 @@ class StartSetupTests(NewSiteTestCase):
         self.assertFalse(Person.all_objects.exists())
         self.assertRedirects(self.enter(new), SITE, fetch_redirect_response=False)
 
+    def test_a_bad_file_still_shuts_out_whoever_was_let_in(self):
+        inside = self.wizard(Client())
+        self.setup_file("root-min = 1")
+        with self.assertRaisesMessage(CommandError, "earlier one has stopped working"):
+            call_command("start_setup", stdout=StringIO())
+        self.assertRedirects(inside.get(SITE), "/setup/", fetch_redirect_response=False)
+
+    def test_a_bad_file_still_stops_a_code_that_has_not_been_used(self):
+        code = self.start_setup()
+        self.setup_file("root-min = 1")
+        with self.assertRaises(CommandError):
+            call_command("start_setup", stdout=StringIO())
+        self.setup_file("root-min = 2")
+        self.assertContains(self.enter(code), "no code that works now")
+
     def test_on_a_site_that_is_set_up_it_refuses(self):
         self.root_holder(ADA)
         self.root_holder(BEA)
@@ -72,7 +87,6 @@ class StartSetupTests(NewSiteTestCase):
 
     def test_it_opens_a_site_that_has_all_it_needs_already(self):
         # As a development database might, with everything given from the shell.
-        from core.testing import unwatched
         from first_run import setup
 
         setup_finishes = setup.finish_if_ready

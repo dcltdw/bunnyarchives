@@ -21,7 +21,7 @@
       {% endfor %}
     </ul>
     <p>Each of them now opens <a href="{% url 'sign_in' %}">Sign in</a>, on their own computer or in turn on this one, signs in with their temporary password, chooses their own, and sets up an authenticator app.</p>
-    <p>Signing out on the computer you are using now closes the wizard on it. To open it again, run <code>python manage.py start_setup</code> on the server.</p>
+    <p>If they use this computer, signing out afterwards closes the wizard on it too.</p>
   {% else %}
     <p>Nobody yet. <a href="{% url 'setup_root_holders' %}">Add the root holders</a>.</p>
   {% endif %}

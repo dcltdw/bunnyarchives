@@ -26,6 +26,9 @@
   {% else %}
     <p>Nobody yet.</p>
   {% endif %}
+  {% for each in cannot_add %}
+    <p class="error">The setup file names {{ each.name }} (<bdi>{{ each.email }}</bdi>), but that address {% if each.deleted %}belongs to a deleted account, so the wizard can't add them. Use another email address.{% else %}already has an account that doesn't hold root, and the wizard gives root only to accounts it makes. Use another email address, or have someone who holds root give it to that account in root mode.{% endif %}</p>
+  {% endfor %}
   {% if may_add %}
     <h2>Add a root holder</h2>
     {% for message in form.non_field_errors %}<p class="error" role="alert">{{ message }}</p>{% endfor %}

@@ -181,18 +181,21 @@ def _limits_before(ops):
 
 @after_save("policy_value", before=_limits_before)
 def _check_new_limits(ops, by, stood):
-    """New root limits (P14) have to suit who holds root now, once setup is finished.
+    """New root limits (P14) have to suit who holds root now.
+
+    Only the minimum waits until setup is finished: a new site starts with nobody, so it may
+    well be above the holders there are.
 
     It is checked here, inside the save's transaction, so that root can't be given or taken
     away between the look and the change. core.policies has checked the limits themselves
     by now, as its check was registered first.
     """
     fewest, most = root_limits()
-    if (fewest, most) == stood or not policies.setup_is_finished():
+    if (fewest, most) == stood:
         return
     holders = len(root_holder_ids())
     now = f"{holders} {'person holds' if holders == 1 else 'people hold'} root now"
-    if holders < fewest:
+    if holders < fewest and policies.setup_is_finished():
         raise Refusal(f"{now}, fewer than that minimum. Give root to more people first.")
     if holders > most:
         raise Refusal(f"{now}, more than that maximum. Take it away from someone first.")

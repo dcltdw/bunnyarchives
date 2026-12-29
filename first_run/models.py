@@ -27,6 +27,8 @@ class SetupState(Record):
         "finished_at": Part(PartKind.STATE),
     }
     always_logged = True
+    # Only this server writes it, and setup must not be stuck behind a clock that was wrong.
+    last_save_wins = True
 
 
 class WrongSetupCode(models.Model):

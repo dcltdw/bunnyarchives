@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+
+{% block title %}The wizard is closed – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>The wizard is closed</h1>
+  <p class="saved" role="status">The wizard is now closed on this browser. What you saved stays.</p>
+  <p>To open it again, here or elsewhere, run <code>python manage.py start_setup</code> on the server for a new code.</p>
+{% endblock %}
+
+{# No permission was asked about, so there is nothing to explain. #}
+{% block why %}{% endblock %}

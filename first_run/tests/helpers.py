@@ -3,12 +3,14 @@
 import re
 import tempfile
 import uuid
+from contextlib import contextmanager
 from io import StringIO
 from pathlib import Path
 
 import pyotp
 from django.contrib.auth.hashers import make_password
 from django.core.management import call_command
+from django.db import transaction
 from django.test import Client, override_settings
 from django.utils import timezone
 
@@ -23,6 +25,7 @@ PASSWORD = "a long passphrase of my own"
 
 SITE, LIMITS, EDITION = "/setup/site/", "/setup/root-limits/", "/setup/rulebook/"
 WAIVERS, HOLDERS, DONE = "/setup/waivers/", "/setup/root-holders/", "/setup/done/"
+CLOSE = "/setup/close/"
 # Every page of the wizard after the one that takes the code.
 STEPS = (SITE, LIMITS, EDITION, WAIVERS, HOLDERS, DONE)
 
@@ -37,6 +40,16 @@ def reissue(person) -> str:
 def code_in(text: str) -> str | None:
     found = _CODE.search(text)
     return found and found[0]
+
+
+@contextmanager
+def undone_afterwards():
+    """A part of a test whose changes don't stay, as a lifted lock can't be put back."""
+    savepoint = transaction.savepoint()
+    try:
+        yield
+    finally:
+        transaction.savepoint_rollback(savepoint)
 
 
 def shown_password(response) -> str | None:

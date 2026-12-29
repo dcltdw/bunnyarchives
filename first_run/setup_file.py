@@ -20,6 +20,7 @@ from people.forms import AccountForm
 
 _TEXTS = ("site-name", "time-zone", "rulebook-edition")
 _NUMBERS = ("root-min", "root-max")
+_LARGEST = 999_999  # as many digits as the wizard's own boxes take
 _TABLES = {"waiver": ("name", "version"), "root-holder": ("name", "email")}
 
 
@@ -54,19 +55,31 @@ def load_setup_file() -> SetupFile:
         raise BadSetupFile("The setup file is not UTF-8 text.") from None
     except tomllib.TOMLDecodeError as error:
         raise BadSetupFile(f"The setup file is not valid TOML: {error}.") from None
+    except ValueError:  # as Python raises for a number of thousands of digits
+        raise BadSetupFile(
+            "The setup file has a value that can't be read, such as a number far too long."
+        ) from None
+    except RecursionError:
+        raise BadSetupFile(
+            "The setup file has brackets inside brackets too deep to be read."
+        ) from None
     return _checked(data)
 
 
 def _checked(data: dict) -> SetupFile:
     known = {*_TEXTS, *_NUMBERS, *_TABLES}
     if unknown := sorted(set(data) - known):
-        raise BadSetupFile(f"The setup file has no setting called {', '.join(unknown)}.")
+        # ascii(), as a name may hold anything, such as what would clear the terminal.
+        names = ", ".join(ascii(name[:40]) for name in unknown[:5])
+        raise BadSetupFile(f"The setup file has no setting called {names}.")
     for name in _TEXTS:
         if name in data and not isinstance(data[name], str):
             raise BadSetupFile(f"{name} has to be text, in quotes.")
     for name in _NUMBERS:
         if name in data and type(data[name]) is not int:  # not isinstance: True is an int
             raise BadSetupFile(f"{name} has to be a whole number, without quotes.")
+        if data.get(name, 0) > _LARGEST:
+            raise BadSetupFile(f"{name} can be {_LARGEST} at the most.")
     if "site-name" in data:
         _rule("site-name", ops.SETTINGS["site-name"].check, data["site-name"])
     if "time-zone" in data:

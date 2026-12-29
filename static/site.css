@@ -51,6 +51,12 @@ header > :nth-child(2) {
   overflow-wrap: anywhere;
 }
 
+/* Set apart from the step's own form, which is what Enter and Tab should reach first. */
+.close-wizard {
+  margin-top: 2rem;
+  border-top: 1px solid;
+}
+
 /* The wizard's steps. The one being shown is marked by more than colour. */
 .steps a[aria-current="step"] {
   font-weight: bold;

@@ -15,6 +15,8 @@ from people.sign_up import Closed, sign_up
 
 BANNER = "This site isn't open yet."
 CLOSED = "<h1>Not open yet</h1>"
+# What someone who has signed in gets instead, so that it doesn't look as if that failed.
+SIGNED_IN = "<h1>You are signed in</h1>"
 
 # Adding one opens it on a site that nobody has finished setting up, so it is a decision, and
 # is written down here as well.
@@ -27,6 +29,7 @@ OPEN_DURING_SETUP = {
     "setup_root_holders",
     "setup_temporary_password",
     "setup_done",
+    "setup_close",
     "sign_in",
     "sign_out",
     "change_password",
@@ -76,8 +79,8 @@ class MarkTests(NewSiteTestCase):
 
 
 class ClosedTests(NewSiteTestCase):
-    def assert_not_open(self, response):
-        self.assertContains(response, CLOSED, status_code=403)
+    def assert_not_open(self, response, closed=CLOSED):
+        self.assertContains(response, closed, status_code=403)
         self.assertContains(response, BANNER, status_code=403)
         self.assertIn("no-store", response["Cache-Control"])
 
@@ -94,7 +97,7 @@ class ClosedTests(NewSiteTestCase):
         client = self.signed_in()
         for address in ("/", "/sign-up/", "/root-log/", "/awaiting-merge/"):
             with self.subTest("signed in", address=address):
-                self.assert_not_open(client.get(address))
+                self.assert_not_open(client.get(address), SIGNED_IN)
         with self.subTest("a page marked for setup"):
             self.assertEqual(self.client.get("/sign-in/").status_code, 200)
 
@@ -104,7 +107,7 @@ class ClosedTests(NewSiteTestCase):
         client = self.signed_in()
         for address in ("/test/unmarked/", "/test/tagged/", "/test/never-asks/"):
             with self.subTest(address):
-                self.assert_not_open(client.get(address))
+                self.assert_not_open(client.get(address), SIGNED_IN)
                 response = client.post(address)
                 self.assertEqual(response.status_code, 403)
                 self.assertNotIn(pages.SECRET.encode(), response.content)
@@ -143,6 +146,24 @@ class ClosedTests(NewSiteTestCase):
                 self.assertIn("rulebook edition", content)
                 self.assertIn("(0 so far)", content)
                 self.assertIn('href="/setup/"', content)
+
+    def test_a_new_root_holder_isnt_left_thinking_something_failed(self):
+        self.wizard()
+        temporary = self.add_holder("Ada", ADA)
+        self.add_holder("Bea Example", BEA)
+        client = self.sets_up_app(ADA, temporary)
+        for what, switch in (("after setting up the app", False), ("in root mode", True)):
+            with self.subTest(what):
+                if switch:
+                    response = client.post("/root-mode/", {"password": PASSWORD}, follow=True)
+                else:
+                    response = client.get("/")
+                content = response.content.decode().split("<main>")[1]
+                self.assertEqual(response.status_code, 403)
+                self.assertIn("signed in", content)
+                self.assertIn("(1 so far)", content)
+                self.assertNotIn(BEA, response.content.decode())
+                self.assertNotIn("Bea Example", response.content.decode())
 
     def test_the_header_offers_no_closed_page_during_setup(self):
         client = self.signed_in()

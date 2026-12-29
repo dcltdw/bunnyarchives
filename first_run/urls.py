@@ -15,4 +15,5 @@ urlpatterns = [
         name="setup_temporary_password",
     ),
     path("setup/done/", views.done, name="setup_done"),
+    path("setup/close/", views.close, name="setup_close"),
 ]

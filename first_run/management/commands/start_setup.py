@@ -5,8 +5,7 @@ from django.core.management import BaseCommand, CommandError
 from django.urls import reverse
 from django.views.decorators.debug import sensitive_variables
 
-from core.save import Refusal
-from first_run.setup import Finished, finish_if_ready, new_code
+from first_run.setup import Finished, end_code, finish_if_ready, new_code
 from first_run.setup_file import BadSetupFile, load_setup_file
 
 _DONE = "This site has already been set up, so there is no wizard and no code."
@@ -23,11 +22,16 @@ class Command(BaseCommand):
         # Before the file: on a site that is set up, the file is not read at all.
         if finish_if_ready():
             raise CommandError(_DONE)
+        # Before the file again, so that running this shuts out whoever was let in earlier
+        # even if no new code can be made.
+        end_code()
         try:
             load_setup_file()  # so that a mistake in it is found now, not part way through
             code, expires = new_code()
-        except (BadSetupFile, Refusal) as problem:
-            raise CommandError(str(problem)) from None
+        except BadSetupFile as problem:
+            raise CommandError(
+                f"{problem} No new code was made, and any earlier one has stopped working."
+            ) from None
         except Finished:
             raise CommandError(_DONE) from None
         self.stdout.write(f"Setup code (shown only now): {code}")

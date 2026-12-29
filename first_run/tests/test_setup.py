@@ -8,6 +8,7 @@ from django.db import connection
 from django.test import Client
 from django.utils import timezone
 
+from core import policies
 from core.grants import give, take_away
 from core.models import Change, Grant
 from core.policies import change, setup_is_finished
@@ -17,9 +18,18 @@ from core.testing import BunnyTransactionTestCase
 from first_run import setup
 from first_run.models import SetupState, WrongSetupCode
 from first_run.setup import finish_if_ready, is_locked, missing
-from first_run.tests.helpers import ADA, BEA, CAT, SITE, NewSiteTestCase, code_in
+from first_run.tests.helpers import (
+    ADA,
+    BEA,
+    CAT,
+    SITE,
+    NewSiteTestCase,
+    code_in,
+    undone_afterwards,
+)
 from people import second_step
 from people.models import Authenticator
+from people.temporary import set_temporary_password
 from people.tests.helpers import at
 
 
@@ -99,6 +109,15 @@ class LockTests(NewSiteTestCase):
         self.assertIn("At least 3 people", " ".join(missing()))
         self.root_holder(CAT)
         self.assertFalse(is_locked())
+
+    def test_it_cant_open_with_more_holders_than_the_maximum(self):
+        ada, bea = self.root_holder(ADA), self.root_holder(BEA)
+        self.root_holder(CAT)
+        self.set_edition()
+        for by in (Actor(ada.pk, root_mode=True), SYSTEM):
+            with self.subTest(by), self.assertRaisesMessage(Refusal, "3 people hold root"):
+                change("root-holders", {"min": 2, "max": 2}, by=by)
+        self.assertEqual(policies.get("root-holders"), {"min": 2, "max": 4})
 
     def test_lowering_the_minimum_to_what_there_is_lifts_it(self):
         change("root-holders", {"min": 3, "max": 4}, by=SYSTEM)
@@ -280,6 +299,52 @@ class CodeTests(NewSiteTestCase):
         before = session.session_key
         self.wizard()
         self.assertNotEqual(self.client.session.session_key, before)
+
+
+class ClockPutRightTests(NewSiteTestCase):
+    """The clock was ahead when start_setup ran, and has since been corrected."""
+
+    AHEAD = (datetime.timedelta(minutes=10), datetime.timedelta(days=30))
+
+    def while_ahead(self, ahead):
+        return at(timezone.now() + ahead)
+
+    def test_the_site_still_opens_once_it_has_what_it_needs(self):
+        for ahead in self.AHEAD:
+            with self.subTest(ahead=ahead), undone_afterwards():
+                with self.while_ahead(ahead):
+                    self.wizard(Client())
+                self.add_waiver()
+                self.set_edition()
+                self.root_holder(ADA)
+                self.root_holder(BEA)
+                self.assertFalse(is_locked(), missing())
+
+    def test_start_setup_gives_a_code_that_works(self):
+        for ahead in self.AHEAD:
+            with self.subTest(ahead=ahead), undone_afterwards():
+                with self.while_ahead(ahead):
+                    self.start_setup()
+                client = self.wizard(Client())
+                self.assertEqual(client.get(SITE).status_code, 200)
+
+    def test_a_browser_let_in_meanwhile_can_get_back_in(self):
+        for ahead in self.AHEAD:
+            with self.subTest(ahead=ahead), undone_afterwards():
+                client = Client()
+                with self.while_ahead(ahead):
+                    self.wizard(client)
+                    client.post(SITE, {"site_name": "Stoneharbor", "time_zone": "UTC"})
+                # A code never lasts longer than it was made for, whatever the clock does.
+                self.assertRedirects(client.get(SITE), "/setup/", fetch_redirect_response=False)
+                self.wizard(client)  # but a new one is to be had at once
+                self.assertContains(client.get(SITE), 'value="Stoneharbor"')
+
+    def test_only_the_record_of_setup_is_dealt_with_this_way(self):
+        with self.while_ahead(datetime.timedelta(days=30)):
+            ada = self.root_holder(ADA, app=False)
+        with self.assertRaisesMessage(Refusal, "later change"):
+            set_temporary_password(ada, SYSTEM)
 
 
 class AtTheSameMomentTests(BunnyTransactionTestCase):

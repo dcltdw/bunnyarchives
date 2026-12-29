@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from unittest import mock
 
 from django.core.signals import got_request_exception
+from django.db import connection
 from django.test import Client, override_settings
 from django.urls import get_resolver
 from django.utils import timezone
@@ -14,7 +15,7 @@ from django.views.debug import ExceptionReporter
 
 from core import ops, policies
 from core.models import Change, Role
-from core.save import SYSTEM, Refusal
+from core.save import SYSTEM, Delete, Refusal, save
 from core.tests.test_pages import every_route
 from first_run import views
 from first_run.models import SetupState
@@ -23,6 +24,7 @@ from first_run.tests.helpers import (
     ADA,
     BEA,
     CAT,
+    CLOSE,
     DONE,
     EDITION,
     HOLDERS,
@@ -34,11 +36,11 @@ from first_run.tests.helpers import (
     NewSiteTestCase,
     reissue,
     shown_password,
+    undone_afterwards,
 )
-from people import temporary
+from people import sign_in, temporary
 from people.models import Authenticator, Person
-from people.sign_in import set_password
-from people.tests.helpers import at, meanwhile
+from people.tests.helpers import at, meanwhile, same_browser
 
 NOBODY = "00000000-0000-4000-8000-000000000000"
 
@@ -73,7 +75,8 @@ class GateTests(NewSiteTestCase):
 
     def test_every_page_of_the_wizard_is_listed_here(self):
         routes = every_route(get_resolver("first_run.urls").url_patterns)
-        self.assertEqual(len(list(routes)), len(STEPS) + 2)  # the code, and the new password
+        # And the code, the new password, and closing.
+        self.assertEqual(len(list(routes)), len(STEPS) + 3)
 
     def test_the_wizard_needs_the_code(self):
         holder = self.root_holder(ADA, app=False)
@@ -144,6 +147,39 @@ class GateTests(NewSiteTestCase):
         client = Client(enforce_csrf_checks=True)
         self.assertEqual(client.post("/setup/", {"code": code}).status_code, 403)
         self.assertNotIn("setup_entered", client.session)
+
+    def test_the_right_code_sent_again_by_the_same_browser_leads_on(self):
+        code = self.start_setup()
+        self.assertRedirects(self.enter(code), SITE, fetch_redirect_response=False)
+        self.assertRedirects(self.enter(code), SITE, fetch_redirect_response=False)
+        self.assertContains(self.enter(code, Client()), "no code that works now")
+
+    def test_every_page_of_the_wizard_can_close_it(self):
+        self.wizard()
+        for address in STEPS:
+            with self.subTest(address):
+                self.assertContains(self.client.get(address), 'action="/setup/close/"')
+        response = self.client.post(HOLDERS, {"name": "Ada", "email": ADA})
+        self.assertContains(response, 'action="/setup/close/"')
+        self.assertNotContains(Client().get("/setup/"), 'action="/setup/close/"')
+
+    def test_closing_it_ends_this_browsers_access(self):
+        self.wizard()
+        self.client.post(SITE, {"site_name": "Stoneharbor", "time_zone": "UTC"})
+        other = same_browser(self.client)
+        response = self.client.get(CLOSE)  # a link closes nothing
+        self.assertRedirects(response, "/setup/", fetch_redirect_response=False)
+        self.assertEqual(self.client.get(SITE).status_code, 200)
+        self.assertContains(self.client.post(CLOSE), "closed on this browser")
+        for client in (self.client, other):
+            self.assertRedirects(client.get(SITE), "/setup/", fetch_redirect_response=False)
+            response = client.post(SITE, {"site_name": "Taken", "time_zone": "UTC"})
+            self.assertRedirects(response, "/setup/", fetch_redirect_response=False)
+        self.assertEqual(ops.get("site-name"), "Stoneharbor")
+
+    def test_closing_it_is_checked_as_every_form_is(self):
+        client = Client(enforce_csrf_checks=True)
+        self.assertEqual(client.post(CLOSE).status_code, 403)
 
     def test_once_in_the_code_page_leads_on(self):
         self.wizard()
@@ -297,6 +333,70 @@ class StepTests(NewSiteTestCase):
         for address in (HOLDERS, DONE, "/setup/site/", "/sign-in/"):
             self.assertNotContains(self.client.get(address), password)
         self.assertFalse(Change.objects.exclude(actor_id=None).exists())
+
+    def test_passwords_are_hashed_before_the_database_is_locked(self):
+        outside = len(connection.savepoint_ids)  # the test's own transaction
+        depths = []
+
+        def noting(module):
+            real = module.hash_password
+
+            def noted(raw):
+                depths.append(len(connection.savepoint_ids))
+                return real(raw)
+
+            return mock.patch.object(module, "hash_password", noted)
+
+        with noting(temporary), noting(sign_in):
+            self.add_holder("Ada", ADA)
+            ada = Person.objects.get()
+            seen = temporary.password_seen(ada)
+            response = self.client.post(reissue(ada), {"seen": seen})
+        self.assertIsNotNone(shown_password(response))
+        self.assertEqual(depths, [outside, outside])
+
+    def test_nothing_is_written_if_the_code_is_replaced_while_a_password_is_hashed(self):
+        with meanwhile(temporary, "hash_password", self.start_setup):
+            response = self.client.post(HOLDERS, {"name": "Ada", "email": ADA})
+        self.assertRedirects(response, "/setup/", fetch_redirect_response=False)
+        self.assertFalse(Person.all_objects.exists())
+        self.wizard()
+        self.add_holder("Ada", ADA)
+        ada = Person.objects.get()
+        seen = temporary.password_seen(ada)
+        with meanwhile(sign_in, "hash_password", self.start_setup):
+            response = self.client.post(reissue(ada), {"seen": seen})
+        self.assertRedirects(response, "/setup/", fetch_redirect_response=False)
+        self.assertEqual(Person.objects.get().password, ada.password)
+
+    def test_an_intended_holder_with_an_account_is_told_the_way_round(self):
+        self.person(BEA)
+        response = self.client.post(HOLDERS, {"name": "Bea", "email": BEA})
+        self.assertContains(response, "another email address")
+        self.assertContains(response, "in root mode")
+        self.add_holder("Ada", ADA)
+        response = self.client.post(HOLDERS, {"name": "Ada", "email": ADA})
+        self.assertContains(response, "it holds root")
+        self.assertNotContains(response, "in root mode")
+        gone = self.person(CAT)
+        save(Delete(gone), by=SYSTEM)
+        response = self.client.post(HOLDERS, {"name": "Cat", "email": CAT})
+        self.assertContains(response, "deleted account")
+
+    def test_the_setup_files_holders_who_have_accounts_are_named(self):
+        holders = "".join(
+            f'[[root-holder]]\nname = "{name}"\nemail = "{email}"\n'
+            for name, email in (("Bea", BEA), ("Cat", CAT), ("Ada", ADA))
+        )
+        self.setup_file(holders)
+        self.person(BEA)
+        self.add_holder("Ada", ADA)
+        response = self.client.get(HOLDERS)
+        self.assertContains(response, f'value="{CAT}"')  # offered
+        told = [each["email"] for each in response.context["cannot_add"]]
+        self.assertEqual(told, [BEA])  # not Ada, who has been added
+        self.assertContains(response, "The setup file names Bea")
+        self.assertContains(response, "another email address")
 
     def test_sending_the_form_again_makes_nothing_twice(self):
         self.add_holder("Ada", ADA)
@@ -490,49 +590,40 @@ class MeanwhileTests(NewSiteTestCase):
     def start_again(self):
         self.start_setup()
 
-    def run_out(self):
-        SetupState.objects.get()  # there is one
-        self.enterContext(
-            mock.patch.object(
-                timezone, "now", return_value=timezone.now() + datetime.timedelta(hours=25)
-            )
-        )
-
     def test_nothing_is_written_if_the_site_opens_or_the_code_is_replaced_meanwhile(self):
         self.wizard()
-        holder = self.add_holder("Ada", ADA)
+        password = self.add_holder("Ada", ADA)
         ada = Person.objects.get()
-        seen = temporary.password_seen(ada)
         writes = {
             SITE: {"site_name": "Taken", "time_zone": "UTC"},
             LIMITS: {"min": "3", "max": "3"},
             EDITION: {"edition": "Taken"},
             WAIVERS: {"name": "Taken", "version": "1"},
             HOLDERS: {"name": "Eve", "email": "eve@example.org"},
-            reissue(ada): {"seen": seen},
+            reissue(ada): {"seen": temporary.password_seen(ada)},
         }
         for what, other, status in (
             ("start_setup was run again", self.start_again, 302),
             ("the site opened", self.lift, 404),
         ):
             for address, data in writes.items():
-                with self.subTest(what, address=address):
-                    if what == "start_setup was run again":
-                        self.wizard()
-                    else:
-                        self.wizard()
-                    before = (ops.get("site-name"), policies.get("root-holders"))
+                with self.subTest(what, address=address), undone_afterwards():
+                    self.wizard()
                     with meanwhile(views, "load_setup_file", other):
                         response = self.client.post(address, data)
                     self.assertEqual(response.status_code, status)
                     self.assertIsNone(shown_password(response))
-                    self.assertEqual(
-                        (ops.get("site-name"), policies.get("root-holders")), before
-                    )
+                    self.assertEqual(ops.get("site-name"), "bunnyarchives")
+                    self.assertEqual(policies.get("root-holders"), {"min": 2, "max": 4})
                     self.assertFalse(Person.all_objects.filter(email="eve@example.org").exists())
-                    self.assertTrue(Person.objects.get(pk=ada.pk).check_password(holder))
-                    if what == "the site opened":
-                        return  # once open, it can't be locked again to try the rest
+                    self.assertTrue(Person.objects.get(pk=ada.pk).check_password(password))
+                    if what == "start_setup was run again":
+                        self.assertIsNone(policies.get("rulebook-edition"))
+                        self.assertEqual(policies.get("required-waivers"), [])
+                    else:  # only what lifting it put there
+                        self.assertEqual(policies.get("rulebook-edition"), "First edition")
+                        names = [each["name"] for each in policies.get("required-waivers")]
+                        self.assertEqual(names, ["General waiver"])
 
 
 class OpensOnceWonTests(NewSiteTestCase):
@@ -573,7 +664,7 @@ class OpensOnceWonTests(NewSiteTestCase):
         self.assertFalse(is_locked())
         self.setup_file("this is not TOML")
         for client in (inside, Client()):
-            for address in ("/setup/", *STEPS, reissue(ada)):
+            for address in ("/setup/", *STEPS, reissue(ada), CLOSE):
                 with self.subTest(address):
                     self.assertEqual(client.get(address).status_code, 404)
                     data = {"code": "x", "name": "Eve", "email": "eve@example.org"}

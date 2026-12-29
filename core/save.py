@@ -8,7 +8,9 @@ Changes can arrive late, such as from a laptop. For written content the first ed
 For statuses, signals, credentials and deleted marks the change made last wins: the one with
 the later `(made_at, id)`. A late one is logged as `superseded` and nothing else happens.
 Times aren't corrected, so a change dated ahead of this machine's clock by more than
-`MAX_CLOCK_AHEAD` is refused: it would beat everything made after it.
+`MAX_CLOCK_AHEAD` is refused: it would beat everything made after it. What was saved while
+the clock was itself wrong stays dated ahead, so it wins until that date, except for a record
+type that says `last_save_wins`.
 
 What is done in root mode is written to the root log as well (core.root_log).
 
@@ -362,6 +364,8 @@ class _Action:
 
     def is_late(self, record, name, change_id):
         """Whether what is there now was made after the change this action is making."""
+        if type(record).last_save_wins:
+            return False
         if (record.kind, record.pk, name) in self.written:
             return False  # by this action, whose operations happen in the order given
         last = self.last_change(record, name)

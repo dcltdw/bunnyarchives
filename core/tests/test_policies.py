@@ -225,12 +225,13 @@ class RootLimitTests(PolicyTestCase):
             save(too_few, by=ada)
         self.assertEqual(get("root-holders"), {"min": 2, "max": 4})
 
-    def test_during_setup_the_limits_need_not_suit_todays_holders(self):
+    def test_during_setup_only_the_minimum_need_not_suit_todays_holders(self):
         give_root(3)
         with mock.patch.object(policies, "_setup_finished", lambda: False):
             change("root-holders", {"min": 4, "max": 5}, by=ada)
-            change("root-holders", {"min": 2, "max": 2}, by=ada)
-        self.assertEqual(get("root-holders"), {"min": 2, "max": 2})
+            self.assert_refused("root-holders", {"min": 2, "max": 2}, "3 people hold root")
+            change("root-holders", {"min": 2, "max": 3}, by=ada)
+        self.assertEqual(get("root-holders"), {"min": 2, "max": 3})
 
     def test_setup_counts_as_finished_unless_an_app_says_otherwise(self):
         self.assertTrue(policies._finished_unless_told())
