@@ -66,6 +66,9 @@ password you type when changing it counts too.
 the site, delete the `data` folder (or the folder `BUNNY_DATA_DIR` names), and run
 `python manage.py migrate`. You will also need to install the packages again (step 1).
 
+**If you have a database from before tags and Roles were added**, keep it: run
+`python manage.py migrate` once.
+
 ### Settings
 
 These are environment variables, set with `export` like the one above.

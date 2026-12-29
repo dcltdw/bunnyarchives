@@ -18,6 +18,7 @@ from typing import Any
 
 from django.core.exceptions import ImproperlyConfigured
 from django.db import models, transaction
+from django.db.models import Max
 from django.utils import timezone
 
 from core.models import Change, PartVersion
@@ -112,10 +113,10 @@ class Refusal(Exception):
     """A rule says no. Its text is shown to the person."""
 
 
-_checks = []  # (kinds, check)
+_checks = []  # (kinds, check, before)
 
 
-def after_save(*kinds: str):
+def after_save(*kinds: str, before=None):
     """Run `check(ops, by)` after any save that touches one of these kinds of record.
 
     That includes records marked deleted or restored along with their parent, which are not
@@ -124,13 +125,17 @@ def after_save(*kinds: str):
     It runs inside the transaction, with everything written, and may raise Refusal to undo
     all of it. The objects in `ops` are not brought up to date until every check has passed,
     so read the database to see how things now stand.
+
+    A rule about a change, not only about how things end up, also needs `before(ops)`. It
+    runs inside the same transaction before anything is written, and what it returns is
+    passed on: `check(ops, by, stood)`. It runs for every save, whatever `ops` touch.
     """
 
     if not kinds or not all(isinstance(kind, str) for kind in kinds):
         raise ValueError("after_save needs the names of one or more kinds of record.")
 
     def register(check):
-        _checks.append((frozenset(kinds), check))
+        _checks.append((frozenset(kinds), check, before))
         return check
 
     return register
@@ -151,6 +156,20 @@ def versions(record: Record) -> dict[str, uuid.UUID | None]:
         )
     )
     return {part: found.get(part) for part in record.parts}
+
+
+def now_or_after(record: Record, *parts: str) -> datetime.datetime:
+    """When to date a change made now to `parts` (or, for "", the deleted marks) so it counts.
+
+    That is now, unless what is there was dated later, a little ahead of this clock (see
+    MAX_CLOCK_AHEAD): then a change dated now would be superseded.
+    """
+    _check_id(record)
+    last = PartVersion.objects.filter(
+        record_kind=record.kind, record_id=record.pk, part__in=parts
+    ).aggregate(Max("made_at"))["made_at__max"]
+    now = timezone.now()
+    return now if last is None else max(now, last + datetime.timedelta(microseconds=1))
 
 
 def _new_change_id():
@@ -526,7 +545,7 @@ def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
                 if not isinstance(version, uuid.UUID | None):  # it would never match
                     raise ValueError(f"based_on for {op.record.kind}.{name} must be a UUID.")
     if _checks:  # a mistyped kind would otherwise turn its check off without a word
-        wanted = frozenset().union(*(kinds for kinds, _ in _checks))
+        wanted = frozenset().union(*(kinds for kinds, _, _ in _checks))
         if unknown := sorted(wanted - all_kinds().keys()):
             raise ImproperlyConfigured(f"after_save names no record type: {', '.join(unknown)}")
     received_at = timezone.now()
@@ -541,6 +560,7 @@ def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
         )
     action = _Action(by, made_at.astimezone(datetime.UTC), received_at)
     with transaction.atomic():
+        checks = [(*entry, entry[2] and entry[2](ops)) for entry in _checks]
         for op in ops:
             match op:
                 case Create():
@@ -557,9 +577,12 @@ def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
             raise StaleEdit(action.stale, action.id)
         kinds = {type(op.record).kind for op in ops}
         kinds |= {change.record_kind for change in action.changes}
-        for wanted, check in list(_checks):
+        for wanted, check, before, stood in checks:
             if wanted & kinds:
-                check(ops, by)
+                if before:
+                    check(ops, by, stood)
+                else:
+                    check(ops, by)
     for record, attributes in action.in_memory:
         for attname, value in attributes.items():
             setattr(record, attname, value)
