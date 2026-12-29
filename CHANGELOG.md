@@ -51,8 +51,7 @@ starts a fresh one.
 - *Awaiting Merge*. When an edit is refused because someone else changed the
   same thing first, none of it is applied, and everything the person typed is
   kept for them, except passwords and other secrets. Each piece can be compared
-  line by line with what is stored now, and marked as dealt with. There are no
-  pages for this yet.
+  line by line with what is stored now, and marked as dealt with.
 - Accounts, and signing in with an email and password. Passwords are stored as
   Argon2id hashes. Five wrong tries stop that account from that internet address
   for 15 minutes, and the page answers the same way whether or not the email has
@@ -83,6 +82,15 @@ starts a fresh one.
   from root mode or by the program itself. No action can lower the number of
   people who hold it below 2, or raise it above 4. There are no pages for any of
   this yet, and nothing adds the default Roles until the setup wizard does.
+- Permissions. One function decides who may do what, and where there is no rule
+  nobody may. Every page has to ask it, and a page that doesn't is refused. Tags
+  are read afresh for every page. A refusal says what the page takes and which
+  tags you hold, and each page has a "Why can I see this?" panel at its foot.
+  Someone who isn't signed in is sent to sign in, and brought back.
+- "My edits awaiting merge": a list of your own, and a page for each that shows
+  it line by line, with a button to settle it. What is stored now is shown beside
+  it only if you may read that record. No kind of record has a rule for that yet,
+  so for now only your own text shows.
 
 ### Changed
 

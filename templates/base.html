@@ -12,6 +12,7 @@
     <a href="{% url 'home' %}">bunnyarchives</a>
     {% if user.is_authenticated %}
       <span>Signed in as {{ user.name|default:user.email }}</span>
+      <a href="{% url 'awaiting_list' %}">My edits awaiting merge</a>
       <a href="{% url 'change_password' %}">Change password</a>
       <form method="post" action="{% url 'sign_out' %}">
         {% csrf_token %}
@@ -24,5 +25,8 @@
   <main>
     {% block content %}{% endblock %}
   </main>
+  <footer>
+    {% block why %}{% include "_why.html" with question="Why can I see this?" %}{% endblock %}
+  </footer>
 </body>
 </html>

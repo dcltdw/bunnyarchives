@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+
+{% block title %}Edit awaiting merge – bunnyarchives{% endblock %}
+
+{% block content %}
+  <h1>Edit awaiting merge</h1>
+  <p>{{ kind|capfirst }}: {{ part }}, refused {{ item.created_at|date:"j F Y, H:i T" }}</p>
+  <p>None of this edit was applied, because someone else had changed something in it first.</p>
+  {% if not may_read.allowed %}
+    <p>What is stored now isn't shown. {{ may_read.explanation }}</p>
+  {% elif not stored %}
+    <p>There is nothing stored now to compare with.</p>
+  {% endif %}
+  {% if lines %}
+    <table class="diff">
+      <caption>Each line says whether it is yours, current (stored now) or the same in both.</caption>
+      <thead><tr><th scope="col">Whose</th><th scope="col">Line</th></tr></thead>
+      <tbody>
+        {% for line in lines %}
+          <tr class="{{ line.kind }}"><th scope="row">{{ line.kind }}</th><td class="line">{{ line.text }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>There is no text of yours to show: you left it empty, or it has since been removed.</p>
+  {% endif %}
+  {% if item.settled %}
+    <p>You have dealt with this.</p>
+  {% else %}
+    <p>Copy anything you still want, then settle it. That takes it off your list.</p>
+    <form method="post" action="{% url 'settle_item' item.pk %}">
+      {% csrf_token %}
+      <p><button type="submit">Settle</button></p>
+    </form>
+  {% endif %}
+{% endblock %}

@@ -1,0 +1,218 @@
+"""Who may do what. `may` is the only place that decides.
+
+An action is named "<kind>.<verb>", such as "role.edit", and has one rule, given once with
+`declare` as the program starts. No rule means no access, and someone who isn't signed in
+is allowed nothing by any rule. Explanations name actions and tags, never a record.
+"""
+
+import re
+import uuid
+from dataclasses import dataclass
+from enum import Enum, auto
+
+from core.save import Actor
+from core.tags import TAGS
+
+_ACTION = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*")
+
+
+@dataclass(frozen=True)
+class Viewer:
+    """Whoever is asking."""
+
+    person_id: uuid.UUID | None  # None: not signed in
+    held: frozenset[str]  # the tags they have been given
+    active: frozenset[str]  # those that count now, which for the present is all of them
+    root_mode: bool = False
+
+    def actor(self) -> Actor:
+        """Who to tell core.save.save is saving."""
+        if self.person_id is None:  # Actor(None) is the program itself
+            raise ValueError("Nobody is signed in, so there is no one to save as.")
+        return Actor(self.person_id, root_mode=self.root_mode)
+
+
+class Because(Enum):
+    ROOT_MODE = auto()
+    TAGS = auto()
+    OWNER = auto()
+    SIGNED_IN = auto()
+    MISSING_TAGS = auto()  # also when only root mode would do
+    NOT_OWNER = auto()
+    NOT_SIGNED_IN = auto()
+    NO_RULE = auto()
+
+
+@dataclass(frozen=True)
+class Decision:
+    action: str
+    allowed: bool
+    because: Because
+    needed: tuple[str, ...]  # the tags the rule names
+    contributions: tuple[tuple[str, bool], ...]  # each of those, and whether the viewer has it
+    explanation: str  # in plain words, to show to the viewer
+
+
+def _listed(names):
+    """ "A", "A and B" or "A, B and C"."""
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+class Rule:
+    """Who may do one action. The kinds of rule are below."""
+
+    def tags(self) -> tuple[str, ...]:
+        return ()
+
+    def check(self):
+        """Refuse a rule that was written wrongly. `declare` calls this."""
+
+    def judge(self, viewer, record) -> tuple[bool, Because, str]:
+        """Whether it allows a signed-in viewer who isn't in root mode, and why.
+
+        The last is how to say why it does, and is "" if it doesn't.
+        """
+        raise NotImplementedError
+
+    def takes(self) -> str:
+        """What it takes, in words."""
+        raise NotImplementedError
+
+
+class NeedsTags(Rule):
+    """Every one of these tags."""
+
+    def __init__(self, *tags):
+        self.names = tags
+
+    def tags(self):
+        return self.names
+
+    def check(self):
+        if not self.names:
+            raise ValueError("NeedsTags needs at least one tag.")
+        if "root" in self.names:
+            raise ValueError("No rule may need the root tag: use RootMode() instead.")
+        if unknown := [name for name in self.names if name not in TAGS]:
+            raise ValueError(f"Not in the list of tags: {unknown}")
+
+    def judge(self, viewer, record):
+        if viewer.active.issuperset(self.names):
+            return True, Because.TAGS, f"you hold {_listed(self.names)}"
+        return False, Because.MISSING_TAGS, ""
+
+    def takes(self):
+        return f"the tag{'s' if len(self.names) > 1 else ''} {_listed(self.names)}"
+
+
+class Owner(Rule):
+    """The record is the viewer's own: this field of it holds their ID."""
+
+    def __init__(self, field="owner_id"):
+        self.field = field
+
+    def check(self):
+        if not isinstance(self.field, str) or not self.field:
+            raise ValueError("Owner needs the name of the field that holds the owner's ID.")
+
+    def judge(self, viewer, record):
+        if record is not None and getattr(record, self.field, None) == viewer.person_id:
+            return True, Because.OWNER, "it is yours"
+        return False, Because.NOT_OWNER, ""
+
+    def takes(self):
+        return "being its owner"
+
+
+class SignedIn(Rule):
+    """Anyone who is signed in."""
+
+    def judge(self, viewer, record):
+        return True, Because.SIGNED_IN, "you are signed in"
+
+    def takes(self):
+        return "being signed in"
+
+
+class RootMode(Rule):
+    """Root mode only, which `may` allows before it looks at any rule."""
+
+    def judge(self, viewer, record):
+        return False, Because.MISSING_TAGS, ""
+
+    def takes(self):
+        return "root mode"
+
+
+class AnyOf(Rule):
+    """Any one of these rules."""
+
+    def __init__(self, *rules):
+        self.rules = rules
+
+    def tags(self):
+        return tuple(dict.fromkeys(tag for rule in self.rules for tag in rule.tags()))
+
+    def check(self):
+        if not self.rules:
+            raise ValueError("AnyOf needs at least one rule.")
+        for rule in self.rules:
+            _check_rule(rule)
+
+    def judge(self, viewer, record):
+        verdicts = [rule.judge(viewer, record) for rule in self.rules]
+        return next((verdict for verdict in verdicts if verdict[0]), verdicts[0])
+
+    def takes(self):
+        return ", or ".join(rule.takes() for rule in self.rules)
+
+
+def _check_rule(rule):
+    if not isinstance(rule, Rule):
+        raise TypeError(f"Not a rule: {rule!r}")
+    rule.check()
+
+
+_declared: dict[str, tuple[Rule, str]] = {}
+
+
+def declare(action: str, rule: Rule, what: str) -> None:
+    """Say who may do `action`. `what` says what it is in plain words: "change a Role".
+
+    Raises ValueError or TypeError for a mistake, so that the program doesn't start with one.
+    """
+    if not isinstance(action, str) or not _ACTION.fullmatch(action):
+        raise ValueError(f"An action is named <kind>.<verb>, not {action!r}.")
+    if action in _declared:
+        raise ValueError(f"{action} is declared twice.")
+    _check_rule(rule)
+    if not isinstance(what, str) or not what.strip():
+        raise ValueError(f"Say in plain words what {action} is.")
+    _declared[action] = (rule, what)
+
+
+def may(viewer: Viewer, action: str, record=None) -> Decision:
+    """Whether `viewer` may do `action`, to `record` if it is about one, and why."""
+    rule, what = _declared.get(action, (None, None))
+    needed = rule.tags() if rule else ()
+    contributions = tuple((tag, tag in viewer.active) for tag in needed)
+
+    def decision(allowed, because, explanation):
+        return Decision(action, allowed, because, needed, contributions, explanation)
+
+    # First, so that no rule can match "nobody" with a record that has no owner.
+    if viewer.person_id is None:
+        explanation = f"You need to sign in to {what}." if rule else "You need to sign in."
+        return decision(False, Because.NOT_SIGNED_IN, explanation)
+    if rule is None:
+        explanation = "Not allowed: no rule allows this, so nobody may."
+        return decision(False, Because.NO_RULE, explanation)
+    if viewer.root_mode:
+        return decision(True, Because.ROOT_MODE, f"You may {what}, because you are in root mode.")
+    allowed, because, why = rule.judge(viewer, record)
+    if allowed:
+        return decision(True, because, f"You may {what}, because {why}.")
+    explanation = f"You may not {what}. It takes {rule.takes()}."
+    if missing := [tag for tag, has in contributions if not has]:
+        explanation += f" You don't hold {_listed(missing)}."
+    return decision(False, because, explanation)

@@ -18,7 +18,7 @@ from django.db import models, transaction
 from django.utils import timezone
 
 from core.models import AwaitingMerge
-from core.records import PartKind, all_kinds
+from core.records import PartKind, Record, all_kinds
 from core.save import Actor, Create, Saved, StaleEdit, Update, save
 from core.values import _cleaned, _same, to_log
 
@@ -122,22 +122,37 @@ def _to_keep(ops, refusal, owner_id):
     return tuple(kept)
 
 
-def diff(awaiting: AwaitingMerge) -> list[DiffLine]:
-    """What was entered against what is stored now, line by line. Nothing is kept of it.
+def current_record(awaiting: AwaitingMerge) -> Record | None:
+    """The record an edit was to, as it is now. None if it is deleted or was never created."""
+    record_type = all_kinds().get(awaiting.record_kind)
+    if record_type is None:
+        return None
+    return record_type.objects.filter(pk=awaiting.record_id).first()
+
+
+def diff(awaiting: AwaitingMerge, *, current: Record | None) -> list[DiffLine]:
+    """What was entered against what `current` holds, line by line. Nothing is kept of it.
+
+    `current` is the record as `current_record` gives it, and only if whoever is to see the
+    result may read it. Otherwise give None: nothing stored then has any part in the answer,
+    which is what was entered, every line "yours".
 
     Where both have something in one place, the stored lines come first. A record that has
-    been deleted counts as holding nothing, and so does one that was never created. Who may
-    see this is for the caller to settle.
+    been deleted counts as holding nothing. Who may see what was entered is for the caller
+    to settle.
     """
-    current, is_json = None, False
+    if current is not None:
+        if (current.kind, current.pk) != (awaiting.record_kind, awaiting.record_id):
+            raise ValueError("That is not the record this edit was to.")
+    stored, is_json = None, False
     record_type = all_kinds().get(awaiting.record_kind)
     part = record_type.parts.get(awaiting.part) if record_type else None
     if part is not None and part.kind is not PartKind.CREDENTIAL:
         model_field = record_type._meta.get_field(awaiting.part)
         is_json = isinstance(model_field, models.JSONField)
-        if record := record_type.objects.filter(pk=awaiting.record_id).first():
-            current = to_log(model_field, getattr(record, model_field.attname))
-    return _compare(_lines(current, is_json), _lines(awaiting.submitted, is_json))
+        if current is not None and not current.deleted:
+            stored = to_log(model_field, getattr(current, model_field.attname))
+    return _compare(_lines(stored, is_json), _lines(awaiting.submitted, is_json))
 
 
 def _lines(value, is_json):

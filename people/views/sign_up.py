@@ -5,6 +5,7 @@ from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 
+from core.pages import public_page
 from people.forms import SignUpForm
 from people.hashing import Busy
 from people.sign_up import sign_up as make_account
@@ -14,6 +15,7 @@ from people.sign_up import sign_up_is_open
 @sensitive_variables()
 @sensitive_post_parameters("name", "email", "password")
 @never_cache
+@public_page("it is where you make an account, while sign-up is open")
 def sign_up(request):
     if not sign_up_is_open():
         raise Http404

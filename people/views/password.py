@@ -1,11 +1,12 @@
 """The page for changing your password."""
 
 from django.contrib.auth import HASH_SESSION_KEY, update_session_auth_hash
-from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 
+from core.access import SignedIn, declare
+from core.pages import page
 from core.save import Actor, Refusal
 from people.forms import ChangePasswordForm
 from people.sign_in import Busy, Locked, set_password, try_password
@@ -14,11 +15,13 @@ from people.views.sign_in import LOCKED
 NOT_CURRENT = "That is not your current password."
 _CHANGED = "password_changed"  # in the session, until the page has said so
 
+declare("person.change_own_password", SignedIn(), "change your own password")
+
 
 @sensitive_variables()
 @sensitive_post_parameters("current_password", "new_password")
 @never_cache
-@login_required
+@page("person.change_own_password")
 def change_password(request):
     form = ChangePasswordForm(request.POST if request.method == "POST" else None)
     status = 200

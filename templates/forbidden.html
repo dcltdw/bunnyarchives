@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+
+{% block title %}Not allowed – bunnyarchives{% endblock %}
+
+{% block content %}
+  <h1>Not allowed</h1>
+  {% if decision %}
+    <p>{{ decision.explanation }}</p>
+  {% else %}
+    <p>This page doesn't check who may see it, so it is closed to everyone. That is a fault in bunnyarchives.</p>
+  {% endif %}
+  {% if request.viewer.person_id %}
+    <h2>Your tags</h2>
+    {% if held %}
+      <ul>{% for tag in held %}<li>{{ tag }}</li>{% endfor %}</ul>
+    {% else %}
+      <p>You hold no tags.</p>
+    {% endif %}
+  {% endif %}
+{% endblock %}
+
+{% block why %}{% include "_why.html" with question="Why can't I see this?" %}{% endblock %}

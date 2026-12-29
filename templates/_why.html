@@ -1,0 +1,19 @@
+<details class="why">
+  <summary>{{ question }}</summary>
+  {% for decision in request.decisions %}
+    <p>{{ decision.explanation }}</p>
+    {% if decision.contributions %}
+      <ul>
+        {% for tag, has in decision.contributions %}
+          <li>{{ tag }}: {% if has %}you hold it{% else %}you don't hold it{% endif %}</li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+  {% empty %}
+    {% if request.public_why %}
+      <p>Anyone can see this page: {{ request.public_why }}.</p>
+    {% else %}
+      <p>No permission was checked for this page.</p>
+    {% endif %}
+  {% endfor %}
+</details>

@@ -57,3 +57,39 @@ input {
   padding: 0.5rem;
   font-weight: bold;
 }
+
+footer {
+  margin-top: 2rem;
+  border-top: 1px solid;
+  padding-top: 0.5rem;
+}
+
+/* The word in the first column says which a line is; the colour only helps. */
+.diff {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.diff caption,
+.diff th {
+  text-align: left;
+}
+
+.diff th,
+.diff td {
+  vertical-align: top;
+  padding: 0 0.5rem;
+}
+
+.diff .line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.diff tr.yours {
+  background: rgb(0 120 255 / 0.18);
+}
+
+.diff tr.current {
+  background: rgb(255 140 0 / 0.18);
+}

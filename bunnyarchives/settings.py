@@ -58,6 +58,7 @@ MIDDLEWARE = [
     "people.middleware.SignInLimits",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "django.middleware.csp.ContentSecurityPolicyMiddleware",
+    "core.middleware.Permissions",  # last: see core/middleware.py
 ]
 
 # Accounts are records, in people. See people/sign_in.py for why Django's own backend is not used.
