@@ -7,7 +7,8 @@ Repo created at: 2026-08-20T20:04:31Z
 
 ## Run it on your own computer
 
-So far there is only a front page, signing in and changing your password. You need a Mac or Linux
+So far there is only a front page, signing in, changing your password, and a list of your edits
+awaiting merge, which stays empty until there are pages that edit things. You need a Mac or Linux
 computer with Python 3.15, and these commands typed in a terminal, in this folder.
 
 1. Install the packages it needs, kept apart from the rest of your computer:

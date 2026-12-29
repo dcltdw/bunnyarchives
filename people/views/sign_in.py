@@ -8,6 +8,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from django.views.decorators.http import require_POST
 
+from core.pages import public_page
 from people.models import MAX_EMAIL_LENGTH
 from people.sign_in import Busy, Locked, finish_sign_in, try_password
 from people.sign_up import sign_up_is_open
@@ -19,6 +20,7 @@ LOCKED = "Too many wrong tries. Wait 15 minutes, then try again."
 @sensitive_variables()
 @sensitive_post_parameters("email", "password")
 @never_cache
+@public_page("it is where you sign in")
 def sign_in(request):
     next_address = _our_address(request, request.POST.get("next") or request.GET.get("next"))
     email, error, status = "", "", 200
@@ -54,6 +56,7 @@ def _our_address(request, address):
     return address if ours else ""
 
 
+@public_page("signing out is always allowed")
 @require_POST
 def sign_out(request):
     logout(request)

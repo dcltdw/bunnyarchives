@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+
+{% block title %}My edits awaiting merge – bunnyarchives{% endblock %}
+
+{% block content %}
+  <h1>My edits awaiting merge</h1>
+  {% if items %}
+    <p>These weren't applied, because someone else had changed something first. What you typed is kept here.</p>
+    <ul>
+      {% for item, kind, part in items %}
+        <li><a href="{% url 'awaiting_item' item.pk %}">{{ kind|capfirst }}: {{ part }}, refused {{ item.created_at|date:"j F Y, H:i T" }}</a></li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p>Nothing is waiting for you.</p>
+  {% endif %}
+{% endblock %}

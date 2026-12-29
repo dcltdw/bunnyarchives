@@ -3,7 +3,10 @@
 from django.db import connection
 from django.urls import path
 
+from core.pages import public_page
 
+
+@public_page("it is for the logging tests")
 def database(request):
     with connection.cursor() as cursor:
         cursor.execute("SELECT 1")
