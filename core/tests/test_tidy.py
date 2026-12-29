@@ -151,6 +151,7 @@ class RetentionTests(BunnyTestCase):
         with clock(old):
             always = save(Create(Role(name="Door", tags=[])), by=ada)
         recent = self.note_at(before(NOW, years=3) + DAY)
+        self.note_at(NOW)
         log = root_log()
         tidy.run(NOW)
         self.assertEqual(ids(ordinary, as_root, always), set())
@@ -181,7 +182,7 @@ class RetentionTests(BunnyTestCase):
         moment = datetime.timedelta(seconds=10)
         with clock(cutoff - moment):  # made on a machine whose clock is a little ahead
             ahead = save(Create(Note(title="A")), by=ada, made_at=cutoff + moment)
-        self.note_at(NOW - DAY)
+        self.note_at(NOW)
         tidy.run(NOW)
         self.assertEqual(ids(ahead), written(ahead))
 
@@ -189,6 +190,7 @@ class RetentionTests(BunnyTestCase):
         leap = datetime.datetime(2032, 2, 29, 12, tzinfo=datetime.UTC)
         gone = self.note_at(datetime.datetime(2029, 2, 28, 11, tzinfo=datetime.UTC))
         kept = self.note_at(datetime.datetime(2029, 2, 28, 13, tzinfo=datetime.UTC))
+        self.note_at(leap)
         tidy.run(leap)
         self.assertEqual(ids(kept, gone), written(kept))
 
@@ -288,7 +290,9 @@ class StillWorksTests(BunnyTestCase):
             with self.subTest(number):
                 # A year and `cutoff` from now, so lines made before it are cleared.
                 policies.change("audit-retention", 1, by=ada)
-                tidy.run(cutoff.replace(year=cutoff.year + 1))
+                later = cutoff.replace(year=cutoff.year + 1)
+                line_from(later)
+                tidy.run(later)
                 self.assertFalse(Change.objects.filter(made_at__lt=cutoff))
                 for moment, tags in zip(moments, expected):
                     if moment > cutoff:
@@ -376,12 +380,51 @@ class WrongClockTests(BunnyTestCase):
         self.assertEqual(ids(*old), set())  # what was truly old still goes
         self.assertEqual(ids(*recent, *behind), written(*recent, *behind))
 
-    def test_lines_dated_before_bunnyarchives_was_begun_are_never_too_old(self):
+    def test_lines_dated_before_bunnyarchives_was_begun_are_not_old_by_that_date(self):
         # A new site whose machine started at 1970, and was put right afterwards.
         setup = self.written_at(datetime.datetime(1970, 1, 1, 0, 5, tzinfo=datetime.UTC))
         later = self.written_at(NOW - DAY)
         tidy.run(NOW)
         self.assertEqual(ids(*setup, *later), written(*setup, *later))
+
+    def test_they_go_along_with_a_later_line_that_is_due(self):
+        setup = self.written_at(datetime.datetime(1970, 1, 1, 0, 5, tzinfo=datetime.UTC))
+        old = self.written_at(before(NOW, years=4))
+        recent = self.written_at(NOW - DAY)
+        tidy.run(NOW)
+        self.assertEqual(ids(*setup, *old, *recent), written(*recent))
+
+    def test_the_past_stays_right_when_a_role_was_made_under_a_wrong_clock(self):
+        def on(year, month):
+            return datetime.datetime(year, month, 1, 12, tzinfo=datetime.UTC)
+
+        person = make_person()
+        role = Role(name="Door", tags=["TagAdmin"])
+        with clock(on(1970, 1)):
+            save(Create(role), by=ada)
+        with clock(on(2027, 3)):
+            give(person.pk, role=role, by=ada)
+            save(Update(role, {"tags": ["CheckIn"]}, versions(role)), by=ada)
+        self.written_at(on(2032, 5))
+        tidy.run(on(2032, 6))
+        self.assertFalse(Change.objects.filter(received_at=on(2027, 3)))  # cleared, as due
+        self.assertEqual(tags_at(person.pk, on(2032, 1)), {"CheckIn"})
+
+    def ahead_by_less_than_the_period(self, years, days):
+        with clock(before(NOW, years=years + 2)):
+            policies.change("audit-retention", years, by=ada)
+        old = self.written_at(before(NOW, years=years + 1))
+        not_due = self.written_at(before(NOW, years=years) + 100 * DAY)
+        recent = self.written_at(NOW - DAY)
+        tidy.run(NOW + days * DAY)
+        self.assertEqual(ids(*old), set())
+        self.assertEqual(ids(*not_due, *recent), written(*not_due, *recent))
+
+    def test_a_clock_ahead_by_less_than_three_years_takes_nothing_not_yet_due(self):
+        self.ahead_by_less_than_the_period(years=3, days=700)
+
+    def test_a_clock_ahead_by_less_than_one_year_takes_nothing_not_yet_due(self):
+        self.ahead_by_less_than_the_period(years=1, days=330)
 
     def test_a_clock_far_ahead_clears_nothing_by_age(self):
         lines = self.written_at(NOW - DAY)
@@ -391,7 +434,7 @@ class WrongClockTests(BunnyTestCase):
     def test_and_it_says_so(self):
         self.written_at(NOW - DAY)
         said = self.said(before(NOW, years=-10))
-        self.assertIn("Nothing was cleared for age", said)
+        self.assertIn("counted from the newest change log line, dated 2036-07-31", said)
         self.assertIn("clock is ahead", said)
 
     def test_a_clock_behind_the_last_line_clears_nothing_by_age_and_says_so(self):
@@ -413,7 +456,7 @@ class WrongClockTests(BunnyTestCase):
         out = io.StringIO()
         with clock(before(timezone.now(), years=-10)):
             call_command("tidy", stdout=out)
-        self.assertIn("Nothing was cleared for age", out.getvalue())
+        self.assertIn("counted from the newest change log line", out.getvalue())
 
     def test_what_was_written_while_logging_was_off_still_goes(self):
         with clock(NOW - DAY):

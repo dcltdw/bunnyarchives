@@ -13,22 +13,26 @@ stale and late edits are still known. core.grants.tags_at reads the log, and sta
 any moment within the retention period, as the lines it goes by are always logged.
 
 What is cleared can't be got back, and a line's times are only what a clock said. So age is
-not taken from them alone. The lines' numbers (`seq`) give the order they were truly written
-in, which no clock can alter, and a line goes by age only if
+not taken from them alone:
 
-* it and every line written before it got here longer ago than the period: a line written
-  while the clock was behind, after one that is still in the period, stays;
-* the time it says it was made is as old;
-* it didn't get here before bunnyarchives was begun: such a time comes from a wrong clock, as
-  on a machine that starts at 1970, so how old the line is isn't known.
+* It is counted back from now, or from when the newest line got here if that is earlier. So a
+  clock that is ahead while tidy runs takes nothing that isn't due, unless some line is
+  itself dated ahead. A site where nothing is written keeps its lines that much longer.
+* The lines' numbers (`seq`) give the order they were written in, which no clock alters. A
+  line goes only if it and every line before it got here longer ago than the period, so one
+  written while the clock was behind stays while a line before it is still in the period.
+* The time a line says it was made has to be as old.
+* A line that says it got here before bunnyarchives was begun was written with a wrong clock,
+  as on a machine that starts at 1970, so that time doesn't say how old it is. It goes along
+  with a later line, rightly dated, that is due. It never stays when a later one goes, or
+  core.grants.tags_at would take what it says for what still held.
 
-And nothing at all goes by age while the clock looks wrong: when every line is past the
-period, or the last one written is dated more than a day after now. Leaving a run out loses
-nothing.
+And nothing goes by age while the last line written is dated more than a day after now.
 
-This is only a partial guard. A clock that is far ahead when tidy runs gets past it if
-anything has been written by that clock. And with audit logging off, the lines that would show
-that a later one was misdated may already have gone.
+This is only a partial guard. It misses a clock that was ahead both when something was written
+and when tidy ran. A line written with the clock behind, but dated after bunnyarchives was
+begun, is safe only while a line written before it is still in the period; with audit logging
+off, those may already have gone.
 
 A batch at a time, each in a transaction of its own, so others can write in between.
 """
@@ -94,10 +98,10 @@ def _cutoff(now: datetime.datetime, years) -> datetime.datetime | None:
 
 
 def _past_period(now: datetime.datetime, years) -> tuple[QuerySet | None, str]:
-    """The lines that may go for their age, or None and, if the clock is why, what to say."""
-    cutoff = _cutoff(now, years)
+    """The lines that may go for their age, or None. And what to say of the clock, if anything."""
+    by_clock = _cutoff(now, years)
     last = Change.objects.order_by("-seq").first()
-    if cutoff is None or last is None:
+    if by_clock is None or last is None:
         return None, ""
     clock = f"{now.astimezone(datetime.UTC):%Y-%m-%d %H:%M} UTC"
     if last.received_at > now + _SLACK:
@@ -105,16 +109,27 @@ def _past_period(now: datetime.datetime, years) -> tuple[QuerySet | None, str]:
             "Nothing was cleared for age: the last change log line is dated after the time on "
             f"this machine's clock, {clock}. Check the clock."
         )
+    newest = Change.objects.aggregate(Max("received_at"))["received_at__max"]
+    why = ""
+    if newest < by_clock:
+        why = (
+            "Age was counted from the newest change log line, dated "
+            f"{newest.astimezone(datetime.UTC):%Y-%m-%d}, not from this machine's clock, {clock}. "
+            "Either nothing has been changed here for longer than the retention period, or "
+            "the clock is ahead. Check it."
+        )
+    cutoff = _cutoff(min(now, newest), years)
+    if cutoff is None:  # the period goes back further than the newest line does
+        return None, why
+    # There is one: the newest line at least got here since the cutoff.
     recent = Change.objects.filter(received_at__gte=cutoff).order_by("seq")
     first = recent.values_list("seq", flat=True).first()
-    if first is None:
-        return None, (
-            "Nothing was cleared for age: even the newest change log line is older than the "
-            "retention period. Either nothing has been changed here for that long, or this "
-            f"machine's clock is ahead. It says {clock}."
-        )
-    due = Change.objects.filter(seq__lt=first, made_at__lt=cutoff, received_at__gte=_BEGUN)
-    return due, ""
+    # Everything before it goes, up to the last whose date can be believed.
+    dated = Change.objects.filter(seq__lt=first, received_at__gte=_BEGUN).order_by("-seq")
+    top = dated.values_list("seq", flat=True).first()
+    if top is None:
+        return None, why
+    return Change.objects.filter(seq__lte=top, made_at__lt=cutoff), why
 
 
 def _delete(seqs: list[int]) -> None:

@@ -233,14 +233,19 @@ This clears what is past its time, and says how many of each:
 
 It never touches the root log. **What it clears can't be got back**, so it is wary of the clock:
 
-- a log line goes for its age only if it, and every line written before it, is older than the
-  period, and never if it is dated before 2026;
-- if every line is older than the period, or the last one is dated more than a day ahead of the
-  clock, nothing goes for age and the command says so. Check the machine's date.
+- age is counted back from today, or from the last thing written down if that is earlier, so a
+  quiet site keeps lines a little longer;
+- a log line goes for its age only if every line written before it is that old too;
+- a line dated before 2026 has a wrong date, so it goes only along with a later one that is old
+  enough;
+- if the last line is dated more than a day ahead of the clock, nothing goes for age.
 
-This is only a partial guard, so keep the clock right. It deletes a little at a time, so the site
-stays usable while it runs. A real server will run it once a day; setting that up isn't written
-yet. To try it, turn audit logging off, change a Role's name, and run it.
+If the clock looks wrong, the command says so; check the machine's date. These guards are only
+partial: a clock that was wrong when things were written can still lose history, so keep it right.
+
+It deletes a little at a time, so others can use the site while it runs. A real server will run it
+once a day; setting that up isn't written yet. To try it, turn audit logging off, change a Role's
+name, and run it.
 
 ### Settings
 

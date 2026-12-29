@@ -172,10 +172,10 @@ starts a fresh one.
 - `manage.py tidy`. It deletes change log lines older than the retention period,
   and those written while audit logging was off unless they are always logged.
   Lines written while it was on are kept for the whole period. It also clears
-  run-out sign-ins and old sign-in counts, and never touches the root log. A line
-  goes for its age only if every line written before it is that old too, and none
-  does while the machine's clock looks wrong, so one wrong clock doesn't cost the
-  history. It works a batch at a time. Nothing runs it by itself yet. Deleting,
+  run-out sign-ins and old sign-in counts, and never touches the root log. Age is
+  counted back from today or from the newest line, whichever is earlier, and a
+  line goes only if those written before it are that old too. That guards only in
+  part against a wrong clock. It works a batch at a time. Nothing runs it by itself yet. Deleting,
   restoring and purging an account are now always logged. An existing development
   database needs `manage.py migrate`.
 
