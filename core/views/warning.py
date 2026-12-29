@@ -29,6 +29,7 @@ from core.access_change import (
     records_stand,
     sign_confirmation,
     temporary_among,
+    without_app_among,
 )
 from core.middleware import viewer_now
 from core.models import Role
@@ -240,6 +241,7 @@ def _warning(proposal, changes, why="", then=""):
     accounts = get_user_model().all_objects.filter(pk__in=ids)
     who = {pk: (name, email) for pk, name, email in accounts.values_list("pk", "name", "email")}
     temporary = temporary_among(changes)
+    without_app = without_app_among(changes)
     repassworded = password_changes(then, changes) if then else frozenset()
     people = [
         {
@@ -248,6 +250,7 @@ def _warning(proposal, changes, why="", then=""):
             "label": person_label(each.person_id, *who.get(each.person_id, ("", ""))),
             "you": each.person_id == request.viewer.person_id,
             "temporary": each.person_id in temporary,
+            "no_app": each.person_id in without_app,
             "gained": each.gained,
             "lost": each.lost,
         }

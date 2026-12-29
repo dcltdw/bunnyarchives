@@ -190,6 +190,11 @@ starts a fresh one.
   existing development database is closed after `manage.py migrate` until it is set up; the README
   says how.
 
+- The warning about access now says when someone who would gain root, `TagAdmin` or
+  `MedicalReader` has no authenticator app, as whoever knows that account's password could set
+  one up and get the access. If an app is set up or reset while the warning is on screen, its
+  button saves nothing and the warning is shown again.
+
 ### Fixed
 
 - A change made on the server now counts even if what it replaces was saved while the server's

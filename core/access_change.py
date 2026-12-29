@@ -63,6 +63,23 @@ def preview(change: Callable[[], None]) -> tuple[AccessChange, ...]:
     return tuple(found)
 
 
+def _no_app_known(person_id) -> bool:
+    return False
+
+
+_has_app: Callable[[uuid.UUID], bool] = _no_app_known
+
+
+def set_app_check(check: Callable[[uuid.UUID], bool]) -> None:
+    """Say how to tell whether an account has an authenticator app set up.
+
+    For the app that has them, as the program starts: core can't import it. Until one
+    does, no account counts as having one, so that the warning is given.
+    """
+    global _has_app
+    _has_app = check
+
+
 def temporary_among(changes: tuple[AccessChange, ...]) -> frozenset[uuid.UUID]:
     """Those who would gain a tag that needs a code, and still have a temporary password.
 
@@ -72,6 +89,15 @@ def temporary_among(changes: tuple[AccessChange, ...]) -> frozenset[uuid.UUID]:
         pk__in=_gaining_a_code_tag(changes), must_change_password=True
     )
     return frozenset(accounts.values_list("pk", flat=True))
+
+
+def without_app_among(changes: tuple[AccessChange, ...]) -> frozenset[uuid.UUID]:
+    """Those who would gain a tag that needs a code, and have no authenticator app.
+
+    Whoever knows such an account's password could set one up and get the tag, so the
+    warning says so.
+    """
+    return frozenset(who for who in _gaining_a_code_tag(changes) if not _has_app(who))
 
 
 def _gaining_a_code_tag(changes: tuple[AccessChange, ...]) -> list[uuid.UUID]:
@@ -120,17 +146,19 @@ def fingerprint(changes: tuple[AccessChange, ...]) -> str:
 
     Ask in the same transaction as the preview. `changes` is what preview gave: it also
     moves with things that are no Role or grant, such as an account being deleted, with who
-    the warning says has a temporary password, and with a new password for anyone who would
-    gain a tag that needs a code. Someone could set a temporary one, sign in with it and
-    choose another between the warning and its button, leaving nothing else to show it.
+    the warning says has a temporary password or no authenticator app, and with a new
+    password for anyone who would gain a tag that needs a code. Someone could set a
+    temporary one, sign in with it and choose another between the warning and its button,
+    leaving nothing else to show it.
     """
     would = sorted(
         [str(each.person_id), [t.name for t in each.gained], [t.name for t in each.lost]]
         for each in changes
     )
     temporary = sorted(map(str, temporary_among(changes)))
+    without_app = sorted(map(str, without_app_among(changes)))
     passwords = ",".join(f"{who}:{change}" for who, change in sorted(_passwords(changes).items()))
-    return f"{_records()}.{_hashed([would, temporary])}.{passwords}"
+    return f"{_records()}.{_hashed([would, temporary, without_app])}.{passwords}"
 
 
 def password_changes(then: str, changes: tuple[AccessChange, ...]) -> frozenset[uuid.UUID]:
