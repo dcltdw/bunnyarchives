@@ -22,7 +22,6 @@ from first_run.tests.helpers import (
     ADA,
     BEA,
     CAT,
-    HOLDERS,
     SITE,
     NewSiteTestCase,
     code_in,

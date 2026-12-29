@@ -122,7 +122,8 @@ def set_password(
     what it finds still holds when the password is written. It may raise Refusal.
 
     Raises ValueError for an empty or over-long one, Busy, and Refusal if `verified_hash` or
-    `check` says it mustn't be done, or a rule does. Whether it is a good enough password is for the caller to check.
+    `check` says it mustn't be done, or a rule does. Whether it is a good enough password is
+    for the caller to check.
     """
     hashed = hash_password(raw)  # before the database is locked
     try:
