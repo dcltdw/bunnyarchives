@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+
+{% block title %}Add an account – bunnyarchives{% endblock %}
+
+{% block content %}
+  <h1>Add an account</h1>
+  <p>Makes an account for someone else, with a temporary password that is shown to you once. They choose their own when they first sign in.</p>
+  {% for error in form.non_field_errors %}<p class="error" role="alert">{{ error }}</p>{% endfor %}
+  <form method="post" action="{% url 'add_account' %}">
+    {% csrf_token %}
+    <div class="field">{{ form.name.as_field_group }}</div>
+    <div class="field">{{ form.email.as_field_group }}</div>
+    <p><button type="submit">Add the account</button></p>
+  </form>
+{% endblock %}

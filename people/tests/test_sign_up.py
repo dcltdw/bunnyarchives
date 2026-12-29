@@ -32,10 +32,12 @@ class SignUpTestCase(BunnyTestCase):
     def setUp(self):
         self.ada = make_person(ADA, name="Ada")
 
-    def sign_up(self, email, password=CHOSEN, name="Cy", client=None):
+    def sign_up(self, email, password=CHOSEN, name="Cy", client=None, again=None):
         """A new browser, unless one is given, sends the form."""
         client = client or self.client_class()
-        return client.post("/sign-up/", {"name": name, "email": email, "password": password})
+        data = {"name": name, "email": email, "password": password}
+        data["password_again"] = password if again is None else again
+        return client.post("/sign-up/", data)
 
     def stored(self, person):
         return Person.all_objects.values_list("name", "email", "password").get(pk=person.pk)
@@ -204,8 +206,9 @@ class SignUpTests(SignUpTestCase):
         self.assert_no_account_was_made()
 
     def test_every_box_has_to_be_filled_in(self):
-        for missing in ("name", "email", "password"):
-            data = {"name": "Cy", "email": NEW, "password": CHOSEN, missing: ""}
+        for missing in ("name", "email", "password", "password_again"):
+            data = {"name": "Cy", "email": NEW, "password": CHOSEN, "password_again": CHOSEN}
+            data[missing] = ""
             with self.subTest(missing):
                 response = self.client.post("/sign-up/", data)
                 self.assertContains(response, "This field is required.")
@@ -222,10 +225,30 @@ class SignUpTests(SignUpTestCase):
         self.assertEqual(look(ADA), look(NEW))
         self.assert_no_account_was_made()
 
+    def test_the_password_is_typed_twice(self):
+        mismatch = "The two passwords don&#x27;t match. Type the same one in both boxes."
+        for email in (NEW, ADA):  # the answer mustn't tell which of them has an account
+            for again in (CHOSEN + " ", CHOSEN.capitalize(), "x" * 900):
+                with self.subTest(email=email, again=again[:30]), counting_hashes() as hashes:
+                    response = self.sign_up(email, again=again)
+                    self.assertContains(response, mismatch)
+                    self.assertNotContains(response, ANSWER)
+                    self.assertNotContains(response, CHOSEN)  # neither box is filled in again
+                    self.assertEqual(hashes, [])
+        self.assert_no_account_was_made()
+        wide = CHOSEN.replace("m", "\uff4d")  # the same once tidied
+        self.assertContains(self.sign_up(NEW, again=wide), ANSWER)
+
     def test_the_form_works_from_a_keyboard_and_a_password_manager(self):
         page = self.client.get("/sign-up/")
         self.assertContains(page, "<title>Sign up – bunnyarchives</title>")
-        for name, label in (("name", "Name"), ("email", "Email"), ("password", "Password")):
+        self.assertContains(page, 'autocomplete="new-password"', count=2)
+        for name, label in (
+            ("name", "Name"),
+            ("email", "Email"),
+            ("password", "Password"),
+            ("password_again", "Password again"),
+        ):
             self.assertContains(page, f'<label for="id_{name}">{label}</label>')
         self.assertContains(page, 'autocomplete="username"')
         self.assertContains(page, 'autocomplete="new-password"')

@@ -100,6 +100,38 @@ select {
   border-top: 1px solid;
 }
 
+/* Long names and addresses wrap, so a narrow screen needn't scroll sideways. */
+.people {
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.people li {
+  border-top: 1px solid;
+  padding: 0.5rem 0;
+}
+
+/* Read out by screen readers, to tell one link from the next, and not drawn. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* A temporary password: easy to read off, one tap to select, and on one line on a phone. */
+.temporary {
+  border: 2px solid;
+  padding: 0.5rem;
+  font-family: ui-monospace, monospace;
+  font-size: 1.25rem;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 /* The word "Loses" and the frame say it is a loss. The colour only helps. */
 .loses {
   border: 4px double;

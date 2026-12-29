@@ -20,15 +20,16 @@ declare("person.change_own_password", SignedIn(), "change your own password")
 
 
 @sensitive_variables()
-@sensitive_post_parameters("current_password", "new_password")
+@sensitive_post_parameters("current_password", "new_password", "new_password_again")
 @never_cache
 @page("person.change_own_password")
 def change_password(request):
     form = ChangePasswordForm(request.POST if request.method == "POST" else None)
     status = 200
     if form.is_valid():
+        typed = form.cleaned_data
         try:
-            if _change(request, **form.cleaned_data):
+            if _change(request, typed["current_password"], typed["new_password"]):
                 request.session[_CHANGED] = True
                 return redirect("change_password")  # so reloading doesn't send it again
             form.add_error("current_password", NOT_CURRENT)

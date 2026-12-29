@@ -5,6 +5,9 @@
 // Every form works without this: all it does is stop those sends. Nothing is disabled or
 // altered, so a send goes just as the browser would send it, with the name and value of the
 // button that was pressed.
+//
+// It also takes what is shown only once, a temporary password, off its page as the page is
+// left, so that the Back button can't bring it back.
 "use strict";
 
 {
@@ -28,6 +31,12 @@
       event.preventDefault();
     } else {
       sentAt.set(form, now);
+    }
+  });
+
+  window.addEventListener("pagehide", () => {
+    for (const secret of document.querySelectorAll("[data-shown-once]")) {
+      secret.textContent = "No longer shown.";
     }
   });
 

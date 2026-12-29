@@ -15,12 +15,13 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from django.contrib.auth import get_user_model
 from django.core import signing
 from django.db import transaction
 
 from core.grants import tags_by_person
 from core.models import PartVersion
-from core.tags import TAGS, Tag
+from core.tags import NEEDS_SECOND_STEP, TAGS, Tag
 
 # How long after a warning is shown its button still makes the change.
 LASTS = datetime.timedelta(minutes=10)
@@ -62,6 +63,38 @@ def preview(change: Callable[[], None]) -> tuple[AccessChange, ...]:
     return tuple(found)
 
 
+def temporary_among(changes: tuple[AccessChange, ...]) -> frozenset[uuid.UUID]:
+    """Those who would gain a tag that needs a code, and still have a temporary password.
+
+    Whoever set it knows it, and could sign in as them, so the warning says so.
+    """
+    accounts = get_user_model().all_objects.filter(
+        pk__in=_gaining_a_code_tag(changes), must_change_password=True
+    )
+    return frozenset(accounts.values_list("pk", flat=True))
+
+
+def _gaining_a_code_tag(changes: tuple[AccessChange, ...]) -> list[uuid.UUID]:
+    return [
+        each.person_id
+        for each in changes
+        if NEEDS_SECOND_STEP.intersection(tag.name for tag in each.gained)
+    ]
+
+
+def _passwords(changes: tuple[AccessChange, ...]) -> dict[str, str]:
+    """For each who would gain a tag that needs a code, which change stored their password.
+
+    A person's ID to a change's. Nothing of the password or its hash.
+    """
+    versions = PartVersion.objects.filter(
+        record_kind=get_user_model().kind,
+        part="password",
+        record_id__in=_gaining_a_code_tag(changes),
+    )
+    return {str(who): str(change) for who, change in versions.values_list("record_id", "change_id")}
+
+
 def _hashed(value) -> str:
     return hashlib.sha256(json.dumps(value).encode()).hexdigest()
 
@@ -82,14 +115,38 @@ def _records() -> str:
 def fingerprint(changes: tuple[AccessChange, ...]) -> str:
     """Stands for every Role and grant as they are now, and what `changes` says would happen.
 
+    It is three parts joined by ".": the Roles and grants, what would happen, and whose
+    password was stored by which change (see password_changes).
+
     Ask in the same transaction as the preview. `changes` is what preview gave: it also
-    moves with things that are no Role or grant, such as an account being deleted.
+    moves with things that are no Role or grant, such as an account being deleted, with who
+    the warning says has a temporary password, and with a new password for anyone who would
+    gain a tag that needs a code. Someone could set a temporary one, sign in with it and
+    choose another between the warning and its button, leaving nothing else to show it.
     """
     would = sorted(
         [str(each.person_id), [t.name for t in each.gained], [t.name for t in each.lost]]
         for each in changes
     )
-    return f"{_records()}.{_hashed(would)}"
+    temporary = sorted(map(str, temporary_among(changes)))
+    passwords = ",".join(f"{who}:{change}" for who, change in sorted(_passwords(changes).items()))
+    return f"{_records()}.{_hashed([would, temporary])}.{passwords}"
+
+
+def password_changes(then: str, changes: tuple[AccessChange, ...]) -> frozenset[uuid.UUID]:
+    """Those whose password has been stored anew since `fingerprint` gave `then`.
+
+    Only those who would have gained a tag that needs a code then, and still would by
+    `changes`. A password is stored anew when it is changed, and also when its owner types it
+    in and its hash is made again to newer settings.
+    """
+    stored = then.split(".")[2]
+    before = dict(each.split(":") for each in stored.split(",") if each)
+    return frozenset(
+        uuid.UUID(who)
+        for who, change in _passwords(changes).items()
+        if before.get(who, change) != change
+    )
 
 
 def records_stand(then: str) -> bool:

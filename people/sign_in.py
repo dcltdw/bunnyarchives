@@ -4,6 +4,8 @@ No password or hash is put in a message here, and `sensitive_variables` keeps th
 error reports.
 """
 
+from collections.abc import Callable
+
 from django.conf import settings
 from django.contrib.auth import login
 from django.contrib.auth.backends import BaseBackend
@@ -106,11 +108,18 @@ def set_password(
     must_change: bool = False,
     *,
     verified_hash: str | None = None,
+    check: Callable[[], None] | None = None,
 ) -> None:
     """Give `person` a new password, which ends their sign-ins.
 
+    `must_change` says it is a temporary one, to be changed at the next sign-in. That also
+    gives them a new stamp, so their sign-ins end by that as well.
+
     When someone changes their own, give `verified_hash`: the hash their current password
     was checked against. If another one is stored by now, nothing is changed.
+
+    `check()` is run in the transaction that makes the change, with the database locked, so
+    what it finds still holds when the password is written. It may raise Refusal.
 
     Raises ValueError for an empty or over-long one, Busy, and Refusal if it did not take
     effect. Whether it is a good enough password is for the caller to check.
@@ -123,9 +132,12 @@ def set_password(
             if verified_hash is not None:
                 if Person.all_objects.get(pk=person.pk).password != verified_hash:
                     raise Refusal(_CHANGED_ELSEWHERE)
-            done = save(
-                Update(person, {"password": hashed, "must_change_password": must_change}), by=by
-            )
+            if check is not None:
+                check()
+            values = {"password": hashed, "must_change_password": must_change}
+            if must_change:
+                values["sign_in_stamp"] = new_stamp()
+            done = save(Update(person, values), by=by)
             if done.superseded:
                 raise Refusal(
                     "The password was not changed, because a later change is already stored. "
@@ -133,7 +145,7 @@ def set_password(
                 )
     except Refusal:
         # save had already put what was then undone on the object.
-        person.refresh_from_db(fields=["password", "must_change_password"])
+        person.refresh_from_db(fields=["password", "must_change_password", "sign_in_stamp"])
         raise
 
 

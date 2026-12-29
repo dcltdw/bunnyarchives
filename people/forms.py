@@ -1,4 +1,4 @@
-"""The forms for signing up and for changing a password.
+"""The forms for signing up, for changing a password, and for adding someone else's account.
 
 `sensitive_variables` on the views also keeps what these work with out of error reports.
 """
@@ -10,6 +10,7 @@ from people.hashing import tidy_password
 from people.models import Person, check_name, tidy_email
 
 MUST_DIFFER = "Choose a password that is different from your current one."
+MISMATCH = "The two passwords don't match. Type the same one in both boxes."
 
 
 def check_new_password(password):
@@ -46,13 +47,30 @@ def new_password_field(label):
     )
 
 
+def password_again_field(label):
+    """The second box for a new password, to catch a slip in the first one."""
+    return PasswordField(label=label, autocomplete="new-password")
+
+
 class _Form(forms.Form):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, label_suffix="", **kwargs)
 
+    def check_typed_twice(self, first, again):
+        """Say so under the second box if the two don't hold the same password."""
+        typed, typed_again = self.cleaned_data.get(first), self.cleaned_data.get(again)
+        if typed is None or typed_again is None:  # one has an error of its own already
+            return
+        try:
+            same = tidy_password(typed) == tidy_password(typed_again)
+        except ValueError:  # too long to be what is in the first box, which was checked
+            same = False
+        if not same:
+            self.add_error(again, MISMATCH)
 
-class SignUpForm(_Form):
-    """Not a ModelForm: that would say when an email already has an account."""
+
+class _NameAndEmail(_Form):
+    """An account's name and email address, checked the same however the account is made."""
 
     name = forms.CharField(
         label="Name",
@@ -66,7 +84,6 @@ class SignUpForm(_Form):
         max_length=Person._meta.get_field("email").max_length,
         widget=forms.EmailInput(attrs={"autocomplete": "username"}),
     )
-    password = new_password_field("Password")
 
     def clean_name(self):
         return self.cleaned_data["name"].strip()  # only spaces can be left to take off
@@ -79,6 +96,27 @@ class SignUpForm(_Form):
         return email
 
 
+class SignUpForm(_NameAndEmail):
+    """Not a ModelForm: that would say when an email already has an account."""
+
+    password = new_password_field("Password")
+    password_again = password_again_field("Password again")
+
+    def clean(self):
+        cleaned = super().clean()
+        self.check_typed_twice("password", "password_again")
+        return cleaned
+
+
+class AccountForm(_NameAndEmail):
+    """The name and email of someone else, for people.temporary.create_account."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            field.widget.attrs["autocomplete"] = "off"  # or a browser offers your own
+
+
 class ChangePasswordForm(_Form):
     """Whether the current password is right is for the view to check, as that is counted."""
 
@@ -86,9 +124,11 @@ class ChangePasswordForm(_Form):
         label="Current password", autocomplete="current-password", autofocus=True
     )
     new_password = new_password_field("New password")
+    new_password_again = password_again_field("New password again")
 
     def clean(self):
         cleaned = super().clean()
+        self.check_typed_twice("new_password", "new_password_again")
         current, new = cleaned.get("current_password"), cleaned.get("new_password")
         if current and new:
             try:

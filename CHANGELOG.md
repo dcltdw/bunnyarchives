@@ -142,6 +142,20 @@ starts a fresh one.
   longer signs you out. On a warning about access, the script also ignores the
   button for the first second, so that the second click of a double click can't
   save what has not been read. Forms work without it.
+- Accounts set up by staff. Holders of `Staff` have a **People** page with everyone's
+  name and email address, and now see a stored email address when comparing an edit
+  awaiting merge. Holders of `AccountManager` add an account for someone else, or set a
+  temporary password, which is shown once and has to be changed at the next sign-in.
+  Setting one signs that person out everywhere. Only root mode can set one for someone
+  who holds root or `TagAdmin`, or could get either back through a deleted Role or tag,
+  and nobody can set one for their own account or a deleted one. The same root-mode rule
+  covers someone who holds `MedicalReader`, or could get it back, and has not set up an
+  authenticator app, as whoever knew their password could set one up. A warning about access
+  says when someone gaining root, `TagAdmin` or `MedicalReader` still has a temporary
+  password, and names anyone gaining one whose stored password changed while it was on screen.
+  The site's script takes a temporary password off its page as you leave it.
+- Signing up and changing a password ask for the new password twice, and nothing
+  changes if the two differ.
 
 ### Changed
 

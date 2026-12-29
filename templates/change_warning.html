@@ -5,6 +5,13 @@
 {% block content %}
   <h1>Check before saving</h1>
   {% if why %}<p class="error" role="alert">{{ why }} Here is how things stand now.</p>{% endif %}
+  {% if repassworded %}
+    <div class="error" role="alert">
+      <p><strong>The stored password of someone who would gain this changed after you were shown the warning:</strong></p>
+      <ul>{% for label in repassworded %}<li>{{ label }}</li>{% endfor %}</ul>
+      <p>Before you save, check with them that it was their own doing: they chose a new password, or typed their password in, which can also update how it is stored. If it wasn't, don't save: someone else may know their password.</p>
+    </div>
+  {% endif %}
   <p>Nothing has been saved yet. You asked to:</p>
   <h2>{{ headline }}</h2>
   {% if overwrites %}<p><strong>Someone else changed this Role's {{ overwrites }} since you filled in the form. Saving puts what you chose in place of theirs.</strong></p>{% endif %}
@@ -28,6 +35,9 @@
   {% for person in people %}
     <section class="item">
       <h3>{{ person.label }}{% if person.you %} (you){% endif %}</h3>
+      {% if person.temporary %}
+        <p class="error"><strong>This account still has a temporary password</strong>, which whoever set it knows. Make sure its owner has signed in and chosen their own before you give them this.</p>
+      {% endif %}
       {% if person.lost %}
         <div class="loses">
           <p><strong>Loses:</strong></p>

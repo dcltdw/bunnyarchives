@@ -8,6 +8,7 @@ from people.views.access import (
     take_away_access,
 )
 from people.views.password import change_password
+from people.views.people import add_account, people_list, temporary_password
 from people.views.root_mode import enter as enter_root_mode
 from people.views.root_mode import leave as leave_root_mode
 from people.views.second_step import enter, set_up
@@ -24,6 +25,13 @@ urlpatterns = [
         name="take_away_access",
     ),
     path("access/<uuid:person_id>/remove-all/", remove_access, name="remove_access"),
+    path("people/", people_list, name="people_list"),
+    path("people/new/", add_account, name="add_account"),
+    path(
+        "people/<uuid:person_id>/temporary-password/",
+        temporary_password,
+        name="temporary_password",
+    ),
     path("sign-in/", sign_in, name="sign_in"),
     path("sign-out/", sign_out, name="sign_out"),
     path("sign-up/", sign_up, name="sign_up"),

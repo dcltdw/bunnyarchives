@@ -12,6 +12,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from core.models import Change, Grant, PartVersion, Role
+from core.roles import DEFAULT_ROLES
 from core.save import (
     Actor,
     Create,
@@ -241,6 +242,26 @@ def tags_of(person_id) -> frozenset[str]:
     _check_person_id(person_id)
     found = _tags_from(Grant.objects.filter(person_id=person_id))
     return found.get(person_id, frozenset())
+
+
+def tags_held_or_waiting(person_id) -> frozenset[str]:
+    """Every tag the grants not taken away from a person give, or could give again.
+
+    To `tags_of` it adds what a deleted grant or a deleted Role would give back if it were
+    restored, and counts a deleted account's grants. For deciding who may get into an
+    account, not for what its owner may do.
+    """
+    _check_person_id(person_id)
+    tags = set()
+    grants = Grant.all_objects.filter(person_id=person_id, removed_at=None)
+    for grant in grants.select_related("role"):
+        if grant.role is None:
+            tags.add(grant.tag)
+            continue
+        tags.update(grant.role.tags)
+        if grant.role.deleted:  # putting a default one back gives the tags it ships with
+            tags.update(DEFAULT_ROLES.get(grant.role.default_key, ()))
+    return frozenset(tags)
 
 
 def tags_by_person() -> dict[uuid.UUID, frozenset[str]]:

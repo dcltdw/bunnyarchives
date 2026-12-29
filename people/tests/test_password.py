@@ -30,6 +30,7 @@ CHOSEN = "a made up passphrase"
 TEMPORARY = "made-up-temporary-one"
 NOT_CURRENT = "That is not your current password."
 MUST_DIFFER = "Choose a password that is different from your current one."
+MISMATCH = "The two passwords don&#x27;t match. Type the same one in both boxes."
 CHANGED = "Your password has been changed."
 ELSEWHERE = (
     "Your password was changed elsewhere in the meantime, so this change was not made."
@@ -47,8 +48,9 @@ class PasswordTestCase(BunnyTestCase):
         self.assertEqual(response.status_code, 302)
         return client
 
-    def change(self, client, current=RIGHT, new=CHOSEN):
+    def change(self, client, current=RIGHT, new=CHOSEN, again=None):
         data = {"current_password": current, "new_password": new}
+        data["new_password_again"] = new if again is None else again
         return client.post("/change-password/", data)
 
     def signed_in(self, client):
@@ -212,14 +214,48 @@ class ChangePasswordTests(PasswordTestCase):
         client.raise_request_exception = False
         got_request_exception.connect(report)
         self.addCleanup(got_request_exception.disconnect, report)
-        with (
-            mock.patch("people.sign_in.save", side_effect=RuntimeError("broke")),
-            self.assertLogs("django.request", "ERROR"),
+        # While the password is saved, and while a mismatch is being shown, which never
+        # gets as far as saving.
+        for broken, again in (
+            ("people.sign_in.save", None),
+            ("people.views.password.render", "another to hide"),
         ):
-            self.change(client, current=RIGHT, new="a password to hide")
-        self.assertIn("RuntimeError", reports[0])
-        self.assertNotIn("a password to hide", reports[0])
-        self.assertNotIn(RIGHT, reports[0])
+            with (
+                self.subTest(broken),
+                mock.patch(broken, side_effect=RuntimeError("broke")),
+                self.assertLogs("django.request", "ERROR"),
+            ):
+                self.change(client, new="a password to hide", again=again)
+                self.assertIn("RuntimeError", reports[-1])
+                self.assertNotIn("a password to hide", reports[-1])
+                self.assertNotIn("another to hide", reports[-1])
+                self.assertNotIn(RIGHT, reports[-1])
+        self.assertEqual(len(reports), 2)
+
+    def test_the_new_password_is_typed_twice(self):
+        client, other = self.device(), self.device()
+        before = self.stored()
+        for again in ("", CHOSEN + " ", CHOSEN.capitalize(), "x" * 900):
+            with self.subTest(again=again[:30]):
+                response = self.change(client, again=again)
+                self.assertEqual(response.status_code, 200)
+                told = "This field is required." if not again else MISMATCH
+                self.assertContains(response, told)
+                self.assertNotContains(response, CHOSEN)  # neither box is filled in again
+        self.assertEqual(self.stored(), before)
+        self.assertTrue(self.signed_in(other))
+        # Nothing was checked, so nothing counted towards the lock.
+        self.assertFalse(FailedSignIn.objects.exists())
+
+    def test_the_two_boxes_match_once_tidied(self):
+        client = self.device()
+        wide = CHOSEN.replace("m", "\uff4d")
+        self.assert_changed(client, self.change(client, again=wide))
+
+    def test_the_second_box_works_from_a_keyboard_and_a_password_manager(self):
+        page = self.device().get("/change-password/")
+        self.assertContains(page, '<label for="id_new_password_again">New password again</label>')
+        self.assertContains(page, 'autocomplete="new-password"', count=2)
 
 
 class ChangedMeanwhileTests(PasswordTestCase):
@@ -295,7 +331,15 @@ class TemporaryPasswordTests(PasswordTestCase):
             client.get("/sign-in/"),
             client.get("/sign-up/"),
             client.post("/sign-in/", {"email": BEA, "password": RIGHT}),
-            client.post("/sign-up/", {"name": "Cy", "email": "cy@example.org", "password": CHOSEN}),
+            client.post(
+                "/sign-up/",
+                {
+                    "name": "Cy",
+                    "email": "cy@example.org",
+                    "password": CHOSEN,
+                    "password_again": CHOSEN,
+                },
+            ),
         ):
             self.assertRedirects(response, "/change-password/", fetch_redirect_response=False)
             self.assertIn("no-store", response["Cache-Control"])

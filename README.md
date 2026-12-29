@@ -8,9 +8,10 @@ Repo created at: 2026-08-20T20:04:31Z
 ## Run it on your own computer
 
 So far there is only a front page, signing in (with a code from an authenticator app for those who
-need one), changing your password, screens for Roles and for who holds which Roles and tags, root
-mode and its log, and a list of your edits awaiting merge. You need a Mac or Linux
-computer with Python 3.15, and these commands typed in a terminal, in this folder.
+need one), changing your password, screens for Roles and for who holds which Roles and tags, a list
+of people and accounts set up by staff, root mode and its log, and a list of your edits awaiting
+merge. You need a Mac or Linux computer with Python 3.15, and these commands typed in a terminal,
+in this folder.
 
 1. Install the packages it needs, kept apart from the rest of your computer:
 
@@ -122,6 +123,28 @@ the same part of a Role while you have its form open, yours is kept under **My e
 merge** and theirs stays.
 
 Taking `TagAdmin` away from yourself takes these screens away too; give it back from the terminal.
+
+### Accounts set up by staff
+
+On **People's access**, give your own account the `Staff` and `AccountManager` tags. The top of each
+page then links to **People**, which lists everyone's name and email address, and to **Add an
+account**.
+
+- **Add an account** asks for a name and an email address, and shows a temporary password. It is
+  shown only once: copy it before you leave the page. To try it, sign in with it in a private window,
+  where you are asked to choose your own password before anything else.
+- On **People**, **Set a temporary password** does the same for someone who already has an account,
+  and signs them out everywhere. You can't set one for your own account.
+- Only root mode can set one for someone who holds root or `TagAdmin`, or could get either back
+  because a Role or tag of theirs was deleted and could be restored.
+- The same goes for someone who holds `MedicalReader`, or could get it back, and has not set up an
+  authenticator app: whoever knew their password could set one up in their place. Once they have an
+  app, anyone with `AccountManager` can set one, as signing in still takes a code from the app.
+
+When a change would give root, `TagAdmin` or `MedicalReader` to someone who still has a temporary
+password, the warning says so: whoever set that password could sign in as them until they have
+chosen their own. If the stored password of someone who would gain one of these tags changes
+while the warning is on screen, pressing its button saves nothing and the next warning names them.
 
 ### Root mode
 

@@ -611,6 +611,9 @@ class MedicalAndContactTests(AwaitingMergeTestCase):
     def check(self, item, stored, extra):
         """`extra` is the action needed on top of <kind>.read."""
         read = f"{item.record_kind}.read"
+        # The site's own rules for people give way to the test's (setUp puts them back).
+        for action in (read, f"{read}_{extra}"):
+            access._declared.pop(action, None)
         declare(read, NeedsTags("Staff"), "read this")
         staff = give(self.ada.pk, tag="Staff", by=SYSTEM)
         self.sign_in()
