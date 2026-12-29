@@ -1,10 +1,13 @@
 """Every page says who may see it, with `page` or `public_page`. core.middleware holds it to that.
 
-One of the two goes on every view. A decorator outside `page` must not do anything that needs
-permission, as it acts before the question is asked. If it answers without running the view,
-as cache_page does once it has an answer, nothing has been asked and the page is refused. So
-is a require_POST outside `page`, with 403 rather than 405. A missing CSRF token and a
-temporary password are answered before any of this.
+One of the two goes on every view. Never use cache_page on any page, wherever it is put and
+even on a public one: every page shows who is signed in, so a stored copy would show the next
+visitor the first one's page.
+
+A decorator outside `page` must not do anything that needs permission, as it acts before the
+question is asked. If it answers without running the view, nothing has been asked and the page
+is refused. So is a require_POST outside `page`, with 403 rather than 405. A missing CSRF
+token and a temporary password are answered before any of this.
 """
 
 from dataclasses import dataclass
