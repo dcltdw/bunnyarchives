@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from core.grants import give, tags_of
 from core.merge import save_or_keep
-from core.models import AwaitingMerge, Role
+from core.models import AwaitingMerge, Grant, Role
 from core.save import SYSTEM, Actor, Delete, Restore, Update, save, versions
 from core.testing import BunnyTestCase
 from people import second_step
@@ -57,6 +57,20 @@ class ClockPutRightScreenTests(Screens, BunnyTestCase):
         self.assertEqual(held(self.bea), ["CheckIn", "KitchenReader"])
         self.press(self.browser.post(f"{page}remove-all/"), page)
         self.assertEqual((held(self.bea), tags_of(self.bea.pk)), ([], frozenset()))
+
+    def test_removing_everything_with_only_some_of_it_dated_ahead(self):
+        give(self.bea.pk, tag="CheckIn", by=SYSTEM)
+        with ahead():
+            give(self.bea.pk, tag="KitchenReader", by=SYSTEM)
+        page = person_at(self.bea)
+        self.press(self.browser.post(f"{page}remove-all/"), page)
+        self.assertEqual(held(self.bea), [])
+        right, wrong = [
+            Grant.objects.get(person_id=self.bea.pk, tag=tag)
+            for tag in ("CheckIn", "KitchenReader")
+        ]
+        self.assertLessEqual(right.removed_at, timezone.now())
+        self.assertGreater(wrong.removed_at, wrong.created_at)
 
     def test_a_role_saved_meanwhile_can_be_deleted_and_put_back(self):
         with ahead():

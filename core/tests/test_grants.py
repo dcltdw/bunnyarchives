@@ -3,6 +3,7 @@ import uuid
 
 from django.utils import timezone
 
+from core.access_change import preview
 from core.grants import (
     give,
     remove_all_staff_access,
@@ -28,6 +29,8 @@ from core.save import (
 )
 from core.testing import BunnyTestCase
 from core.tests.helpers import ada, make_person, moment, on, root_mode
+
+TICK = datetime.timedelta(microseconds=1)
 
 
 def make_role(name, *tags):
@@ -727,3 +730,83 @@ class ClockPutRightTests(GrantTestCase):
             self.assertEqual(done.superseded, ())
             self.assertEqual(tags_of(other.pk), frozenset())
             self.assertEqual(tags_at(other.pk, moment(20)), frozenset())
+
+
+class OneGrantDatedAheadTests(GrantTestCase):
+    """A grant given while the clock was ahead doesn't date the removal of the others."""
+
+    def setUp(self):
+        self.person = make_person()
+
+    def give_on(self, day, tag="Staff", by=ada):
+        with on(day):
+            return give(self.person.pk, tag=tag, by=by)
+
+    def give_several(self, *days, tag="Staff", by=ada):
+        """Grants of one thing all in force, as when old ones are restored."""
+        grants = []
+        for day in days:
+            grants.append(self.give_on(day, tag, by))
+            with on(day):
+                save(Delete(grants[-1]), by=by)
+        for day, grant in zip(days, grants):
+            with on(day):
+                save(Restore(grant), by=by)
+        return grants
+
+    def test_remove_all_staff_access(self):
+        true = self.give_on(1, "TagAdmin")
+        ahead = self.give_on(25, "CheckIn")
+        further = self.give_on(28, "KitchenReader")
+        with on(10):
+            remove_all_staff_access(self.person.pk, ada)
+            self.assertEqual(tags_of(self.person.pk), frozenset())
+        self.assertEqual(stored(true).removed_at, moment(10))
+        self.assertEqual(tags_at(self.person.pk, moment(11)), frozenset())
+        for grant in (ahead, further):  # each just after its own date, not the other's
+            self.assertEqual(stored(grant).removed_at, grant.created_at + TICK)
+        self.assertEqual(tags_at(self.person.pk, moment(26)), frozenset())
+
+    def test_take_away_with_two_grants_of_one_thing(self):
+        for name, days in (("the one named is ahead", (1, 25)), ("the other is", (25, 1))):
+            with self.subTest(name):
+                self.person = make_person()
+                first, second = self.give_several(*days)
+                with on(10):
+                    take_away(second, ada)
+                    self.assertEqual(tags_of(self.person.pk), frozenset())
+                removed_at = {days[0]: stored(first), days[1]: stored(second)}
+                self.assertEqual(removed_at[1].removed_at, moment(10))
+                self.assertEqual(removed_at[25].removed_at, moment(25) + TICK)
+                self.assertEqual(second.removed_at, stored(second).removed_at)
+                self.assertEqual(second.removed_by, ada.person_id)
+
+    def assert_no_root_grant_goes(self, days):
+        """All of them, or none: taking the last away would leave too few holders."""
+        give(make_person().pk, tag="root", by=root_mode)
+        spare = give(make_person().pk, tag="root", by=root_mode)  # while there is one grant less
+        grants = self.give_several(*days, tag="root", by=root_mode)
+        take_away(spare, root_mode)  # leaving two holders, this person one of them
+        named = grants[-1]
+        with on(10):
+            self.assert_refused("fewer than 2", lambda: take_away(named, root_mode))
+        self.assertEqual((named.removed_at, named.removed_by), (None, None))
+        self.assertEqual({stored(grant).removed_at for grant in grants}, {None})
+
+    def test_a_refusal_undoes_all_of_it_when_the_one_named_is_ahead(self):
+        self.assert_no_root_grant_goes((1, 25))
+
+    def test_a_refusal_undoes_all_of_it_when_the_other_is_ahead(self):
+        self.assert_no_root_grant_goes((25, 1))
+
+    def test_a_refusal_leaves_the_grant_named_as_it_was_though_it_was_saved_first(self):
+        self.assert_no_root_grant_goes((1, 25, 5))  # the one named goes along with the first
+
+    def test_a_preview_keeps_nothing(self):
+        self.give_on(1, "TagAdmin")
+        self.give_on(25, "CheckIn")
+        before = everything()
+        with on(10):
+            changes = preview(lambda: remove_all_staff_access(self.person.pk, ada))
+        self.assertEqual([tag.name for tag in changes[0].lost], ["TagAdmin", "CheckIn"])
+        self.assertEqual(everything(), before)
