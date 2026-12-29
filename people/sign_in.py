@@ -28,6 +28,11 @@ _SIGNED_IN_AT = "signed_in_at"
 _STAMP = "sign_in_stamp"
 
 
+_CHANGED_ELSEWHERE = (
+    "Your password was changed elsewhere in the meantime, so this change was not made."
+)
+
+
 class Locked(Exception):
     """Too many wrong tries for this account from this address."""
 
@@ -88,15 +93,30 @@ def _whose(email: str, password: str) -> Person | None:
 
 
 @sensitive_variables()
-def set_password(person: Person, raw: str, by: Actor, must_change: bool = False) -> None:
+def set_password(
+    person: Person,
+    raw: str,
+    by: Actor,
+    must_change: bool = False,
+    *,
+    verified_hash: str | None = None,
+) -> None:
     """Give `person` a new password, which ends their sign-ins.
+
+    When someone changes their own, give `verified_hash`: the hash their current password
+    was checked against. If another one is stored by now, nothing is changed.
 
     Raises ValueError for an empty or over-long one, Busy, and Refusal if it did not take
     effect. Whether it is a good enough password is for the caller to check.
     """
     hashed = hash_password(raw)  # before the database is locked
     try:
+        # Takes the database's write lock as it starts, so what is read in here still
+        # holds when it is written.
         with transaction.atomic():
+            if verified_hash is not None:
+                if Person.all_objects.get(pk=person.pk).password != verified_hash:
+                    raise Refusal(_CHANGED_ELSEWHERE)
             done = save(
                 Update(person, {"password": hashed, "must_change_password": must_change}), by=by
             )

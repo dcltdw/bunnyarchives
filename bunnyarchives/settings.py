@@ -67,6 +67,16 @@ AUTHENTICATION_BACKENDS = ["people.sign_in.SignedInPeople"]
 SILENCED_SYSTEM_CHECKS = ["auth.W004"]
 # Argon2id is slow to guess, and no other kind of hash is accepted.
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.Argon2PasswordHasher"]
+# A new password must be long, and not one that many people use.
+AUTH_PASSWORD_VALIDATORS = [
+    {
+        "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
+        "OPTIONS": {"min_length": 12},
+    },
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+]
+# Whether anyone may make their own account. Policy P30 will take this over.
+SIGN_UP_OPEN = False
 LOGIN_URL = "sign_in"
 # How long a sign-in lasts from when it was made, however much it is used.
 SIGN_IN_LASTS = datetime.timedelta(days=28)

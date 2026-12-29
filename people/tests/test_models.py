@@ -56,6 +56,17 @@ class PersonTests(BunnyTestCase):
         make_person("")
         self.assertEqual(Person.objects.filter(email="").count(), 2)
 
+    def test_a_name_that_would_be_altered_or_cannot_be_read_is_refused_by_save(self):
+        ada = make_person("ada@example.org", name="Ada")
+        for name in ("a\r\nb", "Ada\u202e", "\u200b"):
+            with self.subTest(ascii(name)):
+                for op in (Create(Person(name=name)), Update(ada, {"name": name}, {"name": versions(ada)["name"]})):
+                    with self.assertRaises(ValueError) as raised:
+                        save(op, by=SYSTEM)
+                    self.assertNotIn(name, str(raised.exception))
+        self.assertEqual(Person.all_objects.count(), 1)
+        self.assertEqual(Person.objects.get().name, "Ada")
+
     def test_an_email_that_is_not_tidy_is_refused(self):
         for email in ("Ada@example.org", " ada@example.org", "ada@example.org "):
             with self.subTest(email), self.assertRaisesMessage(ValueError, "person.email"):

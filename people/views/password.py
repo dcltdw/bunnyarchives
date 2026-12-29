@@ -1,0 +1,63 @@
+"""The page for changing your password."""
+
+from django.contrib.auth import HASH_SESSION_KEY, update_session_auth_hash
+from django.contrib.auth.decorators import login_required
+from django.shortcuts import redirect, render
+from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
+
+from core.save import Actor, Refusal
+from people.forms import ChangePasswordForm
+from people.sign_in import Busy, Locked, set_password, try_password
+from people.views.sign_in import LOCKED
+
+NOT_CURRENT = "That is not your current password."
+_CHANGED = "password_changed"  # in the session, until the page has said so
+
+
+@sensitive_variables()
+@sensitive_post_parameters("current_password", "new_password")
+@never_cache
+@login_required
+def change_password(request):
+    form = ChangePasswordForm(request.POST if request.method == "POST" else None)
+    status = 200
+    if form.is_valid():
+        try:
+            if _change(request, **form.cleaned_data):
+                request.session[_CHANGED] = True
+                return redirect("change_password")  # so reloading doesn't send it again
+            form.add_error("current_password", NOT_CURRENT)
+        except Locked:
+            form.add_error(None, LOCKED)
+        except Refusal as refusal:
+            form.add_error(None, str(refusal))
+        except Busy as busy:
+            form.add_error(None, str(busy))
+            status = 503
+    changed = request.method == "GET" and request.session.pop(_CHANGED, False)
+    context = {"form": form, "changed": changed}
+    return render(request, "change_password.html", context, status=status)
+
+
+@sensitive_variables()
+def _change(request, current_password, new_password) -> bool:
+    """Change the signed-in person's password. False if the current one is wrong.
+
+    Raises Locked, Busy and Refusal.
+    """
+    # The person as the database has them now, not request.user. A wrong password counts
+    # towards the lock, as at sign-in.
+    person = try_password(request, request.user.email, current_password)
+    if person is None:
+        return False
+    if person.password != request.user.password:
+        # Checking it made the old hash again, which would end this sign-in even if nothing
+        # else happens. Saved now, under the same cookie: Django doesn't save the session
+        # when the answer is "busy".
+        request.session[HASH_SESSION_KEY] = person.get_session_auth_hash()
+        request.session.save()
+    # Only if nobody has changed it since it was checked, such as by setting a temporary one.
+    set_password(person, new_password, by=Actor(person.pk), verified_hash=person.password)
+    update_session_auth_hash(request, person)  # the other sign-ins end, and this one stays
+    return True

@@ -230,6 +230,19 @@ class SetPasswordTests(BunnyTestCase):
         self.assertEqual((self.ada.password, self.ada.must_change_password), before)
 
 
+    def test_given_a_verified_hash_it_changes_only_that_one(self):
+        verified = self.ada.password
+        meanwhile = Person.objects.get(pk=self.ada.pk)
+        set_password(meanwhile, "set by someone else", by=SYSTEM, must_change=True)
+        before = self.stored()
+        with self.assertRaisesMessage(Refusal, "changed elsewhere in the meantime"):
+            set_password(self.ada, "a brand new password", by=SYSTEM, verified_hash=verified)
+        self.assertEqual(self.stored(), before)
+        self.assertEqual((self.ada.password, self.ada.must_change_password), before)
+        set_password(self.ada, "a brand new password", by=SYSTEM, verified_hash=before[0])
+        self.assertTrue(Person.objects.get(pk=self.ada.pk).check_password("a brand new password"))
+
+
 class HashUpgradeTests(BunnyTestCase):
     def setUp(self):
         with weaker:
@@ -336,6 +349,39 @@ class AtTheSameMomentTests(BunnyTransactionTestCase):
             thread.join(timeout=60)
         self.assertEqual(could_write, [True] * len(worked_out))
         self.assertEqual(len(worked_out), 4)
+
+    def test_nothing_can_write_between_the_look_at_the_hash_and_the_change(self):
+        written, others, got_in = threading.Event(), [], []
+
+        def write():
+            try:
+                failures.note("someone@example.org", "192.0.2.99")
+                written.set()
+            finally:
+                connection.close()
+
+        def let_another_try_to_write_after_the_look(execute, sql, params, many, context):
+            result = execute(sql, params, many, context)
+            if not others and sql.startswith("SELECT") and "people_person" in sql:
+                others.append(threading.Thread(target=write))
+                others[0].start()
+                got_in.append(written.wait(timeout=0.5))  # time enough, if it is let in
+            return result
+
+        def save_noting_whether_it_got_in(*ops, by):
+            got_in.append(written.is_set())
+            return save(*ops, by=by)
+
+        with (
+            connection.execute_wrapper(let_another_try_to_write_after_the_look),
+            mock.patch("people.sign_in.save", side_effect=save_noting_whether_it_got_in),
+        ):
+            set_password(
+                self.ada, "a brand new password", by=SYSTEM, verified_hash=self.ada.password
+            )
+        others[0].join(timeout=60)
+        self.assertEqual(got_in, [False, False])  # it had to wait, up to the change
+        self.assertTrue(written.is_set())  # and then got its turn
 
     @ours
     def test_nor_is_it_locked_while_a_hash_is_upgraded(self):
