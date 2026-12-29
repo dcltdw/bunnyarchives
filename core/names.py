@@ -1,4 +1,4 @@
-"""Names people type: what may be in one, and when two look the same.
+"""Names people type: what may be in one, and when two count as the same.
 
 For the names of accounts and of Roles. No message here quotes the name.
 """
@@ -42,7 +42,11 @@ def check_name(value):
 
 
 def folded(name: str) -> str:
-    """What two names have in common when they look the same, or differ only in capitals."""
+    """What two names have in common if they differ only in capitals, spacing or hidden characters.
+
+    Spacing means how many spaces, and of what kind, are between words or at the ends. Other
+    names can still look alike, such as with letters from another alphabet.
+    """
     seen = "".join(
         character
         for character in name
@@ -51,4 +55,4 @@ def folded(name: str) -> str:
         and character not in _UNSEEN_MARKS
     )
     # NFKC also makes one of the kinds of space, such as the one that doesn't break.
-    return unicodedata.normalize("NFKC", seen.casefold()).strip()
+    return " ".join(unicodedata.normalize("NFKC", seen.casefold()).split())

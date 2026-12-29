@@ -73,13 +73,15 @@ starts a fresh one.
 - The site's pages may only send forms to the site itself.
 - Tags, Roles and grants. The 39 tags are a fixed list, and the nine default
   Roles can be added and each put back as it was. A campaign's own Roles can't
-  include root, and no two can have names that look the same. A line or
-  paragraph separator in a name is now refused, for accounts as for Roles. Who
-  gave or took away a Role or tag, and when, is kept, so the program can work out
-  what someone held at a past moment. Root is given and taken away only from root
-  mode or by the program itself. No action can lower the number of people who
-  hold it below 2, or raise it above 4. There are no pages for any of this yet,
-  and nothing adds the default Roles until the setup wizard does.
+  include root, and no two can have names that differ only in capitals, in
+  spacing or in hidden characters such as a zero-width space. Names can still
+  look alike in other ways, such as with letters from another alphabet. A line
+  or paragraph separator in a name is now refused, for accounts as for Roles.
+  Who gave or took away a Role or tag, and when, is kept, so the program can
+  work out what someone held at a past moment. Root is given and taken away only
+  from root mode or by the program itself. No action can lower the number of
+  people who hold it below 2, or raise it above 4. There are no pages for any of
+  this yet, and nothing adds the default Roles until the setup wizard does.
 
 ### Changed
 

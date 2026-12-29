@@ -221,7 +221,7 @@ class RoleRuleTests(BunnyTestCase):
             with self.subTest(ascii(name)):
                 self.assert_refused(message, Create(Role(name=name)))
 
-    def test_names_that_look_the_same_are_the_same_name(self):
+    def test_names_that_differ_only_in_hidden_characters_are_the_same_name(self):
         make_role("Event lead")
         for name in (
             "Event lead\u200b",  # a zero-width space
@@ -234,6 +234,21 @@ class RoleRuleTests(BunnyTestCase):
         ):
             with self.subTest(ascii(name)):
                 self.assert_refused("already has this name", Create(Role(name=name)))
+
+    def test_names_that_differ_only_in_runs_of_spaces_are_the_same_name(self):
+        make_role("Event lead")
+        make_role("Cooks  crew")  # two spaces
+        for name in (
+            "Event  lead",
+            "Event   lead",
+            "Event \u00a0lead",  # one of each kind of space
+            "Event \u200b lead",  # a hidden character between two
+            "Event\u3000lead",  # a wide space
+            "Cooks crew",
+        ):
+            with self.subTest(ascii(name)):
+                self.assert_refused("already has this name", Create(Role(name=name)))
+        make_role("Eventlead")  # no space at all is another name
 
     def test_hidden_characters_a_name_is_spelled_with_are_kept(self):
         name = "Cooks \U0001f469\u200d\U0001f373"  # with a zero-width joiner

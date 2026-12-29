@@ -16,6 +16,7 @@ from core.save import (
     Actor,
     Create,
     Delete,
+    Purge,
     Refusal,
     Restore,
     Update,
@@ -73,6 +74,11 @@ def _check_removal(grant, by):
         )
 
 
+# Changing either alone, even to what it was, would get in the way of a true removal that
+# arrives later, dated before this change.
+_TOGETHER = "Who took something away, and when, are only recorded together, as it is taken away."
+
+
 def _check_history(grant, was, by):
     """Refuse to make up, or alter, what someone held at a past moment: tags_at goes by it.
 
@@ -93,11 +99,19 @@ def _check_history(grant, was, by):
             raise Refusal("A removal can't be changed or undone: give it again instead.")
     elif grant.removed_at is not None:  # this save records the removal
         _check_removal(grant, by)
+    elif grant.removed_by != was.removed_by:
+        raise Refusal(_TOGETHER)
 
 
 @after_save("grant", before=_grants_named)
 def _check_grants(ops, by, stood):
     marked = {op.record.pk for op in ops if isinstance(op, (Delete, Restore))}
+    # A purge gives a part a new version even if it was empty.
+    purged = {
+        op.record.pk
+        for op in ops
+        if isinstance(op, Purge) and {"removed_by", "removed_at"}.intersection(op.parts)
+    }
     for pk, grant in _grants_named(ops).items():
         # A delete or restore says whether a grant counted from when it is dated, and that
         # can be in the past.
@@ -105,6 +119,8 @@ def _check_grants(ops, by, stood):
             _need_root(by)
         was = stood.get(pk)
         _check_history(grant, was, by)
+        if pk in purged and was and was.removed_at is None:
+            raise Refusal(_TOGETHER)
         if was:  # what it gives was checked when it was new, and hasn't changed
             continue
         if (grant.role_id is None) == (grant.tag == ""):

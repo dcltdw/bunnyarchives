@@ -321,6 +321,23 @@ class GrantRuleTests(GrantTestCase):
         self.assertEqual(tags_at(self.person.pk, moment(2)), {"Staff"})
         self.assertEqual(tags_at(self.person.pk, moment(4)), frozenset())
 
+    def test_nothing_gets_in_the_way_of_a_removal_that_arrives_late(self):
+        with on(1):
+            staff = give(self.person.pk, tag="Staff", by=ada)
+            root, *_ = [give(make_person().pk, tag="root", by=SYSTEM) for _ in range(3)]
+        for grant, remover in ((staff, ada), (root, root_mode)):
+            with self.subTest(grant.tag), on(8):
+                for op in (
+                    Update(grant, {"removed_by": uuid.uuid4()}),  # on its own
+                    Purge(grant, ("removed_by",)),  # empty already, but a newer version
+                    Purge(grant, ("removed_at",)),
+                ):
+                    self.assert_refused("recorded together", lambda: save(op, by=ada))
+                update, made_at = removed(grant, remover, moment(3))
+                done = save(update, by=remover, made_at=made_at)
+                self.assertEqual(done.superseded, ())
+                self.assertEqual(stored(grant).removed_at, moment(3))
+
     def test_nothing_is_taken_away_before_it_was_given(self):
         with on(3):
             grant = give(self.person.pk, tag="Staff", by=ada)
