@@ -14,9 +14,13 @@ refused: it would beat everything made after it.
 
 A change made now, on this machine, is never late, however far ahead of the clock what it
 replaces is dated, as after the clock has been wrong. Its whole action is then dated just
-after the latest of what it replaces. So it may be recorded with a date ahead of the real
-time, but not with one before what it replaced, which the history (core.grants.tags_at) and
-core.tidy go by.
+after the latest date it replaces: that of each part it changes, and of the deleted mark of
+each record it marks. So it may be recorded with a date ahead of the real time.
+
+The dates of one record's lines can still run backwards. A record's mark has a date only once
+it has been deleted or restored by itself, not as it is created or deleted with its parent.
+So a delete can be dated before the record was created, or before the line of an earlier
+delete that came with its parent's.
 
 What is done in root mode is written to the root log as well (core.root_log).
 
@@ -68,7 +72,8 @@ SYSTEM = Actor(None)  # the program itself
 # clock to be this far off the server's at hand-over.
 MAX_CLOCK_AHEAD = datetime.timedelta(seconds=30)
 
-# As a value in an Update: the time that the action is dated, which save() settles.
+# As a value in an Update: the time that the action is dated, which save() settles. It is for
+# save() only: core.merge.save_or_keep can't keep an edit that holds it.
 WHEN_MADE = object()
 
 

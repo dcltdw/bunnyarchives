@@ -10,7 +10,8 @@ from core.merge import save_or_keep
 from core.models import AwaitingMerge, Grant, Role
 from core.save import SYSTEM, Actor, Delete, Restore, Update, save, versions
 from core.testing import BunnyTestCase
-from people import second_step
+from core import tidy
+from people import failures, second_step
 from people.models import Person
 from people.sign_in import end_sign_ins
 from people.tests.helpers import RIGHT, at, make_person
@@ -27,6 +28,9 @@ from people.tests.test_people import reset_of, seen_on, shown_password, signs_in
 
 DAN = "dan@example.org"
 CHOSEN = "a made up passphrase"
+
+
+IP = "127.0.0.1"  # where signs_in comes from
 
 
 def ahead(**how_far):
@@ -153,3 +157,23 @@ class ClockPutRightScreenTests(Screens, BunnyTestCase):
         response = self.browser.post(f"/awaiting-merge/{item.pk}/settle/")
         self.assertRedirects(response, "/awaiting-merge/", fetch_redirect_response=False)
         self.assertTrue(AwaitingMerge.objects.get(pk=item.pk).settled)
+
+    def test_locks_from_wrong_tries_made_meanwhile_stay_until_the_app_is_reset(self):
+        """What the README says of them."""
+        dan = make_person(DAN)
+        with ahead():
+            for _ in range(failures.LIMIT):
+                failures.count_try(DAN, IP)
+            for number in range(failures.CODE_LIMIT):  # from addresses of their own
+                failures.count_code_try(DAN, f"192.0.2.{number + 10}", dan.pk)
+
+        def locked():
+            return (
+                not signs_in(DAN, RIGHT),
+                failures.count_code_try(DAN, "192.0.2.1", dan.pk) is None,
+            )
+
+        tidy.run()
+        self.assertEqual(locked(), (True, True))
+        second_step.reset(dan, by=SYSTEM)  # though they have no app
+        self.assertEqual(locked(), (False, False))

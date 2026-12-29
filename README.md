@@ -94,8 +94,15 @@ one, in root mode.
 **If the server's clock was wrong**, correct it, and if you are still setting up, run `start_setup`
 again for a new code. What was saved while the clock was wrong can still be changed once it is
 right: passwords can be changed, access given meanwhile can be taken away, and accounts can be
-deleted. A change to something that is dated ahead is recorded just after that date, so the history
-can show a later date than the day it was really made.
+deleted. A change to something that is dated ahead can be recorded just after that date, so the
+history can show a later date than the day it was really made.
+
+Wrong passwords and codes typed while the clock was ahead are the exception. Five can keep that
+email locked from that address, and ten wrong codes can keep the account's codes locked from
+anywhere, until that date. Resetting the account's authenticator app forgets them, even for an
+account with no app: see "To start again" under
+[A code from an authenticator app](#a-code-from-an-authenticator-app). It also signs the person out
+everywhere, and takes their app away if they have one.
 
 **Writing the answers in advance.** Copy [docs/setup-file.example.toml](docs/setup-file.example.toml)
 to somewhere outside this folder, as it will hold people's names and email addresses, edit it, and
