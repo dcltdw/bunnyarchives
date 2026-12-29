@@ -15,6 +15,7 @@ from django.core.exceptions import ValidationError
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils.html import format_html
 
 from core.access import NeedsTags, declare
 from core.grants import give, remove_all_staff_access, tags_of, take_away
@@ -61,7 +62,8 @@ class GiveForm(forms.Form):
 @page("grant.read")
 def access_list(request):
     accounts = Person.objects.values_list("pk", "name", "email")
-    context = {"people": sorted(accounts, key=lambda row: (folded(row[1]), row[2], str(row[0])))}
+    ordered = sorted(accounts, key=lambda row: (folded(row[1]), row[2], str(row[0])))
+    context = {"people": [(row[0], person_label(*row)) for row in ordered]}
     return render(request, "access_list.html", context)
 
 
@@ -82,6 +84,7 @@ def person_access(request, person_id):
     live = sorted(Role.objects.exclude(pk__in=roles), key=lambda role: folded(role.name))
     context = {
         "person": person,
+        "ending": person.pk.hex[-6:],  # as person_label tells apart those with no email
         "roles": [(grant, role_shown(grant.role)) for grant in roles.values()],
         "singles": [(grant, listed([name])[0]) for name, grant in singles.items()],
         "now": listed(tags_of(person.pk)),
@@ -169,13 +172,14 @@ class _OfOnePerson(Proposal):
         self.person_id = person_id
         self.about = about
         self.back = self.done = reverse("person_access", args=[person_id])
+        self.done_needs = "grant.read"
 
     def person(self) -> Person:
         return _account(self.person_id)
 
     def who(self) -> str:
         person = self.person()
-        return person_label(person.name, person.email)
+        return person_label(person.pk, person.name, person.email)
 
     def in_force(self):
         return Grant.objects.filter(person_id=self.person_id, removed_at=None)
@@ -212,9 +216,9 @@ class Give(_OfOnePerson):
 
     def shown(self):
         if role := self.role_now():
-            return {"headline": f"Give {self.who()} the Role “{role['name']}”"}
+            return {"headline": format_html("Give {} the Role “{}”", self.who(), role["name"])}
         tag = self.data["tag"]
-        return {"headline": f"Give {self.who()} the tag {tag}", "tag": TAGS[tag]}
+        return {"headline": format_html("Give {} the tag {}", self.who(), tag), "tag": TAGS[tag]}
 
 
 class TakeAway(_OfOnePerson):
@@ -243,11 +247,11 @@ class TakeAway(_OfOnePerson):
     def shown(self):
         grant = self.grant()
         if grant.role is None:
-            headline = f"Take the tag {grant.tag} away from {self.who()}"
+            headline = format_html("Take the tag {} away from {}", grant.tag, self.who())
             return {"headline": headline, "tag": listed([grant.tag])[0]}
         role = role_shown(grant.role)
         called = "a deleted Role" if role["deleted"] else f"the Role “{role['name']}”"
-        return {"headline": f"Take {called} away from {self.who()}"}
+        return {"headline": format_html("Take {} away from {}", called, self.who())}
 
 
 class RemoveAll(_OfOnePerson):
@@ -273,6 +277,6 @@ class RemoveAll(_OfOnePerson):
                     "a deleted Role" if role["deleted"] else f"the Role “{role['name']}”"
                 )
         return {
-            "headline": f"Remove all staff access from {self.who()}",
+            "headline": format_html("Remove all staff access from {}", self.who()),
             "taken": list(taken.values()),
         }

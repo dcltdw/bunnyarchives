@@ -7,6 +7,7 @@ import uuid
 from html.parser import HTMLParser
 from unittest import mock
 
+from django.contrib.sessions.middleware import SessionMiddleware
 from django.db import connection
 from django.test import Client
 
@@ -17,7 +18,7 @@ from core.roles import DEFAULT_ROLES, install_default_roles
 from core.save import SYSTEM, Actor, Create, Delete, Update, save, versions
 from core.tags import TAGS
 from core.testing import BunnyTestCase, BunnyTransactionTestCase
-from people.tests.helpers import RIGHT, make_person
+from people.tests.helpers import RIGHT, make_person, same_browser
 from people.tests.test_second_step import CodeClock
 
 ADA, BEA, CAT, DAN = "ada@example.org", "bea@example.org", "cat@example.org", "dan@example.org"
@@ -25,6 +26,9 @@ ROLES, NEW, ACCESS = "/roles/", "/roles/new/", "/access/"
 CHANGED_SINCE = "Someone else changed something after you were shown the warning"
 NOTHING = "Nothing was changed"
 IN_PLACE_OF = "since you filled in the form. Saving puts what you chose in place of theirs."
+SAVED = "The change was saved."
+ALREADY = "This change was already saved"
+NO_LONGER = "These screens are no longer available to you."
 ROOT_ONLY = "Root can only be given or taken away from root mode."
 
 
@@ -70,6 +74,10 @@ def grant_of(person, **what):
 
 def names(tags):
     return [tag.name for tag in tags]
+
+
+def labelled(name, email):
+    return f"<bdi>{name}</bdi> (<bdi>{email}</bdi>)"
 
 
 def affected(response):
@@ -235,6 +243,14 @@ class RoleScreenTests(ScreenTestCase):
         self.assert_done(self.confirm(warning), ROLES)
         role = Role.objects.get(name="Door")
         self.assertEqual((role.tags, role.created_by), (["BanViewer", "CheckIn"], self.ada.pk))
+
+    def test_only_a_warnings_form_is_marked_to_be_read_first(self):
+        warning = self.edit(self.writers, tags=["CheckIn"])
+        marked = re.findall(r"<form[^>]*\bdata-read-first\b[^>]*>", warning.content.decode())
+        address = warning.wsgi_request.path
+        self.assertEqual(marked, [f'<form method="post" action="{address}" data-read-first>'])
+        for address in (ROLES, NEW, role_at(self.writers), ACCESS, person_at(self.bea)):
+            self.assertNotContains(self.get(address), "data-read-first")
 
     def test_nothing_is_saved_until_confirmed(self):
         before = everything()
@@ -573,6 +589,201 @@ class RoleRefusalTests(ScreenTestCase):
                 self.assertEqual(everything(), before)
 
 
+class RefusedConfirmationTests(ScreenTestCase):
+    """A confirm that a rule refuses leaves the form as out of date as it was."""
+
+    def setUp(self):
+        super().setUp()
+        self.writers = make_role("Writers", "Committer")
+        give(self.cat.pk, role=self.writers, by=SYSTEM)
+
+    def refused_for_the_name(self, meanwhile=lambda: None):
+        warning = self.edit(self.writers, name="Scribes", tags=["CheckIn"])
+        meanwhile()
+        make_role("Scribes")
+        response = self.confirm(warning)
+        self.assertContains(response, "Another Role already has this name.")
+        data = filled(response, role_at(self.writers))
+        self.assertEqual((data["name"], data["tags"]), (["Scribes"], ["CheckIn"]))
+        return data | {"name": ["Scribes2"]}
+
+    def test_the_next_send_keeps_what_someone_else_changed_meanwhile(self):
+        data = self.refused_for_the_name(
+            lambda: change_role(self.writers, tags=["EventHost"], by=Actor(self.bea.pk))
+        )
+        response = self.browser.post(role_at(self.writers), data)
+        self.assertTemplateUsed(response, "change_kept.html")
+        self.assertEqual(as_stored(self.writers), ("Writers", ["EventHost"]))
+        kept = {item.part: item.submitted for item in AwaitingMerge.objects.all()}
+        self.assertEqual(kept, {"name": "Scribes2", "tags": ["CheckIn"]})
+
+    def test_with_nothing_else_changed_the_next_send_is_warned_as_usual(self):
+        data = self.refused_for_the_name()
+        warning = self.browser.post(role_at(self.writers), data)
+        self.assertNotContains(warning, IN_PLACE_OF)
+        self.assert_done(self.confirm(warning), ROLES)
+        self.assertEqual(as_stored(self.writers), ("Scribes2", ["CheckIn"]))
+
+
+class DeletedRoleTests(ScreenTestCase):
+    """What a deleted Role held is not shown, however its address is asked."""
+
+    def setUp(self):
+        super().setUp()
+        self.secret = make_role("Ambush planners", "BanViewer")
+        self.sent = self.edit_form(self.secret)
+        save(Delete(stored(self.secret)), by=SYSTEM)
+
+    def assert_only_says_deleted(self, data):
+        before = everything()
+        response = self.browser.post(role_at(self.secret), data)
+        self.assertContains(response, "This Role has been deleted.")
+        self.assertContains(response, f'href="{ROLES}"')
+        self.assertNotContains(response, "Ambush planners")
+        self.assertNotContains(response, TAGS["BanViewer"].gates)
+        self.assertNotContains(response, "<form method=\"post\" action=\"/roles/")
+        self.assertEqual(everything(), before)
+
+    def test_a_post_with_no_state(self):
+        self.assert_only_says_deleted({})
+        self.assert_only_says_deleted(self.sent | {"state": "nonsense"})
+
+    def test_an_unchanged_form(self):
+        self.assert_only_says_deleted(self.sent)
+
+    def test_an_over_long_name(self):
+        self.assert_only_says_deleted(self.sent | {"name": "x" * 101})
+
+
+class AlreadySavedTests(ScreenTestCase):
+    """The same button pressed again, as without JavaScript, or after Back."""
+
+    def setUp(self):
+        super().setUp()
+        self.writers = make_role("Writers", "Committer")
+
+    def pressed_twice(self, warning, done):
+        token = self.token(warning)
+        self.assert_done(self.confirm(warning, token=token), done)
+        before = everything()
+        again = self.confirm(warning, token=token)
+        self.assertContains(again, ALREADY)
+        self.assertNotContains(again, "Someone else")
+        self.assertNotContains(again, "already has this name")
+        self.assertContains(again, f'href="{done}"')
+        self.assertEqual(everything(), before)
+        # Said here, so it is not said again by whatever is looked at next.
+        self.assertNotContains(self.get(done), SAVED)
+        return token
+
+    def test_an_edit(self):
+        self.pressed_twice(self.edit(self.writers, tags=["CheckIn"]), ROLES)
+
+    def test_a_new_role(self):
+        self.pressed_twice(self.browser.post(NEW, {"name": "Door", "tags": ["CheckIn"]}), ROLES)
+
+    def test_a_gift(self):
+        warning = self.browser.post(person_at(self.bea, "give/"), {"tag": "CheckIn"})
+        self.pressed_twice(warning, person_at(self.bea))
+
+    def test_it_is_still_known_after_later_changes_and_is_not_made_again(self):
+        warning = self.edit(self.writers, tags=["CheckIn"])
+        token = self.pressed_twice(warning, ROLES)
+        self.assert_done(self.confirm(self.edit(self.writers, tags=["Committer"])), ROLES)
+        before = everything()
+        self.assertContains(self.confirm(warning, token=token), ALREADY)
+        self.assertEqual(everything(), before)
+
+    def test_it_is_noted_with_the_change_and_not_only_as_the_request_ends(self):
+        # A second press may be let in between the two.
+        warning = self.edit(self.writers, tags=["CheckIn"])
+        token = self.token(warning)
+        with mock.patch.object(
+            SessionMiddleware, "process_response", lambda self, request, response: response
+        ):
+            self.confirm(warning, token=token)
+        self.assertContains(self.confirm(warning, token=token), ALREADY)
+
+    def test_one_that_was_not_applied_is_not_called_saved(self):
+        warning = self.edit(self.writers, tags=["CheckIn"])
+        change_role(self.writers, tags=["EventHost"])
+        self.confirm(warning)
+        again = self.confirm(warning)
+        self.assertNotContains(again, ALREADY)
+        self.assertContains(again, CHANGED_SINCE)
+
+
+class OwnAccessTests(ScreenTestCase):
+    """A change that takes these screens away from whoever makes it."""
+
+    def assert_saved_and_gone(self, warning):
+        response = self.confirm(warning)
+        self.assertContains(response, SAVED)
+        self.assertContains(response, NO_LONGER)
+        for address in (ROLES, ACCESS):
+            self.assertNotContains(response, f'href="{address}')
+        # Nothing is left over to be said later.
+        give(self.ada.pk, tag="TagAdmin", by=SYSTEM)
+        self.assertNotContains(self.get(ROLES), SAVED)
+        self.assertNotContains(self.get(person_at(self.ada)), SAVED)
+
+    def test_taking_away_ones_own_tagadmin(self):
+        address = person_at(self.ada, f"take-away/{self.admin_grant.pk}/")
+        self.assert_saved_and_gone(self.browser.post(address))
+
+    def test_removing_all_of_ones_own_access(self):
+        self.assert_saved_and_gone(self.browser.post(person_at(self.ada, "remove-all/")))
+
+    def test_changing_the_role_that_gave_it(self):
+        admins = make_role("Admins", "TagAdmin")
+        give(self.ada.pk, role=admins, by=SYSTEM)
+        take_away(self.admin_grant, by=SYSTEM)
+        self.assert_saved_and_gone(self.edit(admins, tags=["CheckIn"]))
+
+    def test_one_who_keeps_the_screens_is_sent_on_as_usual(self):
+        give(self.ada.pk, role=make_role("Admins", "TagAdmin"), by=SYSTEM)
+        address = person_at(self.ada, f"take-away/{self.admin_grant.pk}/")
+        self.assert_done(self.confirm(self.browser.post(address)), person_at(self.ada))
+        self.assertContains(self.get(person_at(self.ada)), SAVED)
+
+
+class NamesTests(ScreenTestCase):
+    """A name written right to left must not move what is beside it."""
+
+    def setUp(self):
+        super().setUp()
+        self.writers = make_role("Writers", "Committer")
+        self.sams = [make_person("", name="Sam <b>") for _ in range(2)]
+        for person in (self.bea, *self.sams):
+            give(person.pk, role=self.writers, by=SYSTEM)
+
+    def labels(self):
+        ends = [person.pk.hex[-6:] for person in self.sams]
+        self.assertNotEqual(*ends)
+        sams = [f"<bdi>Sam &lt;b&gt;</bdi> (no email, account ending {end})" for end in ends]
+        return [labelled("Bea", BEA), *sams]
+
+    def test_the_access_list_sets_each_apart(self):
+        response = self.get(ACCESS)
+        for label in self.labels():
+            self.assertContains(response, label)
+
+    def test_the_warning_sets_each_apart(self):
+        warning = self.edit(self.writers, tags=["CheckIn"])
+        for label in self.labels():
+            self.assertContains(warning, f"<h3>{label}</h3>", html=False)
+
+    def test_a_headline_and_a_persons_page(self):
+        label = self.labels()[1]
+        warning = self.browser.post(person_at(self.sams[0], "remove-all/"))
+        self.assertContains(warning, f"Remove all staff access from {label}")
+        response = self.get(person_at(self.sams[0]))
+        self.assertContains(response, "<h1>Access for <bdi>Sam &lt;b&gt;</bdi></h1>")
+        self.assertContains(response, f"account ending {self.sams[0].pk.hex[-6:]}")
+        response = self.get(person_at(self.bea))
+        self.assertContains(response, f"<bdi>{BEA}</bdi>")
+
+
 class ConfirmationTests(ScreenTestCase):
     def setUp(self):
         super().setUp()
@@ -693,7 +904,7 @@ class AccessScreenTests(ScreenTestCase):
     def test_giving_a_role_warns_then_gives(self):
         before = everything()
         warning = self.give_it(self.bea, role=str(self.writers.pk))
-        self.assertContains(warning, "Give Bea (bea@example.org) the Role “Writers”")
+        self.assertContains(warning, f"Give {labelled('Bea', BEA)} the Role “Writers”")
         self.assertEqual(affected(warning), {self.bea.pk: (["Committer", "LetterReader"], [])})
         self.assertEqual(everything(), before)
         self.assert_done(self.confirm(warning), person_at(self.bea))
@@ -709,7 +920,7 @@ class AccessScreenTests(ScreenTestCase):
         data = filled(self.get(person_at(self.bea)), address)
         before = everything()
         warning = self.browser.post(address, data)
-        self.assertContains(warning, "Take the tag CheckIn away from Bea (bea@example.org)")
+        self.assertContains(warning, f"Take the tag CheckIn away from {labelled('Bea', BEA)}")
         self.assertEqual(affected(warning), {self.bea.pk: ([], ["CheckIn"])})
         self.assertContains(warning, "<strong>Loses:</strong>")
         self.assertEqual(everything(), before)
@@ -843,7 +1054,7 @@ class AccessScreenTests(ScreenTestCase):
         warning = self.browser.post(address)
         self.assertEqual(affected(warning), {self.ada.pk: ([], ["TagAdmin"])})
         self.assertContains(warning, "(you)")
-        self.assert_done(self.confirm(warning), person_at(self.ada))
+        self.assertContains(self.confirm(warning), NO_LONGER)
         self.assertEqual(self.browser.get(person_at(self.ada)).status_code, 403)
 
 
@@ -1011,3 +1222,39 @@ class OneTransactionTests(Screens, BunnyTransactionTestCase):
         change = Change.objects.filter(record_id=writers.pk, op="update", part="tags").get()
         grant = Change.objects.filter(record_kind="grant", part="role").latest("seq")
         self.assertLess(change.seq, grant.seq)
+
+    def test_a_second_press_that_was_waiting_is_told_it_was_saved(self):
+        writers = make_role("Writers", "Committer")
+        warning = self.edit(writers, tags=["CheckIn"])
+        token = self.token(warning)
+        # Another request of the same sign-in, which reads its session before the first
+        # one is done.
+        second, answers = same_browser(self.browser), []
+        real = core.views.warning.fingerprint
+
+        def press_again():
+            try:
+                answers.append(second.post(role_at(writers), {"confirmation": token}))
+            finally:
+                connection.close()
+
+        thread = threading.Thread(target=press_again)
+
+        def then_it_is_pressed_again(changes):
+            found = real(changes)
+            if not thread.ident:
+                thread.start()
+                thread.join(timeout=1)  # it gets as far as waiting for the write lock
+            return found
+
+        with mock.patch.object(core.views.warning, "fingerprint", then_it_is_pressed_again):
+            self.assert_done(self.confirm(warning, token=token), ROLES)
+        thread.join(timeout=20)
+        self.assertEqual([response.status_code for response in answers], [200])
+        self.assertContains(answers[0], ALREADY)
+        lines = Change.objects.filter(record_id=writers.pk, op="update", part="tags")
+        self.assertEqual(lines.count(), 1)
+        # What was said to the second request is not said again, and what it wrote of the
+        # session didn't undo what the first noted.
+        self.assertNotContains(self.get(ROLES), SAVED)
+        self.assertContains(self.confirm(warning, token=token), ALREADY)

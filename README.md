@@ -115,9 +115,11 @@ install_default_roles(SYSTEM)
 Make a second account with `dev_person` to have someone to give them to. Every change first shows
 who would gain and who would lose which tags, and is saved only when you press **Save this
 change**. That button works for 10 minutes, and if anything about Roles or who holds them changes
-meanwhile, you are shown the warning again instead. If someone else changes the same part of a
-Role while you have its form open, yours is kept under **My edits awaiting merge** and theirs
-stays.
+meanwhile, you are shown the warning again instead. With JavaScript on, it does nothing for the
+first second, so that a double click can't save a change before its warning is read. Once it has
+made its change, pressing it again only says that the change was saved. If someone else changes
+the same part of a Role while you have its form open, yours is kept under **My edits awaiting
+merge** and theirs stays.
 
 Taking `TagAdmin` away from yourself takes these screens away too; give it back from the terminal.
 

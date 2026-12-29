@@ -129,6 +129,10 @@ def after_save(*kinds: str, before=None):
     all of it. The objects in `ops` are not brought up to date until every check has passed,
     so read the database to see how things now stand.
 
+    It also runs for a change that is only tried: a preview makes the change and undoes it
+    (core.access_change). So a check must touch nothing but the database, or leave the rest
+    to transaction.on_commit, which a change that is undone never reaches.
+
     A rule about a change, not only about how things end up, also needs `before(ops)`. It
     runs inside the same transaction before anything is written, and what it returns is
     passed on: `check(ops, by, stood)`. It runs for every save, whatever `ops` touch.

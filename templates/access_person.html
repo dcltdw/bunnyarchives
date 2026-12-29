@@ -3,8 +3,8 @@
 {% block title %}Access for {{ person.name|default:"No name" }} – bunnyarchives{% endblock %}
 
 {% block content %}
-  <h1>Access for {{ person.name|default:"No name" }}</h1>
-  <p>{{ person.email|default:"No email" }}{% if person.pk == request.viewer.person_id %} (you){% endif %}</p>
+  <h1>Access for <bdi>{{ person.name|default:"No name" }}</bdi></h1>
+  <p>{% if person.email %}<bdi>{{ person.email }}</bdi>{% else %}No email, account ending {{ ending }}{% endif %}{% if person.pk == request.viewer.person_id %} (you){% endif %}</p>
   <p><a href="{% url 'access_list' %}">Everyone</a></p>
   {% if saved %}<p class="saved" role="status">The change was saved.</p>{% endif %}
   <p>You will be shown who gains and loses access before anything is saved.</p>

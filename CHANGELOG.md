@@ -133,11 +133,15 @@ starts a fresh one.
   losses marked in words, and is saved only when confirmed, within 10 minutes and
   only if no Role or grant has changed since. A Role form sent after someone else
   changed the same part is kept as *Awaiting Merge*, and its comparison now shows
-  what the Role holds.
-- A second send of the same form, as from a double click, is ignored on every
-  page, by the one script of our own that the site loads. A double click on
-  **Switch to root mode** or on **Continue** after a code no longer signs you
-  out. Forms work without it.
+  what the Role holds. A confirmation makes its change once, and pressed again
+  says that it was saved. Someone who takes these screens away from themselves is
+  told that the change was saved.
+- A second send of the same form within a few seconds, as from a double click,
+  is ignored on every page, by the one script of our own that the site loads. A
+  double click on **Switch to root mode** or on **Continue** after a code no
+  longer signs you out. On a warning about access, the script also ignores the
+  button for the first second, so that the second click of a double click can't
+  save what has not been read. Forms work without it.
 
 ### Changed
 

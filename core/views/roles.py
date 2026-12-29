@@ -45,6 +45,7 @@ declare("role.delete", NeedsTags("TagAdmin"), "delete a Role")
 _LOADED = "core.role-form"  # the salt of what an edit form was loaded with
 UNCHANGED = "You didn't change anything."
 UNREADABLE = "This form couldn't be read, so nothing was changed. Here it is as things are now."
+DELETED = "This Role has been deleted."
 
 
 class RoleForm(forms.Form):
@@ -198,14 +199,28 @@ def _read_state(state, role_id) -> dict | None:
 
 
 def _edit_posted(request, role_id):
+    """An edit form has been sent.
+
+    A deleted Role's form is never shown again, as it would show what the Role held. A real
+    edit of one is still kept for whoever made it.
+    """
+
+    def gone():
+        return nothing_changed(request, DELETED, reverse("role_list"))
+
     state = request.POST.get("state", "")
     loaded = _read_state(state, role_id)
     if loaded is None:
+        if _role(role_id).deleted:
+            return gone()
         return _loaded_form(request, role_id, errors=[UNREADABLE])
 
     def again(message_or_errors):
+        role = _role(role_id)
+        if role.deleted:
+            return gone()
         errors = [message_or_errors] if isinstance(message_or_errors, str) else message_or_errors
-        return _form(request, _role(role_id), **_typed(request), state=state, errors=errors)
+        return _form(request, role, **_typed(request), state=state, errors=errors)
 
     form = RoleForm(request.POST)
     if not form.is_valid():
@@ -220,8 +235,7 @@ def _edit_posted(request, role_id):
         values["tags"] = tags
     if not values:
         return again(UNCHANGED)
-    data = {"values": values, "based_on": {part: loaded["versions"][part] for part in values}}
-    return warn(RoleEdit(request, data, role_id, again=again))
+    return warn(RoleEdit(request, {"values": values, "loaded": loaded}, role_id, again=again))
 
 
 class RoleCreate(Proposal):
@@ -230,6 +244,7 @@ class RoleCreate(Proposal):
     def __init__(self, request, data):
         super().__init__(request, data)
         self.back = self.done = reverse("role_list")
+        self.done_needs = "role.read"
 
     def change(self):
         save(Create(Role(name=self.data["name"], tags=self.data["tags"])), by=self.by)
@@ -259,6 +274,7 @@ class _OfOneRole(Proposal):
         self.about = f"{self.what}:{role_id}"
         self.back = reverse("edit_role", args=[role_id])
         self.done = reverse("role_list")
+        self.done_needs = "role.read"
 
     def stored(self) -> Role:
         """The Role as the database has it: a new object each time."""
@@ -269,7 +285,7 @@ class _OfOneRole(Proposal):
 
 
 class RoleEdit(_OfOneRole):
-    """`data` has the changed values, and for each the version it was changed from."""
+    """`data` has the changed values, and all that the edit form was loaded with."""
 
     what = "role.edit"
 
@@ -277,8 +293,10 @@ class RoleEdit(_OfOneRole):
         super().__init__(request, data, role_id)
         self.again = again  # shows the form that was sent once more, with a message
         self.values = data["values"]
+        versions_loaded = data["loaded"]["versions"]
         self.asked_from = {
-            part: version and uuid.UUID(version) for part, version in data["based_on"].items()
+            part: versions_loaded[part] and uuid.UUID(versions_loaded[part])
+            for part in self.values
         }
         self.based_on = self.asked_from
 
@@ -323,7 +341,9 @@ class RoleEdit(_OfOneRole):
         role = self.stored()
         if role.deleted:
             return nothing_changed(self.request, message, reverse("role_list"))
-        _, loaded = _loaded(self.role_id)
+        # What the first form was loaded with, not what is stored now: sent again, the
+        # edit must be no newer than it was, or it could undo what was changed meanwhile.
+        loaded = self.data["loaded"]
         typed = {"name": loaded["name"], "tags": loaded["tags"]} | self.values
         return _form(
             self.request,

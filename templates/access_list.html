@@ -6,8 +6,8 @@
   <h1>People's access</h1>
   <p>Choose someone to see which Roles and tags they hold, and to change them.</p>
   <ul>
-    {% for pk, name, email in people %}
-      <li><a href="{% url 'person_access' pk %}">{{ name|default:"No name" }} ({{ email|default:"no email" }})</a></li>
+    {% for pk, label in people %}
+      <li><a href="{% url 'person_access' pk %}">{{ label }}</a></li>
     {% endfor %}
   </ul>
 {% endblock %}

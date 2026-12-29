@@ -3,17 +3,23 @@
 `warn` is for a form that asks for a change. It saves nothing: it shows who would gain or lose
 which tags, with a button that sends back a signed copy of what was asked (core.access_change).
 `confirm` is for that button. It makes the change only if nothing behind the warning has moved,
-checking and saving in one transaction, and otherwise shows things as they now are.
+checking and saving in one transaction, and otherwise shows things as they now are. A button
+makes its change once: pressed again, it says so.
 
 Neither asks whether the change is allowed: the view must, before it comes here, so that
 someone who may not make it can't learn anything from a warning or a refusal.
 """
 
+import hashlib
+
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import redirect, render
+from django.utils.html import format_html
+from django.utils.safestring import SafeString
 
+from core.access import may
 from core.access_change import (
     LASTS,
     fingerprint,
@@ -22,12 +28,15 @@ from core.access_change import (
     records_stand,
     sign_confirmation,
 )
+from core.middleware import viewer_now
 from core.models import Role
 from core.save import Refusal, StaleEdit
 from core.tags import TAGS, Tag
 
 CONFIRMATION = "confirmation"  # the field that the warning's button sends
 _SAVED = "change_saved"  # in the session, until a page has said so
+_MADE = "confirmations_made"  # in the session: what stands for the last few that made a change
+_REMEMBERED = 10
 
 CHANGED_SINCE = (
     "Someone else changed something after you were shown the warning, so nothing was changed."
@@ -45,8 +54,17 @@ def listed(names) -> list[Tag]:
     return known + [Tag(name, "") for name in sorted(set(names) - TAGS.keys())]
 
 
-def person_label(name: str, email: str) -> str:
-    return f"{name or 'No name'} ({email or 'no email'})"
+def person_label(person_id, name: str, email: str) -> SafeString:
+    """A person, as HTML. Two with the same name and no email are told apart by their IDs.
+
+    The name and the address are each set apart, so that one written right to left can't
+    move what is beside it.
+    """
+    name = name or "No name"
+    if email:
+        return format_html("<bdi>{}</bdi> (<bdi>{}</bdi>)", name, email)
+    # The end of an ID is the part that differs even between those made together.
+    return format_html("<bdi>{}</bdi> (no email, account ending {})", name, person_id.hex[-6:])
 
 
 def role_shown(role: Role) -> dict:
@@ -65,6 +83,7 @@ class Proposal:
     about: str  # which change to which thing: a confirmation of one is no use for another
     back: str  # the address to go to instead of making it
     done: str  # and after making it
+    done_needs: str  # the action that the page at `done` asks
 
     def __init__(self, request, data):
         self.request = request
@@ -129,10 +148,13 @@ def confirm(request, about: str, make, *, back: str) -> HttpResponse:
     if found is None:
         return nothing_changed(request, _UNUSABLE, back, status=400)
     proposal = make(found.data)
+    mark = hashlib.sha256(request.POST[CONFIRMATION].encode()).hexdigest()
     try:
         # One transaction, which takes the write lock as it starts: nothing can be changed
         # between the check and the save.
         with transaction.atomic():
+            if mark in _made(request):
+                return _already_saved(request, proposal)
             proposal.rebase()
             if reason := proposal.nothing_to_do():
                 return nothing_changed(request, f"{CHANGED_SINCE} {reason}", proposal.back)
@@ -141,8 +163,8 @@ def confirm(request, about: str, make, *, back: str) -> HttpResponse:
                 same = fingerprint(changes) == found.fingerprint
                 if same and not found.expired:
                     proposal.change()
-                    request.session[_SAVED] = True
-                    return redirect(proposal.done)
+                    _remember(request, mark)
+                    return _saved(request, proposal)
                 return _warning(proposal, changes, why=_OLD if same else CHANGED_SINCE)
             except StaleEdit:
                 return _kept(proposal)
@@ -150,6 +172,47 @@ def confirm(request, about: str, make, *, back: str) -> HttpResponse:
         if not records_stand(found.fingerprint):
             return proposal.refused(f"{CHANGED_SINCE} {refusal}")
         return proposal.refused(str(refusal))
+
+
+def _made(request) -> list[str]:
+    """What stands for the confirmations that have made their change, for this sign-in.
+
+    Read from the database, as another request of the same sign-in may have added to it
+    since this one read its session: a second press of a button, waiting for the first.
+    """
+    stored = request.session.__class__(request.session.session_key).load()
+    return stored.get(_MADE, [])
+
+
+def _remember(request, mark: str) -> None:
+    """Note that this confirmation's change has been made, in the change's own transaction."""
+    request.session[_MADE] = [*_made(request), mark][-_REMEMBERED:]
+    # Stored now and not only as the request ends, so that whoever is waiting to make a
+    # change finds it. A session ended meanwhile is not stored again.
+    if request.session.exists(request.session.session_key):
+        request.session.save()
+
+
+def _saved(request, proposal) -> HttpResponse:
+    """What to answer once the change is made."""
+    viewer = viewer_now(request)
+    if may(viewer, proposal.done_needs).allowed:
+        request.session[_SAVED] = True
+        return redirect(proposal.done)
+    request.viewer = viewer  # so that the header offers only what is still open
+    context = {"message": "The change was saved.", "gone": True}
+    return render(request, "change_saved.html", context)
+
+
+def _already_saved(request, proposal) -> HttpResponse:
+    # This request's copy of the session is saved as it ends, over what is stored now.
+    request.session[_MADE] = _made(request)
+    request.session.pop(_SAVED, None)  # said here instead
+    message = (
+        "This change was already saved, so nothing more was done this time. "
+        "It may have been changed again since."
+    )
+    return render(request, "change_saved.html", {"message": message, "on": proposal.done})
 
 
 def saved_just_now(request) -> bool:
@@ -170,7 +233,8 @@ def _warning(proposal, changes, why=""):
     people = [
         {
             "id": each.person_id,
-            "label": person_label(*who.get(each.person_id, ("", ""))),
+            "name": who.get(each.person_id, ("", ""))[0],
+            "label": person_label(each.person_id, *who.get(each.person_id, ("", ""))),
             "you": each.person_id == request.viewer.person_id,
             "gained": each.gained,
             "lost": each.lost,
@@ -178,7 +242,7 @@ def _warning(proposal, changes, why=""):
         for each in changes
     ]
     # Those who lose something first.
-    people.sort(key=lambda row: (not row["lost"], row["label"].casefold()))
+    people.sort(key=lambda row: (not row["lost"], row["name"].casefold(), row["label"]))
     token = sign_confirmation(
         proposal.about,
         proposal.data,
