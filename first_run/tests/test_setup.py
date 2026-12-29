@@ -8,7 +8,7 @@ from django.db import connection
 from django.test import Client
 from django.utils import timezone
 
-from core import policies
+from core import policies, tidy
 from core.grants import give, take_away
 from core.models import Change, Grant
 from core.policies import change, setup_is_finished
@@ -22,14 +22,17 @@ from first_run.tests.helpers import (
     ADA,
     BEA,
     CAT,
+    HOLDERS,
     SITE,
     NewSiteTestCase,
     code_in,
+    reissue,
+    shown_password,
     undone_afterwards,
 )
 from people import second_step
 from people.models import Authenticator, Person
-from people.temporary import set_temporary_password
+from people.temporary import password_seen, set_temporary_password
 from people.tests.helpers import at
 
 
@@ -345,6 +348,23 @@ class ClockPutRightTests(NewSiteTestCase):
             ada = self.root_holder(ADA, app=False)
         password = set_temporary_password(ada, SYSTEM)
         self.assertTrue(Person.objects.get(pk=ada.pk).check_password(password))
+
+
+class SetupPasswordLineTests(NewSiteTestCase):
+    """The wizard sets passwords for other people, and the line for each is always kept."""
+
+    def test_the_root_holders_it_makes(self):
+        change("audit-logging", False, by=SYSTEM)
+        self.wizard()
+        self.add_holder("Ada", ADA)
+        ada = Person.objects.get(email=ADA)
+        again = self.client.post(reissue(ada), {"seen": password_seen(ada)})
+        self.assertIsNotNone(shown_password(again))
+        tidy.run()
+        lines = Change.objects.filter(record_id=ada.pk, part="password")
+        self.assertEqual(
+            list(lines.values_list("actor_id", "always_logged")), [(None, True), (None, True)]
+        )
 
 
 class AtTheSameMomentTests(BunnyTransactionTestCase):

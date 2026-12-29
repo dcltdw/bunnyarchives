@@ -67,7 +67,8 @@ _jobs: dict[str, Callable[[datetime.datetime], int]] = {}
 def may_clear(change: Change) -> bool:
     """Whether a line written while audit logging was off (P12) may be cleared.
 
-    Any line may, unless it is of an action that is always logged (§15).
+    Any line may, unless it is always logged (§15): every line of some actions, and on its
+    own the line for a password that someone set on another's account.
 
     The sync piece must also check here that the line has been synced: until then it is the
     only copy there is to send. Lines past the retention period go without asking here, so it

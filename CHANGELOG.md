@@ -195,6 +195,11 @@ starts a fresh one.
   one up and get the access. If an app is set up or reset while the warning is on screen, its
   button saves nothing and the warning is shown again.
 
+- The change log line saying that someone's password was set by another person, a command or the
+  setup wizard is now always kept, with audit logging off too, both for an existing account and
+  for one made with a password. It holds no password or hash. People's changes to their own
+  passwords are cleared like other things.
+
 ### Fixed
 
 - A change made on the server now counts even if what it replaces was saved while the server's

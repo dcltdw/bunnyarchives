@@ -1,19 +1,24 @@
 """What `manage.py tidy` clears of signing in, and what goes on working afterwards."""
 
 import datetime
+from io import StringIO
 
 from django.contrib.sessions.models import Session
+from django.core.management import call_command
+from django.test import override_settings
 from django.utils import timezone
 
 from core import tidy
 from core.grants import give
-from core.models import Role
+from core.models import Change, Role
 from core.policies import change
-from core.save import SYSTEM, Create, save
+from core.save import SYSTEM, Actor, Create, save
 from core.testing import BunnyTestCase
-from people import failures, second_step
-from people.models import FailedSignIn, UsedCode
-from people.tests.helpers import RIGHT, WRONG, at, make_person
+from people import failures, second_step, temporary
+from people.models import FailedSignIn, Person, UsedCode
+from people.sign_in import set_password
+from people.sign_up import sign_up
+from people.tests.helpers import RIGHT, WRONG, at, make_person, open_sign_up, ours, weaker
 
 ADA, ADDRESS = "ada@example.org", "192.0.2.1"
 
@@ -78,3 +83,74 @@ class TidyTests(BunnyTestCase):
         tidy.run()
         response = self.client.post(url, {"confirmation": token})
         self.assertContains(response, "This change was already saved")
+
+
+class PasswordLineTests(BunnyTestCase):
+    """§15: with audit logging off, the line for a password that someone else set is still
+    kept. Someone's own changes to their password are cleared like other things.
+    """
+
+    def setUp(self):
+        self.ada, self.bea = make_person(ADA), make_person("bea@example.org")
+        give(self.ada.pk, tag="AccountManager", by=SYSTEM)
+        change("audit-logging", False, by=SYSTEM)
+
+    def password_lines(self, person):
+        """Whose changes to this account's password are still in the change log, since it
+        was turned off.
+        """
+        lines = Change.objects.filter(
+            record_id=person.pk, part="password", while_logging_off=True
+        )
+        return list(lines.values_list("actor_id", "before", "after", "always_logged"))
+
+    def kept(self, actor_id):
+        return (actor_id, None, None, True)
+
+    def test_a_temporary_password_set_for_someone(self):
+        temporary.set_temporary_password(self.bea, by=Actor(self.ada.pk))
+        tidy.run()
+        self.assertEqual(self.password_lines(self.bea), [self.kept(self.ada.pk)])
+        # Only that line: the rest of the same action is cleared.
+        lines = Change.objects.filter(record_id=self.bea.pk, while_logging_off=True)
+        self.assertEqual(list(lines.values_list("part", flat=True)), ["password"])
+
+    def test_a_password_set_by_the_program(self):
+        set_password(self.bea, "a brand new password", by=SYSTEM)
+        tidy.run()
+        self.assertEqual(self.password_lines(self.bea), [self.kept(None)])
+
+    def test_an_account_made_with_a_password_by_someone_else(self):
+        cat, _ = temporary.create_account("Cat", "cat@example.org", by=Actor(self.ada.pk))
+        dan, _ = temporary.create_account("Dan", "dan@example.org", by=SYSTEM)
+        with override_settings(DEBUG=True):
+            call_command("dev_person", "eve@example.org", stdout=StringIO())
+        eve = Person.objects.get(email="eve@example.org")
+        tidy.run()
+        self.assertEqual(self.password_lines(cat), [self.kept(self.ada.pk)])
+        self.assertEqual(self.password_lines(dan), [self.kept(None)])
+        self.assertEqual(self.password_lines(eve), [self.kept(None)])
+
+    def test_an_account_made_with_no_password(self):
+        person = Person(email="cat@example.org")
+        save(Create(person), by=SYSTEM)
+        tidy.run()
+        self.assertEqual(self.password_lines(person), [])
+
+    def test_their_own_changes_are_cleared(self):
+        set_password(self.bea, "a brand new password", by=Actor(self.bea.pk))
+        open_sign_up()
+        sign_up("Cat", "cat@example.org", "a brand new password")
+        cat = Person.objects.get(email="cat@example.org")
+        with weaker:
+            dan = make_person("dan@example.org")
+        with ours:
+            self.assertTrue(dan.check_password(RIGHT))  # which makes its hash again
+        for person in (self.bea, cat, dan):  # each wrote a line in their own name
+            with self.subTest(person.email):
+                lines = Change.objects.filter(record_id=person.pk, part="password")
+                self.assertEqual(lines.filter(actor_id=person.pk).count(), 1)
+        tidy.run()
+        for person in (self.bea, cat):
+            self.assertEqual(self.password_lines(person), [])
+        self.assertEqual(self.password_lines(dan), [self.kept(None)])  # made by the program

@@ -158,6 +158,15 @@ class Record(Guarded):
         # Never a name or an email: this ends up in error messages and logs.
         return f"{self.kind} {self.pk}"
 
+    def always_logs_part(self, op: str, part: str, by: uuid.UUID | None) -> bool:
+        """Whether the change log line for this part is always logged, whatever P12 says.
+
+        That is for a line kept though the rest of the same action need not be: see also
+        always_logged and always_logged_ops. The record holds what the change leaves. `by`
+        is who made it; None: the program.
+        """
+        return False
+
     def event_id_for_log(self) -> uuid.UUID | None:
         """The event this record belongs to. None unless a type says otherwise."""
         return None

@@ -275,7 +275,8 @@ This clears what is past its time, and says how many of each:
 
 - change log lines older than the **Audit retention** policy (3 years unless changed);
 - lines written while **Audit logging enabled** was off, except what is always logged: root mode,
-  tags, Roles and policies, and accounts deleted or restored;
+  tags, Roles and policies, accounts deleted or restored, and one person (or a command or the setup
+  wizard) setting another's password;
 - sign-ins that have run out, and old counts of wrong tries and used codes.
 
 It never touches the root log. **What it clears can't be got back**, so it is wary of the clock:

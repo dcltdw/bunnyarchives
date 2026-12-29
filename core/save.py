@@ -529,6 +529,7 @@ class _Action:
                 self.root_id is not None
                 or record_type.always_logged
                 or op in record_type.always_logged_ops
+                or (name != "" and record.always_logs_part(op, name, self.by.person_id))
             ),
             superseded=superseded,
             while_logging_off=self.logging_off,
