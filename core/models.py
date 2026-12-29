@@ -53,6 +53,9 @@ class RootLogEntry(Guarded):
     made_at = models.DateTimeField()
     made_where = models.CharField(max_length=36)  # see core.place
     actor_id = models.UUIDField()  # who was in root mode, whoever the change says saved it
+    # For a change, whom its line in the change log names. None: the program itself. It is
+    # here because that line is cleared once it is old enough, and this one never is.
+    change_actor_id = models.UUIDField(null=True)
     what = models.CharField(max_length=10)  # "entered", "left" or "change"
     # The rest are filled in only for a change, and then as its line in the change log has them.
     change_id = models.UUIDField(null=True)

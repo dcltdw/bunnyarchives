@@ -70,6 +70,7 @@ COLUMNS = {
     "made_at": ("datetime", True),
     "made_where": ("varchar(36)", True),
     "actor_id": ("char(32)", True),
+    "change_actor_id": ("char(32)", False),
     "what": ("varchar(10)", True),
     "change_id": ("char(32)", False),
     "action_id": ("char(32)", False),
@@ -196,6 +197,7 @@ class SaveTests(BunnyTestCase):
                     "superseded",
                 ):
                     self.assertEqual(getattr(entry, name), getattr(change, name), name)
+                self.assertEqual(entry.change_actor_id, change.actor_id)
                 # The values too, but for a part whose values are left out.
                 kept = change.part not in ("allergy", "secret")
                 self.assertEqual(
@@ -319,7 +321,8 @@ class NetTests(BunnyTestCase):
         }
         self.assertEqual(actor, by.person_id)
         logged = {line.actor_id for line in lines(record_id=note.pk)}
-        self.assertEqual(always, bool(logged))  # what the root log has is never cleared
+        # Kept in the change log even when logging is switched off. Retention still clears it.
+        self.assertEqual(always, bool(logged))
         return root_mode, next(iter(logged), None)
 
     def test_a_plain_actor_of_theirs_is_treated_as_root(self):
@@ -354,6 +357,19 @@ class NetTests(BunnyTestCase):
         self.assertEqual(results, [(False, self.ada.pk), (False, self.ada.pk), (True, self.ada.pk)])
         # The request over, there is nobody to put it under.
         self.assertEqual(self.saved(SYSTEM), (False, None))
+
+    def test_and_the_line_says_in_whose_name(self):
+        someone = uuid.uuid4()
+        notes = [Note(title="own"), Note(title="theirs"), Note(title="the program's")]
+
+        def view(request):
+            for note, by in zip(notes, (Actor(self.ada.pk), Actor(someone), SYSTEM), strict=True):
+                save(Create(note), by=by)
+
+        self.request(view)
+        for note, name in zip(notes, (self.ada.pk, someone, None), strict=True):
+            found = {(each.actor_id, each.change_actor_id) for each in lines(record_id=note.pk)}
+            self.assertEqual(found, {(self.ada.pk, name)})
 
     def test_the_rules_treat_another_name_as_before(self):
         bea = make_user("bea@example.org")
@@ -615,6 +631,21 @@ class RootLogPageTests(PageTestCase):
         html = self.read().content.decode()
         self.assertRegex(html, r'Dated <time datetime="[^"]+">2 January 2026, 03:04:05 UTC</time>')
         self.assertIn("Made on a-laptop", html)
+
+    def test_it_says_when_something_was_saved_in_another_name(self):
+        self.enter_root_mode()
+        save(Create(Note(title="own")), by=Actor(self.ada.pk, root_mode=True))
+        self.assertNotContains(self.read(), "Saved in the name")
+
+        with root_log.root_request(self.ada.pk):
+            save(Create(Note(title="theirs")), by=Actor(self.bea.pk))
+        html = self.read().content.decode()
+        self.assertIn(f"Saved in the name of {self.bea.name} (account {self.bea.pk}).", html)
+        self.assertNotIn("the program itself", html)
+
+        with root_log.root_request(self.ada.pk):
+            save(Create(Note(title="the program's")), by=SYSTEM)
+        self.assertContains(self.read(), "Saved in the name of the program itself.")
 
     def test_it_says_what_the_names_are(self):
         give(self.ada.pk, tag="RootLogReader", by=SYSTEM)

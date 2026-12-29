@@ -24,6 +24,7 @@ from people.hashing import (
     turn,
 )
 from people.models import MAX_EMAIL_LENGTH, Person, new_stamp, tidy_email
+from people.sessions import still_stored
 
 # What a session holds about its sign-in, besides what Django puts there.
 _SIGNED_IN_AT = "signed_in_at"
@@ -157,11 +158,17 @@ def finish_sign_in(request, person: Person) -> None:
 
 
 def note_code_entered(request) -> None:
-    """Mark this sign-in as having entered a code, which finishes it."""
+    """Mark this sign-in as having entered a code, which finishes it.
+
+    Not if another request has ended it or moved it to a new key while the code was checked.
+    """
     person = request.user
-    request.session.cycle_key()  # it can now do more, so a copy of the old key must not
-    request.session[_CODE_ENTERED] = True
-    request.entered_code = True
+    with still_stored(request.session) as stored:
+        if stored:
+            request.session.pop(WAITING_SECRET, None)  # an app that was being set up is now
+            request.session.cycle_key()  # it can now do more, so a copy of the old key must not
+            request.session[_CODE_ENTERED] = True
+            request.entered_code = True
     failures.clear(person.email, visitor(request))
 
 

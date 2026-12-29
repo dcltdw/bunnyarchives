@@ -98,7 +98,9 @@ def end(request, mark: dict | None = None) -> None:
     end_root_request()
     if viewer := getattr(request, "viewer", None):
         request.viewer = replace(viewer, root_mode=False)
-    # No key: this request emptied the session itself, so the end is still its to write.
+    # No key: Django has already emptied the session, as it does when the password was changed
+    # elsewhere. There is then no telling whether another request has written the end, so it is
+    # written here: two requests that find this at once can both write it.
     key = request.session.session_key
     with still_stored(request.session) as stored:
         if key and not stored:

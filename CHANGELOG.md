@@ -111,13 +111,15 @@ starts a fresh one.
   one sign-in, and ends when they leave it, sign out or sign in again, after an
   hour without activity, when the machine's clock is put back, or when they lose
   the root tag, even if they get it back before their next page. A page still
-  loading, or a password change still being checked, can't bring back root mode
-  or a sign-in that has ended. The "not found" and failed form check pages now
-  look like the others.
+  loading, or a password or code still being checked, no longer brings back root
+  mode or a sign-in that has ended. A sign-out that arrives just after another
+  request has moved the sign-in to a new session key can still be lost. The "not
+  found" and failed form check pages now look like the others.
 - The root log. Every change made in root mode, and each start and end of root
   mode, is written to it in the same step as the change. That includes whatever
-  is saved in another name while answering a request in root mode. Each entry
-  keeps when it was written, and when and where the change was made. The database
+  is saved in another name while answering a request in root mode, and the entry
+  says in whose. Each entry keeps when it was written, and when and where the
+  change was made. The database
   refuses to change or delete its entries. Values of passwords and of medical and contact
   details are left out of it, though the part is named. It is read with the
   `RootLogReader` tag or in root mode, 50 entries at a time. Someone else's edit

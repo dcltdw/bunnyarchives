@@ -45,7 +45,7 @@ from core.testing import BunnyTestCase, BunnyTransactionTestCase
 from people import failures, second_step
 from people.models import Authenticator, FailedSignIn, Person, UsedCode
 from people.sign_in import end_sign_ins, set_password
-from people.tests.helpers import RIGHT, WRONG, at, make_person
+from people.tests.helpers import RIGHT, WRONG, at, make_person, meanwhile, same_browser
 
 ADA, BEA, CAT = "ada@example.org", "bea@example.org", "cat@example.org"
 ENTER, SET_UP = "/code/", "/code/set-up/"
@@ -624,6 +624,32 @@ class EachSignInTests(SecondStepTestCase):
         data = {"current_password": RIGHT, "new_password": "a made up passphrase"}
         client.post("/change-password/", data)
         self.assert_code_not_due(client)
+
+
+class SignedOutMeanwhileTests(SecondStepTestCase):
+    """A sign-out from another tab while a right code is being checked."""
+
+    def assert_stays_signed_out(self, client, send):
+        other = same_browser(client)
+        with meanwhile(second_step, "note_code_entered", lambda: other.post("/sign-out/")):
+            response = send()
+        self.assertEqual(response.status_code, 302)
+        self.assertIsNone(self.person_in(client))
+        self.assertIsNone(self.person_in(other))
+        self.assertEqual([each.get_decoded() for each in Session.objects.all()], [])
+
+    def test_entering_a_code(self):
+        secret = self.with_app()
+        client = self.device()
+        self.assert_stays_signed_out(client, lambda: self.send(client, self.code(secret)))
+
+    def test_setting_up_an_app(self):
+        self.holder()
+        client = self.device()
+        secret = self.shown_secret(client)
+        self.assert_stays_signed_out(
+            client, lambda: self.send(client, self.code(secret), SET_UP)
+        )
 
 
 class CountingTests(SecondStepTestCase):

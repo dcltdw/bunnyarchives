@@ -46,6 +46,7 @@ class Migration(migrations.Migration):
                 ('made_at', models.DateTimeField()),
                 ('made_where', models.CharField(max_length=36)),
                 ('actor_id', models.UUIDField()),
+                ('change_actor_id', models.UUIDField(null=True)),
                 ('what', models.CharField(max_length=10)),
                 ('change_id', models.UUIDField(null=True)),
                 ('action_id', models.UUIDField(null=True)),

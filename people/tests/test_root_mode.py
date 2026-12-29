@@ -3,8 +3,6 @@
 import datetime
 import re
 import uuid
-from contextlib import contextmanager
-from unittest import mock
 
 from asgiref.sync import sync_to_async
 from django.conf import settings
@@ -26,7 +24,16 @@ from core.save import SYSTEM, Actor, Create, Delete, Restore, Update, save, vers
 from core.testing import BunnyTestCase
 from people.models import FailedSignIn, Person
 from people.sign_in import end_sign_ins, set_password
-from people.tests.helpers import RIGHT, WRONG, at, make_person, ours, weaker
+from people.tests.helpers import (
+    RIGHT,
+    WRONG,
+    at,
+    make_person,
+    meanwhile,
+    ours,
+    same_browser,
+    weaker,
+)
 from people.tests.test_second_step import CodeClock
 
 ADA, BEA, CAT, DAN = "ada@example.org", "bea@example.org", "cat@example.org", "dan@example.org"
@@ -350,29 +357,6 @@ class LeavingTests(RootModeTestCase):
 class OverlapTests(RootModeTestCase):
     """Two requests of one sign-in at once: what one ends, the other mustn't bring back."""
 
-    def twin(self, client):
-        """Another tab of the same browser: the same cookie, as it is now."""
-        other = Client()
-        other.cookies[settings.SESSION_COOKIE_NAME] = client.cookies[
-            settings.SESSION_COOKIE_NAME
-        ].value
-        return other
-
-    @contextmanager
-    def meanwhile(self, module, name, other):
-        """Have `other()` happen, once, in the middle of whatever next calls module.name."""
-        real, ran = getattr(module, name), []
-
-        def interrupted(*args, **kwargs):
-            if not ran:
-                ran.append(True)
-                other()
-            return real(*args, **kwargs)
-
-        with mock.patch.object(module, name, interrupted):
-            yield
-        self.assertTrue(ran, f"nothing called {name}")
-
     def marked_sessions(self):
         """How many stored sessions say they are in root mode."""
         return sum("root_mode" in each.get_decoded() for each in Session.objects.all())
@@ -388,13 +372,13 @@ class OverlapTests(RootModeTestCase):
 
     def test_a_page_still_loading_cannot_bring_back_an_expired_root_mode(self):
         client, started = self.in_root()
-        other = self.twin(client)
+        other = same_browser(client)
 
         def an_hour_is_up():
             with at(started + minutes(61)):
                 other.get(LEAVE)  # a link: it only has the mark looked at
 
-        with at(started + minutes(59)), self.meanwhile(core.views.home, "render", an_hour_is_up):
+        with at(started + minutes(59)), meanwhile(core.views.home, "render", an_hour_is_up):
             client.get("/")
         with at(started + minutes(62)):
             self.assert_over(client, other)
@@ -402,13 +386,13 @@ class OverlapTests(RootModeTestCase):
 
     def test_nor_one_that_ended_when_the_tag_was_lost(self):
         client, _ = self.in_root()
-        other = self.twin(client)
+        other = same_browser(client)
 
         def lose_it():
             take_away(self.grants[0], by=SYSTEM)
             other.get(LEAVE)
 
-        with self.meanwhile(core.views.home, "render", lose_it):
+        with meanwhile(core.views.home, "render", lose_it):
             client.get("/")
         give(self.ada.pk, tag="root", by=SYSTEM)
         self.assert_over(client, other)
@@ -416,9 +400,9 @@ class OverlapTests(RootModeTestCase):
 
     def test_nor_can_a_password_change_that_was_still_being_checked(self):
         client, _ = self.in_root()
-        other = self.twin(client)
+        other = same_browser(client)
         leave = lambda: other.post(LEAVE)
-        with self.meanwhile(people.views.password, "try_password", leave):
+        with meanwhile(people.views.password, "try_password", leave):
             self.change_password(client)
         self.assert_over(client, other)
         self.assert_entered_and_left()
@@ -427,28 +411,38 @@ class OverlapTests(RootModeTestCase):
         with weaker:
             set_password(self.ada, RIGHT, by=SYSTEM)
             client, _ = self.in_root()
-        other = self.twin(client)
+        other = same_browser(client)
         leave = lambda: other.post(LEAVE)
-        with ours, self.meanwhile(people.views.password, "try_password", leave):
+        with ours, meanwhile(people.views.password, "try_password", leave):
             self.assertLess(self.change_password(client).status_code, 500)
             self.assert_over(client, other)
         self.assert_entered_and_left()
 
     def test_nor_can_it_bring_back_a_sign_in_that_was_signed_out(self):
         client = self.signed_in()
-        other = self.twin(client)
+        other = same_browser(client)
         sign_out = lambda: other.post("/sign-out/")
-        with self.meanwhile(people.views.password, "try_password", sign_out):
+        with meanwhile(people.views.password, "try_password", sign_out):
             self.change_password(client)
         self.assertIsNone(self.person_in(client))
         self.assertIsNone(self.person_in(other))
 
+    def test_the_log_names_who_a_save_was_made_for_beside_who_was_in_root_mode(self):
+        # Someone else signs in on the same browser, and their old hash is made again.
+        with weaker:
+            set_password(self.bea, RIGHT, by=SYSTEM)
+        client, _ = self.in_root()
+        with ours:
+            client.post("/sign-in/", {"email": "bea@example.org", "password": RIGHT})
+        (line,) = RootLogEntry.objects.filter(record_id=self.bea.pk, part="password")
+        self.assertEqual((line.actor_id, line.change_actor_id), (self.ada.pk, self.bea.pk))
+
     def test_no_end_is_written_while_the_session_goes_on_in_root_mode(self):
         # A password change gets there first, and carries root mode to the new session.
         client, _ = self.in_root()
-        other = self.twin(client)
+        other = same_browser(client)
         change = lambda: self.change_password(other)
-        with self.meanwhile(people.root_mode, "end", change):
+        with meanwhile(people.root_mode, "end", change):
             client.post(LEAVE)
         self.assertEqual(self.noted(), [("entered", self.ada.pk)])
         self.assertTrue(self.root_mode(other))
@@ -457,18 +451,18 @@ class OverlapTests(RootModeTestCase):
 
     def test_two_pages_that_notice_the_end_at_once_write_it_once(self):
         client, started = self.in_root()
-        other = self.twin(client)
+        other = same_browser(client)
         with at(started + minutes(61)):
-            with self.meanwhile(people.root_mode, "end", lambda: other.get(LEAVE)):
+            with meanwhile(people.root_mode, "end", lambda: other.get(LEAVE)):
                 client.get("/")
             self.assert_over(client, other)
         self.assert_entered_and_left()
 
     def test_a_double_click_switches_root_mode_on_once(self):
         client = self.signed_in()
-        other = self.twin(client)
+        other = same_browser(client)
         second_click = lambda: self.enter(other)
-        with self.meanwhile(people.views.root_mode, "try_password", second_click):
+        with meanwhile(people.views.root_mode, "try_password", second_click):
             response = self.enter(client)
         self.assertEqual(self.noted(), [("entered", self.ada.pk)])
         self.assertEqual(self.marked_sessions(), 1)
@@ -479,9 +473,9 @@ class OverlapTests(RootModeTestCase):
 
     def test_signing_out_while_the_password_is_checked_stays_signed_out(self):
         client = self.signed_in()
-        other = self.twin(client)
+        other = same_browser(client)
         sign_out = lambda: other.post("/sign-out/")
-        with self.meanwhile(people.views.root_mode, "try_password", sign_out):
+        with meanwhile(people.views.root_mode, "try_password", sign_out):
             self.enter(client)
         self.assertIsNone(self.person_in(client))
         self.assertEqual((self.noted(), self.marked_sessions()), ([], 0))

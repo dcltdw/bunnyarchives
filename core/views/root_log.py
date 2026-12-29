@@ -37,7 +37,7 @@ def read_root_log(request):
         entries = entries.filter(seq__lt=int(before))
     found = list(entries[: PAGE_SIZE + 1])
     shown = found[:PAGE_SIZE]
-    ids = {entry.actor_id for entry in shown}
+    ids = {who for entry in shown for who in (entry.actor_id, entry.change_actor_id)}
     # Deleted accounts too: what they did stays theirs.
     names = dict(get_user_model().all_objects.filter(pk__in=ids).values_list("pk", "name"))
     context = {
@@ -58,6 +58,10 @@ def _row(entry, names):
         row["made_on"] = entry.made_where
     if entry.what != "change":
         return row | {"done": _NOTED.get(entry.what, entry.what)}
+    if entry.change_actor_id != entry.actor_id:
+        row["in_another_name"] = True
+        if entry.change_actor_id:  # without one, it is the program's own
+            row["named"] = names.get(entry.change_actor_id) or "No name"
     record_type = all_kinds().get(entry.record_kind)
     part = record_type.parts.get(entry.part) if record_type else None
     record = record_type._meta.verbose_name if record_type else entry.record_kind

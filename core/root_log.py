@@ -3,7 +3,8 @@
 `save` adds a line for each change made in root mode, in the same transaction as the change,
 and `note_root` adds one when root mode starts or ends. Lines are never cleared and nobody
 can delete one, so a medical or contact part is named without its values: they could
-otherwise never be removed, after an event say (P24). The change log has them.
+otherwise never be removed, after an event say (P24). The change log has them, for as long
+as it keeps its line.
 
 While someone in root mode has a request being answered, whatever is saved goes in this log
 under their name, even if the page saved it in another. What they save in their own name is
@@ -76,6 +77,7 @@ def log_change(change: Change, part: Part | None, *, actor_id) -> None:
         made_at=change.made_at,
         made_where=change.made_where,
         actor_id=actor_id,
+        change_actor_id=change.actor_id,
         what="change",
         change_id=change.id,
         action_id=change.action_id,

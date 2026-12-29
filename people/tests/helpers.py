@@ -4,12 +4,13 @@ import contextlib
 from contextlib import contextmanager
 from unittest import mock
 
+from django.conf import settings
 from django.contrib.auth.hashers import (
     Argon2PasswordHasher,
     MD5PasswordHasher,
     make_password,
 )
-from django.test import override_settings
+from django.test import Client, override_settings
 from django.utils import timezone
 
 from bunnyarchives import settings as our_settings
@@ -38,6 +39,29 @@ def make_person(email, password=RIGHT, **values):
     person = Person(email=email, password=make_password(password), **values)
     save(Create(person), by=SYSTEM)
     return person
+
+
+def same_browser(client):
+    """Another tab of it: the same session cookie, as it is now."""
+    other = Client()
+    other.cookies[settings.SESSION_COOKIE_NAME] = client.cookies[settings.SESSION_COOKIE_NAME].value
+    return other
+
+
+@contextmanager
+def meanwhile(module, name, other):
+    """Have `other()` happen, once, in the middle of whatever next calls module.name."""
+    real, ran = getattr(module, name), []
+
+    def interrupted(*args, **kwargs):
+        if not ran:
+            ran.append(True)
+            other()
+        return real(*args, **kwargs)
+
+    with mock.patch.object(module, name, interrupted):
+        yield
+    assert ran, f"nothing called {name}"
 
 
 @contextmanager

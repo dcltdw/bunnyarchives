@@ -325,7 +325,6 @@ def confirm_setup(request, code: str) -> bool:
         return False
     if not _counted(request, lambda: _save_if_right(request, secret, code)):
         return False
-    del request.session[WAITING_SECRET]
     note_code_entered(request)
     return True
 
