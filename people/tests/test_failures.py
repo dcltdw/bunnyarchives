@@ -78,7 +78,7 @@ class FailureTests(BunnyTestCase):
         self.assertEqual(set(row), {"id", "email_hash", "address", "at"})
         self.assertNotIn(ADA, {str(value) for value in row.values()})
         self.assertRegex(row["email_hash"], r"\A[0-9a-f]{64}\Z")
-        self.assertEqual((len(row["email_hash"]), row["address"]), (64, IP))
+        self.assertEqual(row["address"], IP)
         with override_settings(SECRET_KEY="another-key-" * 5):
             self.assertFalse(failures.is_locked(ADA, IP))
             note(1)
