@@ -193,7 +193,7 @@ the version in use, then `sudo bunny update <ID>` with that ID: it switches the 
 | The log says | What to do |
 |---|---|
 | *The site isn't set up yet* | Nothing is wrong on a new site: [finish setting it up](#9-run-the-setup-wizard). On a site that was in use, tell whoever writes the program at once. |
-| *skipped because of an unmet condition* | The keys aren't on the server, so the site is stopped too. Run `sudo bunny status`, then `sudo bunny recover`. |
+| *unmet condition check*, in a line that ends `keys.json` | The keys aren't on the server, so the site is stopped too. Run `sudo bunny status`, then `sudo bunny recover`. |
 | *Gave up waiting for restic*, or restic failed because it couldn't reach the storage | AWS or the network may be in trouble. Try `sudo bunny backup` later. |
 | *The newest backup of ... couldn't be fetched and opened* | Today's backups are being stored, but don't count until this works. Tell whoever writes the program the same day. |
 | *No space left on device* | See [If the disk is full](#if-the-disk-is-full). |

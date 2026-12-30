@@ -788,10 +788,11 @@ no_backup_is_running() {
     [[ $(systemctl show bunnyarchives-backup.service --property=ActiveState --value) != activating ]]
 }
 
-backups_have_said() { # words
+# What the unit printed, and what systemd said of it.
+backups_have_said() { # words, and a journal cursor they must come after, if that matters
     local said
     journalctl --sync
-    said=$(journalctl --no-pager -o cat -u bunnyarchives-backup.service)
+    said=$(journalctl --no-pager -o cat -u bunnyarchives-backup.service ${2:+"--after-cursor=$2"})
     grep -qF "$1" <<<"$said"
 }
 
@@ -818,7 +819,8 @@ backups_run_by_themselves() {
         <<<"$(systemctl show bunnyarchives-backup.timer -p TimersCalendar)" || fail "not hourly"
     [[ $(systemctl show bunnyarchives-backup.timer --property=Persistent --value) == yes ]] ||
         fail "one missed while the server is off isn't made up"
-    wait_for 240 "the timer's first backup" backed_up_more_than 0
+    # A minute and systemd's slack, in theory; on GitHub it has taken three.
+    wait_for 420 "the timer's first backup" backed_up_more_than 0
     wait_for 60 "it to end" no_backup_is_running
     pass "backed up"
 }
@@ -964,11 +966,14 @@ keys_that_cannot_be_had_are_tried_again() {
 
     # The hourly backup must not fetch them, now that they can be: trying again acts only while
     # their unit has failed, so the site would be left stopped.
-    local before
+    local before from
     before=$(stored_backups)
+    from=$(journal_cursor)
     systemctl start bunnyarchives-backup.service || fail "with no keys, the backup unit failed"
     systemctl is-failed --quiet bunnyarchives-keys || fail "the backup started the keys' unit"
-    backups_have_said "skipped because of an unmet condition" || fail "it wasn't passed over"
+    # systemd's words, which differ from version to version: these are the part to go by.
+    backups_have_said "unmet condition check ConditionPathExists=$KEYS" "$from" ||
+        fail "it wasn't passed over for want of the keys"
     [[ ! -e $KEYS ]] || fail "the backup fetched the keys"
     (($(stored_backups) == before)) || fail "a backup was made with no keys"
 
