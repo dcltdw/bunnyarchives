@@ -6,8 +6,8 @@
 #   sudo bunny status               say what is running
 #   sudo bunny recover              undo an update that was cut off, or start what is stopped
 #
-# The units also run "bunny keys", "bunny recover --before-start", "bunny may-serve" and
-# "bunny tidy", and an update runs "bunny settle".
+# The units also run "bunny keys", "bunny retry-keys", "bunny recover --before-start",
+# "bunny may-serve" and "bunny tidy", and an update runs "bunny settle".
 #
 # An update that fails puts the old version and the data back itself. One that is cut off, by a
 # power cut or by being killed, can't. So before it changes the database it writes a note
@@ -1018,23 +1018,47 @@ cmd_may_serve() {
         die "An update is not finished, so the web server was not started. Run: sudo bunny recover"
 }
 
-# The key file, put in memory at each start. Fetching it from AWS is still to be built.
+# The key file, put in memory at each start: fetched from AWS by deploy/fetch_keys.py, as the
+# server itself. $1 is the folder of the version whose Python fetches it, which install.sh
+# gives, as no version is current during a first install. Default: the version in use.
 cmd_keys() {
-    local source folder
-    source=$(setting BUNNY_TEST_KEYS_FILE)
-    [[ -n $source ]] || die "This version can't fetch keys yet, and no test key file is named."
+    local source folder release=${1:-} current
+    source=$(setting BUNNY_TEST_KEYS_FILE) # only the tests of the server set it
     folder=$(dirname "$KEYS")
     # root's, so that bunny can't put a link where root writes; bunny reads what is in it.
     install -d -m 750 -o root -g bunny "$folder"
-    install -m 600 -o bunny -g bunny "$source" "$KEYS.new"
-    mv -f -- "$KEYS.new" "$KEYS"
+    if [[ -n $source ]]; then
+        install -m 600 -o bunny -g bunny "$source" "$KEYS.new"
+        mv -f -- "$KEYS.new" "$KEYS"
+        return
+    fi
+    if [[ -z $release ]]; then
+        current=$(current_commit) || die "No version is installed here. Run deploy/install.sh first."
+        release=$(release_dir "$current")
+    fi
+    # With none of root's environment, so that no AWS sign-in left there is used instead.
+    env -i PATH=/usr/bin:/bin HOME=/nonexistent BUNNY_REGION="$(setting BUNNY_REGION)" \
+        "$(release_python "$release")" -I "$release/deploy/fetch_keys.py" "$KEYS" --owner bunny
+}
+
+# bunnyarchives-keys-retry.timer runs this every few minutes. When the keys can't be had at a
+# start, the site and the web server are left stopped, and nothing else tries again. It does
+# nothing unless that happened, and never during an update, which stops the site itself.
+cmd_retry_keys() {
+    systemctl is-failed --quiet bunnyarchives-keys.service || return 0
+    ! update_running || return 0
+    say "The keys couldn't be fetched before. Trying to start again."
+    # --no-block: whatever they need is started with them, the keys first.
+    systemctl start --no-block bunnyarchives.service caddy.service
 }
 
 main() {
     umask 022 # versions are read by bunny, whatever the shell that ran this had
     cd /
     case ${1:-} in
-    update | manage | status | recover | may-serve | tidy | keys | settle) need_root "$@" ;;
+    update | manage | status | recover | may-serve | tidy | keys | retry-keys | settle)
+        need_root "$@"
+        ;;
     esac
     case ${1:-} in
     update) cmd_update "${2:-}" ;;
@@ -1047,6 +1071,7 @@ main() {
     may-serve) cmd_may_serve ;;
     tidy) cmd_tidy ;;
     keys) cmd_keys ;;
+    retry-keys) cmd_retry_keys ;;
     settle) settle ;;
     *)
         echo "Usage: sudo bunny update <commit> | manage <command>... | status | recover" >&2

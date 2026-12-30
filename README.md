@@ -29,6 +29,9 @@ and these commands typed in a terminal, in this folder.
    export BUNNY_KEYS_FILE=~/bunnyarchives-keys.json
    ```
 
+   A key file made before the backups' key existed gets it, and keeps the others as they are,
+   with `python -m bunnyarchives.keys add-missing ~/bunnyarchives-keys.json`.
+
 3. Set up the database, get the code that opens the setup wizard, then start the site:
 
    ```sh

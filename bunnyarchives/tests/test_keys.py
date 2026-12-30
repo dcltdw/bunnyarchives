@@ -12,7 +12,7 @@ from django.test import SimpleTestCase
 
 from bunnyarchives.keys import BadKey, MissingKey, get_key, make
 
-NAMES = ("database", "django-secret", "authenticator")
+NAMES = ("database", "django-secret", "authenticator", "backup")
 
 
 class KeyFileTestCase(SimpleTestCase):
@@ -69,6 +69,13 @@ class GetKeyTests(KeyFileTestCase):
                 get_key(name)
             self.assertNotIn("hunter2", str(e.exception))
 
+    def test_the_backup_key_is_43_characters_or_more(self):
+        self.write({"backup": "x" * 42})
+        with self.assertRaisesMessage(BadKey, "43 or more"):
+            get_key("backup")
+        self.write({"backup": "x" * 43})
+        self.assertEqual(get_key("backup"), "x" * 43)
+
     def test_a_bad_value_is_not_left_where_an_error_page_would_show_it(self):
         for content in ({"database": "hunter2"}, '{"database": "hunter2"', '["hunter2"]'):
             self.write(content)
@@ -99,7 +106,7 @@ class GetKeyTests(KeyFileTestCase):
 
 
 class MakeTests(KeyFileTestCase):
-    def test_new_file_holds_three_usable_keys_only_its_owner_can_read(self):
+    def test_new_file_holds_four_usable_keys_only_its_owner_can_read(self):
         make(self.path)
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
         self.assertEqual(set(json.loads(self.path.read_text())), set(NAMES))

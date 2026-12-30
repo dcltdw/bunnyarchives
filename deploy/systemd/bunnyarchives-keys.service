@@ -3,7 +3,7 @@
 Description=bunnyarchives: put the keys in memory
 # It runs at every start of what needs it, however often that is.
 StartLimitIntervalSec=0
-# The keys will come from AWS, so the network has to be there.
+# The keys come from AWS, so the network has to be there.
 After=network-online.target
 Wants=network-online.target
 
@@ -11,6 +11,9 @@ Wants=network-online.target
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/local/sbin/bunny keys
+# The fetch gives up by itself sooner (deploy/fetch_keys.py). Whatever hangs, this ends it, so
+# that a "bunny" waiting for this unit can't be stuck for ever.
+TimeoutStartSec=300
 
 [Install]
 WantedBy=multi-user.target

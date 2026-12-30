@@ -1,0 +1,150 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  bunnyarchives storage, in Oregon: the backups, which nobody can remove for 30 days, and the
+  list of removals, which is kept for good. Both stay if this stack is deleted.
+  See "Set up AWS" in docs/running/server.md.
+
+Parameters:
+  BackupsBucketName:
+    Type: String
+    Description: A name that no other bucket in the world has, for the backups.
+    AllowedPattern: "[a-z0-9][a-z0-9-]{1,61}[a-z0-9]"
+    ConstraintDescription: 3 to 63 small letters, digits and hyphens.
+  RemovalsBucketName:
+    Type: String
+    Description: A name that no other bucket in the world has, for the list of removals.
+    AllowedPattern: "[a-z0-9][a-z0-9-]{1,61}[a-z0-9]"
+    ConstraintDescription: 3 to 63 small letters, digits and hyphens.
+
+Rules:
+  OnlyInOregon:
+    Assertions:
+      - Assert: !Equals [!Ref "AWS::Region", us-west-2]
+        AssertDescription: Make this stack in Oregon (us-west-2).
+
+Resources:
+  Backups:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref BackupsBucketName
+      # Compliance mode: nobody, not even the account's owner, can remove a file or shorten
+      # its 30 days.
+      ObjectLockEnabled: true
+      ObjectLockConfiguration:
+        ObjectLockEnabled: Enabled
+        Rule:
+          DefaultRetention:
+            Mode: COMPLIANCE
+            Days: 30
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      LifecycleConfiguration:
+        Rules:
+          - Id: KeptFor30Days
+            Status: Enabled
+            ExpirationInDays: 30
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+
+  Removals:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref RemovalsBucketName
+      # No lock and no expiry: it is kept for good.
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+
+  BackupsPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Backups
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: OnlyEncryptedConnections
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt Backups.Arn
+              - !Sub "${Backups.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  RemovalsPolicy:
+    Type: AWS::S3::BucketPolicy
+    # Stays with the bucket if the stack is deleted, or the refusals below would go with it.
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Bucket: !Ref Removals
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: OnlyEncryptedConnections
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt Removals.Arn
+              - !Sub "${Removals.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+          # No entry is deleted, by anybody, while this policy is as it is. That doesn't stop a
+          # lifecycle rule, which deletes without asking the policy, or somebody changing the
+          # policy: see "What never to change" in docs/running/server.md.
+          - Sid: NobodyDeletesAnEntry
+            Effect: Deny
+            Principal: "*"
+            Action:
+              - s3:DeleteObject
+              - s3:DeleteObjectVersion
+            Resource: !Sub "${Removals.Arn}/*"
+          # An entry is added, never written over: AWS takes a write only with the header
+          # "If-None-Match: *", which makes it fail if the name is taken. So a server that has
+          # been broken into can't rewrite or remove the entries that are there. It can still
+          # add false ones, under new names.
+          - Sid: AddButNeverOverwrite
+            Effect: Deny
+            Principal: "*"
+            Action: s3:PutObject
+            Resource: !Sub "${Removals.Arn}/*"
+            Condition:
+              "Null":
+                s3:if-none-match: "true"
+              # An upload in parts can carry the header only at its last step, which is the one
+              # that makes the object.
+              Bool:
+                s3:ObjectCreationOperation: "true"

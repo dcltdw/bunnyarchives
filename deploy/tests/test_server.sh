@@ -53,7 +53,8 @@
 #     An update that works installs that version's units, bunny, Caddy and restic. If only
 #     that last part fails, the new version stays in use, and it says how to finish.
 #   Units: bunnyarchives.service, bunnyarchives-keys.service, bunnyarchives-recover.service,
-#     caddy.service, bunnyarchives-tidy.service and .timer. The site and Caddy are restarted if they stop.
+#     caddy.service, bunnyarchives-keys-retry.service and .timer, bunnyarchives-tidy.service and
+#     .timer. The site and Caddy are restarted if they stop.
 #     The site must stop quickly even while a new version hangs as it starts, or the old one
 #     can't be back within a minute. The tidy service asks
 #     "timedatectl show --property=NTPSynchronized --value", and tidies only on "yes".
@@ -119,7 +120,7 @@ at_exit() {
         systemctl --no-pager status bunnyarchives bunnyarchives-keys bunnyarchives-recover caddy
         ss --listening --tcp --numeric --processes
         journalctl --no-pager -n 150 -u bunnyarchives -u bunnyarchives-keys -u bunnyarchives-recover -u caddy \
-            -u bunnyarchives-tidy
+            -u bunnyarchives-tidy -u bunnyarchives-keys-retry
     fi
     if ((status)) && [[ -n $FAILURE ]]; then printf '\nFAIL: %s\n' "$FAILURE" >&2; fi
 }
@@ -757,8 +758,8 @@ restarted() {
 it_comes_back_by_itself() {
     step "The units are started at boot, and restarted if they stop"
     local unit
-    for unit in bunnyarchives.service bunnyarchives-keys.service bunnyarchives-tidy.timer \
-        caddy.service; do
+    for unit in bunnyarchives.service bunnyarchives-keys.service bunnyarchives-keys-retry.timer \
+        bunnyarchives-tidy.timer caddy.service; do
         systemctl is-enabled --quiet "$unit" || fail "$unit isn't started at boot"
     done
     [[ $(systemctl show caddy --property=MemoryMax --value) =~ ^[0-9]+$ ]] ||
@@ -778,6 +779,29 @@ it_comes_back_by_itself() {
     wait_for 30 "the site to answer" answers
     [[ -s $KEYS ]] || fail "the keys weren't fetched again"
     pass "comes back"
+}
+
+keys_that_cannot_be_had_are_tried_again() {
+    step "If the keys can't be fetched at a start, it starts by itself once they can"
+    systemctl is-active --quiet bunnyarchives-keys-retry.timer || fail "nothing will try again"
+    systemctl stop bunnyarchives caddy bunnyarchives-keys
+    rm -rf /run/bunnyarchives-keys
+    mv -- "$WORK/keys.json" "$WORK/keys.json.away"
+    if systemctl start bunnyarchives caddy; then fail "they started with no keys"; fi
+    systemctl is-failed --quiet bunnyarchives-keys || fail "the keys' unit didn't fail"
+    mv -- "$WORK/keys.json.away" "$WORK/keys.json"
+    # What the timer runs, so as not to wait for it.
+    systemctl start bunnyarchives-keys-retry.service || fail "trying again failed"
+    wait_for 60 "the site to answer" answers
+    wait_for 30 "the web server" systemctl is-active --quiet caddy
+
+    step "One that was stopped on purpose stays stopped"
+    systemctl stop bunnyarchives caddy
+    systemctl start bunnyarchives-keys-retry.service || fail "trying again failed"
+    expect_kept_stopped
+    systemctl start bunnyarchives caddy || fail "they don't start again"
+    wait_for 30 "the site to answer" answers
+    pass "tried again"
 }
 
 security_updates() {
@@ -1329,6 +1353,7 @@ main() {
     tidy_needs_a_right_clock
     installing_again
     it_comes_back_by_itself
+    keys_that_cannot_be_had_are_tried_again
 
     stop_automatic_updates
     ordinary_updates

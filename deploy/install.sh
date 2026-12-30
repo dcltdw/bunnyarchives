@@ -98,7 +98,7 @@ first_install() { # commit
     say "Installing the site."
     prepare_release "$1" "$pins"
     release=$(release_dir "$1")
-    cmd_keys
+    cmd_keys "$release"
     if [[ -s $(database) ]]; then
         # A database put here before the install, or left by one that was cut off.
         say "There is a database already. Copying it, and changing it to suit this version."

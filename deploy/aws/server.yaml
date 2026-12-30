@@ -1,0 +1,242 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  bunnyarchives server: one machine with a fixed address, open only to the web. Make it in Ohio
+  for the site, after the storage stack; the same template makes a practice server, in Ohio or
+  Oregon. See "Set up AWS" in docs/running/server.md.
+
+Metadata:
+  cfn-lint:
+    config:
+      # AmiId is a plain String on purpose. AWS checks a parameter typed as a picture at every
+      # later update, and would refuse them all once Ubuntu withdraws the picture used.
+      ignore_checks: [W2506]
+
+Parameters:
+  SiteAddress:
+    Type: String
+    Description: The web address, such as larp.example.org, without https://
+    AllowedPattern: "[a-z0-9][a-z0-9.-]*"
+    ConstraintDescription: a web address in small letters, such as larp.example.org
+  Commit:
+    Type: String
+    Description: >-
+      The full commit id to install, 40 letters and digits. It is used at the first start only:
+      later versions are installed with "bunny update". Never change it here.
+    AllowedPattern: "[0-9a-f]{40}"
+    ConstraintDescription: the full commit id, 40 letters and digits
+  AmiId:
+    Type: String
+    Description: >-
+      The id of the Ubuntu 26.04 ARM picture the server starts from (ami-...). Never change it:
+      another one means another server and an empty disk.
+    AllowedPattern: "ami-[0-9a-f]{8,17}"
+    ConstraintDescription: an id such as ami-0123456789abcdef0
+  Practice:
+    Type: String
+    Description: >-
+      true for a practice server, false for the site. So far only what AWS lets the server do
+      differs: a practice server may read storage and change nothing. Sending no email and taking
+      no payment there is still to be built.
+    AllowedValues: ["true", "false"]
+  BackupsBucketName:
+    Type: String
+    Description: The name given to the backups bucket in the storage stack.
+    AllowedPattern: "[a-z0-9][a-z0-9-]{1,61}[a-z0-9]"
+  RemovalsBucketName:
+    Type: String
+    Description: The name given to the removals bucket in the storage stack.
+    AllowedPattern: "[a-z0-9][a-z0-9-]{1,61}[a-z0-9]"
+
+Conditions:
+  IsPractice: !Equals [!Ref Practice, "true"]
+
+Resources:
+  # Who the server is to AWS. It has no password or key of its own anywhere.
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: what-the-server-may-do
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # The one parameter, in the server's own region. It is encrypted with AWS's own
+              # key for parameters, which needs no permission here.
+              - Sid: ReadTheKeys
+                Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/bunnyarchives/keys"
+              # What signing in with Session Manager needs, and no more. AWS's ready-made
+              # policy for it would also let the server read every parameter in the account.
+              - Sid: SessionManager
+                Effect: Allow
+                Action:
+                  - ssm:UpdateInstanceInformation
+                  - ssmmessages:CreateControlChannel
+                  - ssmmessages:CreateDataChannel
+                  - ssmmessages:OpenControlChannel
+                  - ssmmessages:OpenDataChannel
+                Resource: "*"
+              - Sid: LookInTheBuckets
+                Effect: Allow
+                Action:
+                  - s3:ListBucket
+                  - s3:GetBucketLocation
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::${BackupsBucketName}"
+                  - !Sub "arn:${AWS::Partition}:s3:::${RemovalsBucketName}"
+              - Sid: ReadFromTheBuckets
+                Effect: Allow
+                Action: s3:GetObject
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::${BackupsBucketName}/*"
+                  - !Sub "arn:${AWS::Partition}:s3:::${RemovalsBucketName}/*"
+              - !If
+                - IsPractice
+                # Denied, and not only left out, so that nothing added later gives it back.
+                - Sid: APracticeServerChangesNothing
+                  Effect: Deny
+                  Action:
+                    - s3:PutObject*
+                    - s3:DeleteObject*
+                    - cloudwatch:PutMetricData
+                  Resource: "*"
+                - Sid: AddToTheBuckets
+                  Effect: Allow
+                  Action: s3:PutObject
+                  Resource:
+                    - !Sub "arn:${AWS::Partition}:s3:::${BackupsBucketName}/*"
+                    - !Sub "arn:${AWS::Partition}:s3:::${RemovalsBucketName}/*"
+              # The backup program removes its own lock files. Nothing else may be deleted.
+              - !If
+                - IsPractice
+                - !Ref AWS::NoValue
+                - Sid: RemoveTheBackupProgramsLocks
+                  Effect: Allow
+                  Action: s3:DeleteObject
+                  Resource: !Sub "arn:${AWS::Partition}:s3:::${BackupsBucketName}/*/locks/*"
+
+  Profile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref Role]
+
+  # The web, and nothing else: nobody signs in over SSH.
+  Firewall:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: The web, and nothing else
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+
+  # The server and its disk, where the database is. server-policy.json refuses any update of
+  # the stack that would touch it. So a change to anything below, even to a comment in the
+  # first-start script, makes the update of a server that exists fail, whatever else the
+  # update was for.
+  Server:
+    Type: AWS::EC2::Instance
+    # Deleting the stack is stopped by termination protection, on it and on the server.
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Retain
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: t4g.medium
+      CreditSpecification:
+        CPUCredits: standard
+      IamInstanceProfile: !Ref Profile
+      SecurityGroupIds: [!GetAtt Firewall.GroupId]
+      DisableApiTermination: !If [IsPractice, false, true]
+      MetadataOptions:
+        HttpEndpoint: enabled
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            VolumeSize: 60
+            VolumeType: gp3
+            Encrypted: true
+            DeleteOnTermination: !If [IsPractice, true, false]
+      Tags:
+        - Key: Name
+          Value: !Ref AWS::StackName
+      UserData:
+        Fn::Base64: !Sub
+          - |
+            #!/usr/bin/env bash
+            # The first start only. What it prints is in /var/log/cloud-init-output.log.
+            set -euo pipefail
+            export HOME=/root DEBIAN_FRONTEND=noninteractive
+
+            # Ubuntu does its own first-start work with apt, and the address may be moving:
+            # try again, but not for ever.
+            retry() { # tries, seconds between them, command
+                local tries=$1 pause=$2 try
+                shift 2
+                for ((try = 1; ; try++)); do
+                    "$@" && return 0
+                    ((try < tries)) || return 1
+                    sleep "$pause"
+                done
+            }
+
+            # Session Manager is the only way in. If Ubuntu's picture lacks its agent it is put
+            # there first, so that there is a way in to see why a later step failed.
+            snap list amazon-ssm-agent ||
+                retry 10 15 snap install amazon-ssm-agent --classic ||
+                echo "Session Manager's agent couldn't be installed."
+
+            # Before the install, which must know what kind of server it is on.
+            install -d -m 755 /etc/bunnyarchives
+            printf '%s\n' '# Written at the first start: see "The settings file" in docs/running/server.md.' \
+                'BUNNY_PRACTICE=${PracticeSwitch}' 'BUNNY_REGION=${AWS::Region}' \
+                'BUNNY_BACKUPS_BUCKET=${BackupsBucketName}' \
+                'BUNNY_REMOVALS_BUCKET=${RemovalsBucketName}' >/etc/bunnyarchives/site.env
+
+            retry 30 20 apt-get -o DPkg::Lock::Timeout=60 update
+            retry 30 20 apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends git ca-certificates
+            source=/root/bunnyarchives-first
+            fetch() {
+                rm -rf -- "$source"
+                git clone --quiet https://github.com/dcltdw/bunnyarchives.git "$source"
+            }
+            retry 10 20 fetch
+            git -C "$source" checkout --quiet --detach ${Commit}
+            # It can be run again, and carries on from where it stopped.
+            retry 3 60 bash "$source/deploy/install.sh" ${Commit} ${SiteAddress}
+          - PracticeSwitch: !If [IsPractice, "1", "0"]
+
+  Address:
+    Type: AWS::EC2::EIP
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Retain
+    Properties:
+      Domain: vpc
+
+  AddressOfServer:
+    Type: AWS::EC2::EIPAssociation
+    Properties:
+      AllocationId: !GetAtt Address.AllocationId
+      InstanceId: !Ref Server
+
+Outputs:
+  Address:
+    Description: Point the web address's DNS record at this.
+    Value: !Ref Address
+  ServerId:
+    Description: The server's id, for Session Manager.
+    Value: !Ref Server

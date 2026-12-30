@@ -421,7 +421,8 @@ def test_add_missing_keeps_the_keys_there_are(self): ...
   stay if the stack is deleted.
   - **Backups:** Object Lock in **compliance** mode for 30 days, and a lifecycle rule that expires files
     after 30 days and old versions a day later.
-  - **Removals:** no lock and no expiry, as entries are kept for good.
+  - **Removals:** no lock and no expiry, as entries are kept for good. Its policy refuses every write
+    that could overwrite, and every delete (see the notes under Task 8).
 - [ ] **Step 4: Write `server.yaml`**, which must work unchanged in Ohio and Oregon: one `t4g.medium` with
   `CpuCredits: standard`, a 60 GB encrypted disk, a fixed address, ports 80 and 443 only, IMDSv2 only, and
   Session Manager. Its first start checks out `Commit` and runs `install.sh`.
@@ -575,10 +576,30 @@ def test_a_practice_server_never_sends(self): ...
 ```
 
 - [ ] **Step 2: Implement.** Send on commit, waiting at most 2 seconds to connect and 2 for an answer, with
-  no second try. A timer runs `send_removals` each minute for whatever is left. Sending the same entry
-  twice writes the same file again, which is harmless.
-- [ ] **Step 3:** Run the tests. Expected: PASS. On the real server, take away a tag, and find its entry in
-  Oregon within a few seconds.
+  no second try. A timer runs `send_removals` each minute for whatever is left.
+
+  > **Changed on 2026-12-30, by the owner's decision. An entry is added, never overwritten.** The
+  > removals bucket's policy (`deploy/aws/storage.yaml`) refuses any write without the header
+  > `If-None-Match: *`, so the sender must send it, with boto3's `IfNoneMatch="*"`. AWS answers
+  > `412 Precondition Failed` when the name is taken, as a resend no longer silently overwrites:
+  > read that entry back, and count it sent only if it matches what was to be sent. If it doesn't,
+  > leave the row waiting and alert. So `Removal.id` must be a UUID, never a number that a restored
+  > or rebuilt database could hand out again. A `409 Conflict` is not sent either: leave the row
+  > for the next run.
+
+  > **dcltdw's decision, 2026-12-30: nobody deletes an entry either.** The same policy refuses
+  > `s3:DeleteObject` and `s3:DeleteObjectVersion` to everyone, so nothing here may delete from that
+  > storage, and entries made while trying things on the real server stay for good. It doesn't stop
+  > a lifecycle rule, or somebody changing the policy. If an entry ever really must be removed, the
+  > policy has to be changed first.
+
+- [ ] **Step 3:** Run the tests. Expected: PASS. On the real server, with a made-up person, take away a
+  tag, and find its entry in Oregon within a few seconds. Then, with that real entry and a volunteer's
+  sign-in (CloudShell), fetch it (`aws s3api get-object`) and confirm that these are all refused, in
+  this order: a second write under its name of the same content (`aws s3api put-object --body` the
+  fetched file, with and without `--if-none-match '*'`); a delete (`aws s3api delete-object`); and
+  last, a delete with `--version-id`. See that the entry is as it was. Same content and that order,
+  so that a missing refusal would do as little harm as it can.
 
 ---
 
@@ -616,7 +637,12 @@ def test_if_the_removal_list_cannot_be_read_the_site_stays_closed(self): ...
 - [ ] **Step 2: Implement `repeat_missing`.** Take the entries in storage whose `id` has no `Removal` row,
   oldest first, and do each as `SYSTEM`. **Save the original entry as a row with the same `id` in the same
   transaction**, or the next restore would repeat it. Only names missing from the database are fetched.
-  `password-changed` empties the password.
+  `password-changed` empties the password. Nothing here deletes an entry: the storage refuses it
+  (dcltdw's decision, see Task 8).
+
+  > **To settle in this task, from review on 2026-12-30; no design change made yet.** An unknown or
+  > refused entry stops a restore, and entries can't be deleted. So `restore.md` and the code need a
+  > way to skip one entry, named by its id, after a person confirms it.
 - [ ] **Step 3: Implement `bunny restore`:** close the site, fetch the newest copy that passes
   `check_copy`, put it in place, migrate, end all sign-ins, repeat the removals, and start. It ends with
   what it did, how old the backup was, and what to do next. `bunny open` refuses while a removal is

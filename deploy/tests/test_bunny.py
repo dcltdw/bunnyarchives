@@ -55,6 +55,10 @@ systemctl() {
         cp -R "$UNITS_DIR" "$T/loaded"
     fi
     local unit
+    if [[ $1 == is-failed ]]; then
+        [[ -e $T/failed-${!#} ]] && return 0
+        return 1
+    fi
     if [[ $1 == start || $1 == restart ]]; then
         [[ $* != *caddy.service* || ! -e $T/caddy-will-not-start ]] || return 1
         for unit in "${@:2}"; do [[ $unit == -* ]] || : >"$T/up-$unit"; done
@@ -666,7 +670,8 @@ class BunnyTests(BunnyTestCase):
             self.assertEqual(
                 (self.folder / "bin" / name).resolve(), self.program(name, sum), name
             )
-        self.assertIn("systemctl enable --quiet --now bunnyarchives-tidy.timer", self.calls())
+        for timer in ("bunnyarchives-tidy.timer", "bunnyarchives-keys-retry.timer"):
+            self.assertIn(f"systemctl enable --quiet --now {timer}", self.calls())
 
     def test_a_failed_update_puts_the_old_units_back_and_keeps_the_old_programs(self):
         self.newer_everything()
@@ -1078,6 +1083,96 @@ class BunnyTests(BunnyTestCase):
         self.assertEqual(folder, f"-d -m 750 -o root -g bunny {self.folder}/keys-in-memory")
         self.assertIn("-m 600 -o bunny -g bunny", key)
 
+    def stand_in_python(self, then="exit 0"):
+        """A Python that only notes how it was run, so that nothing here can reach AWS."""
+        path = self.folder / "stand-in-python"
+        path.write_text(
+            f"#!/bin/sh\necho \"$*\" >'{self.folder}/ran'\nenv >'{self.folder}/ran-env'\n{then}\n"
+        )
+        path.chmod(0o755)
+        with open(self.folder / "site.env", "a") as file:
+            file.write("BUNNY_REGION=us-east-2\n")
+        return (
+            'release_python() { echo "$1/.venv/bin/python" >>"$T/python-of"; '
+            'echo "$T/stand-in-python"; }\n'
+            'install() { echo "$*" >>"$T/installed"; }\nKEYS=$T/keys-in-memory/keys.json\n'
+        )
+
+    def test_the_keys_are_fetched_with_the_python_of_the_version_in_use(self):
+        stand_ins = self.stand_in_python()
+        done = self.bunny(
+            stand_ins + "main keys", AWS_ACCESS_KEY_ID="made-up", AWS_PROFILE="made-up"
+        )
+        self.assertEqual(done.returncode, 0, done.output)
+        release = self.opt / "releases" / OLD
+        self.assertEqual((self.folder / "python-of").read_text(), f"{release}/.venv/bin/python\n")
+        self.assertEqual(
+            (self.folder / "ran").read_text().strip(),
+            f"-I {release}/deploy/fetch_keys.py {self.folder}/keys-in-memory/keys.json --owner bunny",
+        )
+        # The server signs in as itself: nothing that root's shell had is handed on.
+        given = (self.folder / "ran-env").read_text().splitlines()
+        self.assertIn("BUNNY_REGION=us-east-2", given)
+        self.assertIn("HOME=/nonexistent", given)
+        self.assertEqual([line for line in given if line.startswith("AWS_")], [])
+        self.assertEqual(
+            (self.folder / "installed").read_text(),
+            f"-d -m 750 -o root -g bunny {self.folder}/keys-in-memory\n",
+        )
+
+    def test_keys_that_cannot_be_fetched_are_a_failure(self):
+        done = self.bunny(self.stand_in_python(then="exit 1") + "main keys")
+        self.assertNotEqual(done.returncode, 0, done.output)
+
+    # -- the keys couldn't be fetched at a start, so the site and the web server didn't start
+
+    def stopped(self):
+        for unit in ("bunnyarchives.service", "caddy.service"):
+            self.up(unit).unlink()
+
+    def keys_failed(self):
+        (self.folder / "failed-bunnyarchives-keys.service").touch()
+
+    def test_a_start_that_failed_for_want_of_the_keys_is_tried_again(self):
+        self.stopped()
+        self.keys_failed()
+        done = self.bunny("main retry-keys")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertEqual(
+            self.starts_of_the_site(),
+            ["systemctl start --no-block bunnyarchives.service caddy.service"],
+        )
+
+    def test_a_site_stopped_for_any_other_reason_stays_stopped(self):
+        self.stopped()
+        done = self.bunny("main retry-keys")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertEqual(self.starts_of_the_site(), [])
+
+    def test_nothing_is_tried_again_during_an_update(self):
+        self.stopped()
+        self.keys_failed()
+        other = 'bash -c \'source "$T/stand-ins.sh"; main retry-keys\' 8>&- 9>&-'
+        done = self.bunny("take_update_lock || exit 9\n" + other)
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertEqual(self.starts_of_the_site(), [])
+
+    def test_a_timer_does_the_trying_again_and_the_keys_unit_does_not(self):
+        def unit(name):
+            text = (settings.BASE_DIR / "deploy" / "systemd" / name).read_text()
+            return [line for line in text.splitlines() if not line.startswith("#")]
+
+        timer = unit("bunnyarchives-keys-retry.timer")
+        for line in ("OnBootSec=5min", "OnUnitActiveSec=5min", "WantedBy=timers.target"):
+            self.assertIn(line, timer)
+        service = unit("bunnyarchives-keys-retry.service")
+        self.assertIn("ExecStart=/usr/local/sbin/bunny retry-keys", service)
+        # It mustn't need the keys itself, or it couldn't run when they can't be had.
+        self.assertFalse([line for line in service if "bunnyarchives-keys.service" in line])
+        # "bunny recover" ignores Ctrl+C while it waits for this unit: it must come to an end.
+        keys_unit = unit("bunnyarchives-keys.service")
+        self.assertFalse([line for line in keys_unit if line.startswith("Restart")])
+
     def test_the_keys_wait_for_the_network(self):
         unit = (settings.BASE_DIR / "deploy" / "systemd" / "bunnyarchives-keys.service").read_text()
         self.assertIn("After=network-online.target\n", unit)
@@ -1092,7 +1187,7 @@ eval "real_$(declare -f security_updates)"
 security_updates() { :; }
 make_user() { :; }
 make_folders() { mkdir -p "$DATA" "$STATE"; }
-cmd_keys() { :; }
+cmd_keys() { echo "cmd_keys $*" >>"$T/calls"; }
 install_python() { :; }
 fetch_programs() { :; }
 settle() { echo settle >>"$T/calls"; }
@@ -1227,6 +1322,13 @@ class InstallTests(BunnyTestCase):
         self.assertEqual(done.returncode, 0, done.output)
         self.assertEqual(self.current(), OLD)
         self.assertGreater(self.database.stat().st_size, 0)
+
+    def test_a_first_install_fetches_the_keys_with_the_version_it_installs(self):
+        # No version is in use yet, so there is none to take a Python from unless it is told.
+        self.not_installed()
+        done = self.install(NEW)
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertIn(f"cmd_keys {self.opt}/releases/{NEW}", self.calls())
 
     def test_a_database_that_is_there_first_is_copied_and_kept(self):
         self.not_installed()
