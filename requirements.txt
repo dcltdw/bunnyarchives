@@ -1,7 +1,9 @@
 # Every package is pinned, including the ones other packages bring in.
 # Each has a ready-made build for Python 3.15 on Mac (Intel and Apple) and Linux (ARM and Intel).
-# The checksums are those of every ready-made build of that version, from PyPI. pip refuses
-# anything else. When a version changes, replace its checksums with the new ones.
+# The checksums are those of every ready-made build of that version. pip refuses anything else.
+# When a version changes, replace its checksums with the new ones: on pypi.org, open that
+# version's "Download files" page and take the SHA256 of every .whl file, not only the one for
+# your machine.
 argon2-cffi==25.1.0 \
     --hash=sha256:fdc8b074db390fccb6eb4a3604ae7231f219aa669a2652e0f20e16ba513d5741
 # Not the newest: 26.2.0 has no ready-made build for Intel Macs.

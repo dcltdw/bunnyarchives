@@ -35,8 +35,7 @@ starts a fresh one.
   and the setup wizard.
 - The first program code: a Django site with an empty front page, a database
   that is encrypted (SQLCipher) with a key from a key file only its owner can
-  read, and automated tests that run on a Mac and on ARM Linux for every pull
-  request. The README says how to run it.
+  read, and automated tests. The README says how to run it.
 - A change log. Every change to a record is made by one function, which writes
   a line saying who changed what, when and from what to what, in the same step
   as the change itself. Passwords and other secrets are never written into the
