@@ -29,7 +29,7 @@ from core.testing import BunnyTransactionTestCase
 from operations import backup, copy
 from operations.backup import AlreadyRunning, BackupFailed, Refused, back_up, fetch, last_good
 from operations.backup import newest_copies
-from operations.copy import CopyFailed, check_copy
+from operations.copy import BadCopy, CopyFailed, check_copy
 
 RESTIC = shutil.which("restic")
 DATABASE = "bunnyarchives.sqlite3"
@@ -281,6 +281,61 @@ class BackUpTests(BackupTestCase):
 
         back_up(at(1, 16))  # the control: with all put right, it counts again
         self.assertEqual(last_good(), at(1, 16))
+
+    def test_the_first_backup_of_a_day_checks_the_newest_of_the_day_before(self):
+        checked = []
+        real = backup.check_copy
+
+        def look(path):
+            checked.append(self.total(path))
+            real(path)
+
+        with mock.patch.object(backup, "check_copy", look):
+            back_up(at(1, 10))
+            self.add(3)
+            back_up(at(1, 11))
+            self.assertEqual(checked, [])  # there was no day before
+            self.add(4)
+            back_up(at(2, 0))
+            back_up(at(2, 1))
+            self.assertEqual(checked, [ROWS + 3])  # once, and the newest of the 1st
+            back_up(at(4, 0))  # the 3rd had none
+            self.assertEqual(len(checked), 1)
+        self.assertFalse((self.data / "backup" / "checking").exists())
+
+    def test_a_day_is_not_good_until_the_day_befores_newest_can_be_fetched(self):
+        back_up(at(1, 10))
+        back_up(at(1, 11))
+        packs = self.stored_files(self.storage / "2026-03-01" / "data")
+        self.assertTrue(packs)
+        whole = {path: path.read_bytes() for path in packs}
+        for path, data in whole.items():
+            damaged = bytearray(data)
+            damaged[len(damaged) // 2] ^= 1
+            path.chmod(0o600)
+            path.write_bytes(damaged)
+
+        with self.assertRaisesMessage(BackupFailed, "2026-03-01"):
+            back_up(at(2, 0))
+        self.assertEqual(last_good(), at(1, 11))
+        self.assertFalse((self.data / "backup" / "checking").exists())
+        # Today's was still stored, and the next run tries the check again.
+        self.assertEqual(next(newest_copies()).made_at, at(2, 0))
+        with self.assertRaises(BackupFailed):
+            back_up(at(2, 1))
+        self.assertEqual(last_good(), at(1, 11))
+
+        for path, data in whole.items():
+            path.write_bytes(data)
+        back_up(at(2, 2))
+        self.assertEqual(last_good(), at(2, 2))
+
+    def test_the_day_befores_newest_must_also_open(self):
+        back_up(at(1, 10))
+        with mock.patch.object(backup, "check_copy", side_effect=BadCopy("it is damaged")):
+            with self.assertRaisesMessage(BackupFailed, "it is damaged"):
+                back_up(at(2, 0))
+        self.assertEqual(last_good(), at(1, 10))
 
     def test_a_set_whose_making_was_cut_off_does_not_cost_the_day(self):
         # restic won't finish making a set that has its key and no settings file, and the

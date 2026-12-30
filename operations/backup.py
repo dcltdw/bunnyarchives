@@ -15,7 +15,8 @@ server it signs in as the server itself. Everything it is given is already encry
 secret.
 
 A backup counts as good, and its time is kept (last_good), only once restic has succeeded and
-lists it.
+lists it. The first of a day also fetches the newest of the day before, and opens it: until that
+has worked, no backup of the day counts as good, though each is still stored.
 """
 
 import fcntl
@@ -34,7 +35,7 @@ from django.conf import settings
 from django.db import connection
 
 from bunnyarchives.keys import get_key
-from operations.copy import copy_database
+from operations.copy import CopyFailed, check_copy, copy_database
 
 BACKED_UP = ("bunnyarchives.sqlite3",)  # the database files, by the names a backup holds them by
 SETTINGS_FILE = Path("/etc/bunnyarchives/site.env")  # it holds no secrets
@@ -129,6 +130,7 @@ def back_up(now: datetime, *, copied=None, within=TAKES_AT_MOST) -> None:
             copied()
         repository = _set_to_write(stored, now.date(), give_up)
         _send(repository, folder / "files", files, now, give_up)
+        _check_the_day_before(stored, now.date(), folder, give_up)
         _write(folder / "last-good", now.isoformat())
     finally:
         os.close(lock)
@@ -157,15 +159,43 @@ def newest_copies() -> Iterator[Snapshot]:
 
 def fetch(snapshot: Snapshot, into: Path) -> None:
     """Put a backup's files in the folder `into`, which must be empty or not be there."""
-    into = Path(into)
+    _restore(_stored(), snapshot, Path(into), time.monotonic() + TAKES_AT_MOST)
+
+
+def _restore(stored, snapshot, into, give_up):
     if into.exists() and any(into.iterdir()):
         raise BackupFailed(f"A backup is only fetched into an empty folder, and {into} isn't one.")
     into.mkdir(mode=0o700, parents=True, exist_ok=True)
-    give_up = time.monotonic() + TAKES_AT_MOST
-    repository, _ = _day_set(_stored(), snapshot.day, give_up)
+    repository, _ = _day_set(stored, snapshot.day, give_up)
     if repository is None:
         raise BackupFailed(f"There is no backup of {snapshot.day} in storage.")
     _restic(repository, "restore", "--no-lock", snapshot.id, "--target", into, by=give_up)
+
+
+def _check_the_day_before(stored, day, folder, give_up):
+    """Once a day, see that what was stored yesterday can really be had back."""
+    note = folder / "checked"
+    try:
+        if note.read_text() == day.isoformat():
+            return
+    except FileNotFoundError:
+        pass
+    before = day - timedelta(days=1)
+    into = folder / "checking"
+    try:
+        newest = _newest_of(stored, before, give_up)
+        if newest:
+            _restore(stored, newest[0], into, give_up)
+            for name in BACKED_UP:
+                check_copy(into / name)
+    except (BackupFailed, CopyFailed, OSError) as failed:
+        raise BackupFailed(
+            f"The newest backup of {before} couldn't be fetched and opened, so this one doesn't "
+            f"count as good, though it was stored. {failed}"
+        ) from None
+    finally:
+        shutil.rmtree(into, ignore_errors=True)
+    _write(note, day.isoformat())
 
 
 # ------------------------------------------------------------------ this server's side
@@ -311,9 +341,9 @@ def _day_set(stored, day, give_up=None) -> tuple:
     return None, []
 
 
-def _newest_of(stored, day) -> list:
+def _newest_of(stored, day, give_up=None) -> list:
     """One day's backups, the newest first."""
-    _, listed = _day_set(stored, day)
+    _, listed = _day_set(stored, day, give_up)
     found = [Snapshot(day, each["id"], _when(each["time"])) for each in listed]
     return sorted(found, key=lambda snapshot: snapshot.made_at, reverse=True)
 
