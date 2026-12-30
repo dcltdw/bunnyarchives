@@ -1,5 +1,6 @@
 name: tests
 
+# On the server's own kind of Linux. mac.yml runs the same commands on a Mac, once a week.
 on:
   pull_request:
   push:
@@ -10,17 +11,13 @@ permissions:
 
 jobs:
   tests:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04-arm, macos-15]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 45  # a run takes 15 at most
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.15"
       - name: Install the pinned packages, ready-made builds only

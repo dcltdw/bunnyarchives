@@ -319,5 +319,6 @@ python manage.py check
 python manage.py makemigrations --check
 ```
 
-GitHub runs the same three on every pull request, on a Mac and on the kind of Linux the
-server will use.
+GitHub runs the same three on every pull request, and on `main`, on the kind of Linux the
+server will use. It runs them on a Mac once a week, and whenever someone starts the **mac**
+workflow by hand on the **Actions** tab.
