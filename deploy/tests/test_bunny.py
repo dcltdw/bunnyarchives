@@ -1523,7 +1523,7 @@ class VersionsTests(SimpleTestCase):
         for name in (
             "PYTHON_VERSION", "PYTHON_BUILD", "PYTHON_LINUX_ARM64_SHA256",
             "CADDY_VERSION", "CADDY_LINUX_ARM64_SHA256",
-            "RESTIC_VERSION", "RESTIC_LINUX_ARM64_SHA256",
+            "RESTIC_VERSION", "RESTIC_LINUX_ARM64_SHA256", "RESTIC_DARWIN_ARM64_SHA256",
         ):
             with self.subTest(name):
                 self.assertRegex(text, rf"(?m)^{name}=\S+$")

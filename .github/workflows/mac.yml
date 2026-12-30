@@ -1,7 +1,8 @@
 name: mac
 
 # The same commands as tests.yml, on a Mac, as laptops will run the program too. Caddy isn't
-# installed, as a laptop has none, so the tests that need it are skipped.
+# installed, as a laptop has none, so the tests that need it are skipped. restic is, so that the
+# backup tests run here as well.
 # Weekly, and by hand from the Actions tab.
 on:
   schedule:
@@ -29,6 +30,18 @@ jobs:
         run: |
           python -m bunnyarchives.keys make "$RUNNER_TEMP/keys.json"
           echo "BUNNY_KEYS_FILE=$RUNNER_TEMP/keys.json" >> "$GITHUB_ENV"
+      - name: Install the pinned restic, checksum checked
+        run: |
+          set -euo pipefail
+          source deploy/versions.env
+          mkdir "$RUNNER_TEMP/restic"
+          cd "$RUNNER_TEMP/restic"
+          curl --fail --silent --show-error --location --proto '=https' --retry 3 --output restic.bz2 \
+            "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_darwin_arm64.bz2"
+          echo "${RESTIC_DARWIN_ARM64_SHA256}  restic.bz2" | shasum -a 256 --check --strict
+          bzip2 --decompress restic.bz2
+          chmod 755 restic
+          echo "$PWD" >> "$GITHUB_PATH"
       - run: python manage.py test
       - run: python manage.py check
       - run: python manage.py makemigrations --check

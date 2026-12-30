@@ -42,6 +42,8 @@ When you have finished, press **Terminate** at the top of that window. It ends y
    ```text
    Fetching.
    Installing the new version beside the old one.
+   Making a backup.
+   Backed up.
    Stopping the site and copying the database.
    Changing the database to suit the new version.
    Starting the new version.
@@ -51,6 +53,11 @@ When you have finished, press **Terminate** at the top of that window. It ends y
 The new version is fetched and checked while the old one goes on running. The site is then
 closed to everyone, from *Stopping the site* until the end, so pick a quiet time, and never
 during an event.
+
+**If it says *WARNING: THE BACKUP BEFORE THIS UPDATE FAILED***, the update goes on all the same:
+it keeps its own copy of the database on the server, and the new version may be what puts backups
+right. When it has finished, [back up by hand](#back-up-now). If that fails too, tell whoever
+writes the program.
 
 **If it turns the version down**, it says why, then *The site was not stopped: the old version
 is still running.* Nothing was changed. This happens for an ID that isn't on `main`, for a
@@ -88,6 +95,7 @@ Version: <ID>
 Site: active
 Web server: active
 Answers: yes
+Last good backup: <date> <time> UTC, 12 minutes ago.
 ```
 
 If it says *Something is stopped*, run `sudo bunny recover`: it starts the site and the web
@@ -98,6 +106,90 @@ that the older version *doesn't know a database change already made here*, and c
 Going back after an update that worked would also lose whatever was saved since, so ask whoever
 writes the program. A copy of the database from before each of the last three updates that
 worked, still encrypted, is in `/var/lib/bunnyarchives/before-update`.
+
+## Backups
+
+The server backs itself up every hour, by itself, so that at most about an hour of work can be
+lost. There is nothing to set up or to switch on. Each backup holds the database, still encrypted,
+the settings file and the web server's settings, and goes to the backups bucket in Oregon, far
+from the server. **The keys are not in it**, and no backup can be opened without them: they are in
+your shared password manager ([Make the keys](#4-make-the-keys)).
+
+The first backup of each day (days go by UTC) also fetches the last one of the day before and
+opens it, to see that it really can be had back.
+
+**Backups are kept for 30 days, and nobody can delete one sooner**: not you, not the account's
+owner, not AWS support. AWS then removes them by itself. That is what keeps them safe from a
+thief or a mistake. It also means that whatever has been stored stays, and is paid for, for 30
+days, including what you have since removed from the site.
+
+A practice server makes no backups.
+
+### See when the last good backup was
+
+[Sign in to the server](#sign-in-to-the-server), and type:
+
+```sh
+sudo bunny status
+```
+
+The last line should say something like:
+
+```text
+Last good backup: <date> <time> UTC, 12 minutes ago.
+```
+
+The time is UTC, which may not be yours. It should be no more than about an hour ago. **If it is
+more than two hours ago, or says *none yet* on a server that has been running for an hour**,
+[find out why](#if-backups-are-failing).
+
+### Back up now
+
+For example before making big changes on the site:
+
+```sh
+sudo bunny backup
+```
+
+You should see:
+
+```text
+Backed up.
+```
+
+It can take a few minutes. The site stays open, and saving pauses for a moment while the database
+is copied. Instead, it may say:
+
+| It says | What it means |
+|---|---|
+| *A backup is already running, so this one was left to it.* | The hourly one is at work. Wait a few minutes, then `sudo bunny status`. |
+| *An update is running. The backup is made when it has finished.* | Leave the window open. After 15 minutes it gives up, and says so. |
+| *This is a practice server, so it makes no backups.* | As it says. |
+| *Backups aren't set up here* | This shouldn't happen on the site's server: tell whoever writes the program. |
+| *CommandError:* and then why | This backup was not made, or doesn't count. The earlier ones are still there. |
+
+### If backups are failing
+
+See what the hourly runs have said, and when the next one is due:
+
+```sh
+sudo journalctl -u bunnyarchives-backup -n 30
+sudo systemctl list-timers bunnyarchives-backup.timer
+```
+
+The first shows *Backed up.* for each that worked, or why one didn't. The second shows a line with
+the time of the next run under **NEXT**. **If it lists no timer**, run `sudo bunny status` to see
+the version in use, then `sudo bunny update <ID>` with that ID: it switches the timer on again.
+
+| The log says | What to do |
+|---|---|
+| *Gave up waiting for restic*, or restic failed because it couldn't reach the storage | AWS or the network may be in trouble. Try `sudo bunny backup` later. |
+| *The newest backup of ... couldn't be fetched and opened* | Today's backups are being stored, but don't count until this works. Tell whoever writes the program the same day. |
+| *No space left on device* | See [If the disk is full](#if-the-disk-is-full). |
+| Anything else | Tell whoever writes the program, with the lines from the log. |
+
+**Getting a backup back** has steps of its own, which are still being written. Until then, ask
+whoever writes the program, and don't try it on the server yourself.
 
 ## The settings file
 
@@ -641,7 +733,8 @@ df -h /
 ```
 
 The first should print `<COMMIT> is installed, and the site is at https://<ADDRESS>/`. `status`
-should say *active*, *active* and *Answers: yes*, and `df` should show a disk of about 58G. Open
+should say *active*, *active*, *Answers: yes* and a time for the *Last good backup*
+(see [Backups](#backups)), and `df` should show a disk of about 58G. Open
 `https://<ADDRESS>/` in your browser: you should see a page headed *Not open yet*.
 
 **If the address doesn't lead anywhere yet**: if anybody tried it before the record was there,

@@ -3,9 +3,14 @@
 # breaking things on it. ONLY for a machine that will be thrown away, such as GitHub's:
 #
 #     sudo env BUNNY_THROWAWAY=1 bash deploy/tests/test_server.sh
+#     sudo env BUNNY_THROWAWAY=1 bash deploy/tests/test_server.sh upgrade
+#
+# The first installs this version and breaks things. The second installs the version on
+# origin/main (or the commit BUNNY_BEFORE names) and updates it to this one, with the bunny it
+# has: what a server already built goes through. Each needs a fresh machine.
 #
 # Everything here is made up. The commits it installs are HEAD of this checkout, plus changes of
-# its own, in a repository of its own.
+# its own, in a repository of its own. Backups go to a folder (BUNNY_BACKUPS), never to AWS.
 #
 # What it expects of install.sh and bunny. The tests are about behaviour; these are the names.
 #
@@ -26,13 +31,14 @@
 #     and makes none.
 #     Its apt settings must win over files in /etc/apt/apt.conf.d whose names start 21.
 #
-#   bunny update <full commit id> | manage <command> ... | status | recover        as root
+#   bunny update <full commit id> | manage <command> ... | status | recover | backup    as root
 #     In PATH, and restic is too. "status" prints the commit that is running. A command that
 #     fails exits with something other than 0.
 #     update fetches, and takes only a commit on the repository's main: else it says "main".
 #     Once the site has been stopped, a failure puts things back, waits until the old version
 #     answers, and says "The old version is running again". That happens too when bunny gets
 #     SIGHUP or SIGTERM, even with nobody left to read what it prints.
+#     Before it stops the site it backs up, and says "Backed up".
 #     A second update says "already" and does nothing. During an update "bunny manage" refuses,
 #     saying "update", as what it wrote would be lost if the update went back. So does the
 #     tidy service.
@@ -54,7 +60,9 @@
 #     that last part fails, the new version stays in use, and it says how to finish.
 #   Units: bunnyarchives.service, bunnyarchives-keys.service, bunnyarchives-recover.service,
 #     caddy.service, bunnyarchives-keys-retry.service and .timer, bunnyarchives-tidy.service and
-#     .timer. The site and Caddy are restarted if they stop.
+#     .timer, bunnyarchives-backup.service and .timer. The site and Caddy are restarted if they
+#     stop. The backup timer runs hourly, and a minute after it is started, and status says when
+#     the last good backup was.
 #     The site must stop quickly even while a new version hangs as it starts, or the old one
 #     can't be back within a minute. The tidy service asks
 #     "timedatectl show --property=NTPSynchronized --value", and tidies only on "yes".
@@ -74,6 +82,8 @@ DB=$DATA/bunnyarchives.sqlite3
 OPT=/opt/bunnyarchives
 KEYS=/run/bunnyarchives-keys/keys.json
 NOTE=/var/lib/bunnyarchives-update/update-in-progress
+# In place of the storage in AWS. Not under /srv, where bunny may write nothing.
+BACKUPS=/var/bunnyarchives-test-backups
 UPDATE_SECONDS=900 # far longer than an update takes, so that a stuck one ends the test
 UPDATER=           # an update running in the background
 WATCHER=
@@ -93,7 +103,7 @@ guard() {
     fi
     # Whatever BUNNY_THROWAWAY says, a machine that is a server already is left alone.
     local there
-    for there in /etc/bunnyarchives "$DATA" "$OPT" "$WORK"; do
+    for there in /etc/bunnyarchives "$DATA" "$OPT" "$WORK" "$BACKUPS"; do
         if [[ -e $there ]]; then
             echo "$there is already here, so this is not a fresh machine. Nothing was done." >&2
             exit 2
@@ -120,7 +130,7 @@ at_exit() {
         systemctl --no-pager status bunnyarchives bunnyarchives-keys bunnyarchives-recover caddy
         ss --listening --tcp --numeric --processes
         journalctl --no-pager -n 150 -u bunnyarchives -u bunnyarchives-keys -u bunnyarchives-recover -u caddy \
-            -u bunnyarchives-tidy -u bunnyarchives-keys-retry
+            -u bunnyarchives-tidy -u bunnyarchives-keys-retry -u bunnyarchives-backup
     fi
     if ((status)) && [[ -n $FAILURE ]]; then printf '\nFAIL: %s\n' "$FAILURE" >&2; fi
 }
@@ -298,7 +308,7 @@ expect_private_data() {
 expect_no_secrets() {
     local found
     found=$(grep -rlF --devices=skip --no-messages -f "$WORK/key-patterns" /etc "$OPT" "$DATA" \
-        /usr/local/etc /usr/local/bin /usr/local/sbin /var/log /var/tmp /tmp /root || true)
+        "$BACKUPS" /usr/local/etc /usr/local/bin /usr/local/sbin /var/log /var/tmp /tmp /root || true)
     [[ -z $found ]] || fail "a key is in: $found"
     journalctl --sync
     journalctl --no-pager -o cat >"$WORK/journal"
@@ -509,7 +519,25 @@ make_commits() {
     git_ push --quiet "$SERVED" "$BASE:refs/heads/main" "$FIRST:refs/heads/first"
 }
 
-fixtures() {
+# For "upgrade": main holds the version before, then this one, then one after it.
+make_upgrade_commits() {
+    local before=${BUNNY_BEFORE:-origin/main}
+    mkdir -p "$SRC" "$WORK/before"
+    git -c safe.directory="$REPO_ROOT" -C "$REPO_ROOT" archive "$before" | tar -x -C "$SRC"
+    git -c init.defaultBranch=main init --quiet "$SRC"
+    BASE=$(commit "what is on main")
+    git_ archive HEAD | tar -x -C "$WORK/before" # its own install.sh installs it
+    git_ rm -r --quiet .
+    git -c safe.directory="$REPO_ROOT" -C "$REPO_ROOT" archive HEAD | tar -x -C "$SRC"
+    echo this >"$SRC/servertest-this.txt"
+    THIS=$(commit "this version")
+    echo later >"$SRC/servertest-later.txt"
+    LATER=$(commit "one after it")
+    git -c init.defaultBranch=main init --quiet --bare "$SERVED"
+    git_ push --quiet "$SERVED" "$BASE:refs/heads/main"
+}
+
+fixtures() { # what makes the commits
     step "Made-up keys, certificate and repository"
     mkdir -p "$WORK"
     chmod 755 "$WORK"
@@ -527,7 +555,7 @@ fixtures() {
     chmod 644 "$WORK/key.pem" "$WORK/cert.pem" # made for this test, and Caddy must read them
     printf 'tls %s %s\n' "$WORK/cert.pem" "$WORK/key.pem" >"$WORK/tls.conf"
 
-    make_commits
+    "$1"
     chmod -R go+rX "$SERVED"
     pass "made"
 }
@@ -581,7 +609,10 @@ EOF
 BUNNY_REPOSITORY=$SERVED
 BUNNY_TEST_KEYS_FILE=$WORK/keys.json
 BUNNY_CADDY_TLS=$WORK/tls.conf
+BUNNY_BACKUPS=$BACKUPS
 EOF
+    # Before the install makes the user bunny, which the backups are written by.
+    install -d -m 1777 "$BACKUPS"
 }
 
 # A download that isn't the pinned file is refused, for each program that is downloaded.
@@ -748,6 +779,122 @@ the_pinned_programs() {
     pass "pinned"
 }
 
+# ---------------------------------------------------------------- backups
+
+stored_backups() { find "$BACKUPS" -path '*/snapshots/*' -type f | wc -l; }
+backed_up_more_than() { (($(stored_backups) > $1)); }
+no_backup_is_running() {
+    [[ $(systemctl show bunnyarchives-backup.service --property=ActiveState --value) != activating ]]
+}
+
+backups_run_by_themselves() {
+    step "The server is backed up by itself, every hour, from soon after it is set up"
+    systemctl is-enabled --quiet bunnyarchives-backup.timer || fail "not started at boot"
+    systemctl is-active --quiet bunnyarchives-backup.timer || fail "the timer isn't running"
+    grep -qF 'OnCalendar=*-*-* *:00:00' \
+        <<<"$(systemctl show bunnyarchives-backup.timer -p TimersCalendar)" || fail "not hourly"
+    [[ $(systemctl show bunnyarchives-backup.timer --property=Persistent --value) == yes ]] ||
+        fail "one missed while the server is off isn't made up"
+    wait_for 240 "the timer's first backup" backed_up_more_than 0
+    wait_for 60 "it to end" no_backup_is_running
+    pass "backed up"
+}
+
+# The newest backup can be had back, opens, and holds these three, the settings as they are.
+newest_backup_is_good() {
+    expect_answer "['Caddyfile', 'bunnyarchives.sqlite3', 'site.env'] True" "
+import shutil, tempfile
+from pathlib import Path
+from operations.backup import fetch, newest_copies
+from operations.copy import check_copy
+folder = Path(tempfile.mkdtemp(prefix='servertest-', dir='$DATA'))
+fetch(next(newest_copies()), folder)
+check_copy(folder / 'bunnyarchives.sqlite3')
+print('ANSWER', sorted(path.name for path in folder.iterdir()),
+      (folder / 'site.env').read_text() == Path('$SITE_ENV').read_text())
+shutil.rmtree(folder)
+"
+}
+
+status_says_when_the_last_backup_was() {
+    local out
+    out=$(bunny status) || fail "bunny status failed"
+    grep -qE "Last good backup: [0-9]{4}-" <<<"$out" || fail "status doesn't say when: $out"
+}
+
+backups_by_hand() {
+    step "bunny backup, the unit, and what a backup holds"
+    local out before
+    before=$(stored_backups)
+    out=$(timeout 600 bunny backup 2>&1) || fail "bunny backup failed: $out"
+    echo "$out"
+    grep -qF "Backed up" <<<"$out" || fail "it didn't say it had"
+    (($(stored_backups) > before)) || fail "there isn't one more backup"
+    before=$(stored_backups)
+    systemctl start bunnyarchives-backup.service || fail "the unit failed"
+    (($(stored_backups) > before)) || fail "the unit made no backup"
+    newest_backup_is_good
+    status_says_when_the_last_backup_was
+    expect_private_data
+    pass "made and fetched"
+}
+
+# So that the hourly timer can't undo a cut-off update before the step that is about that does.
+# The next update that works starts it again.
+hold_the_backups() {
+    systemctl stop bunnyarchives-backup.timer bunnyarchives-backup.service
+}
+
+# ---------------------------------------------------------------- a server already built
+
+upgrade_from_main() {
+    step "Install the version on main, as a server already built has"
+    timeout 1800 bash "$WORK/before/deploy/install.sh" "$BASE" "$ADDRESS" || fail "install.sh failed"
+    expect_running "$BASE"
+    on_site "from first_run.testing import set_up_site; set_up_site()" || fail "no setup"
+    add_person ada@example.org
+    stop_automatic_updates
+    local data out before had_backups=1
+    data=$(data_now)
+    [[ -e /etc/systemd/system/bunnyarchives-backup.timer ]] || had_backups=
+
+    step "Update it to this version, with the bunny it has"
+    git_ push --quiet "$SERVED" "$THIS:refs/heads/main"
+    chmod -R go+rX "$SERVED"
+    update_works "$THIS"
+    expect_running "$THIS"
+    expect_same_data "$data"
+    [[ -n $had_backups ]] || echo "The version before had no backups: they start now."
+
+    # Nothing else is done to the server: the timer is there, and makes one.
+    backups_run_by_themselves
+    newest_backup_is_good
+    status_says_when_the_last_backup_was
+
+    step "Its settings name a bucket and no folder, as a built server's do: where they would go"
+    hold_the_backups # nothing is to be sent anywhere
+    sed -i '/^BUNNY_BACKUPS=/d' "$SITE_ENV"
+    expect_answer "s3:s3.us-west-2.amazonaws.com/made-up-bunnyarchives-test/daily" "
+from operations.backup import destination
+print('ANSWER', destination())
+"
+    echo "BUNNY_BACKUPS=$BACKUPS" >>"$SITE_ENV"
+
+    step "The next update makes a backup before it starts"
+    before=$(stored_backups)
+    git_ push --quiet "$SERVED" "$LATER:refs/heads/main"
+    chmod -R go+rX "$SERVED"
+    update_works "$LATER"
+    grep -qF "Backed up" "$WORK/update.log" || fail "it didn't say it had backed up"
+    (($(stored_backups) > before)) || fail "there is no new backup"
+    expect_running "$LATER"
+    expect_same_data "$data"
+    out=$(systemctl is-active bunnyarchives-backup.timer) || fail "the timer wasn't started again: $out"
+    expect_private_data
+    expect_no_secrets
+    pass "upgraded"
+}
+
 # Whether unit $1 has a process again, and not the one $2.
 restarted() {
     local now
@@ -759,7 +906,7 @@ it_comes_back_by_itself() {
     step "The units are started at boot, and restarted if they stop"
     local unit
     for unit in bunnyarchives.service bunnyarchives-keys.service bunnyarchives-keys-retry.timer \
-        bunnyarchives-tidy.timer caddy.service; do
+        bunnyarchives-tidy.timer bunnyarchives-backup.timer caddy.service; do
         systemctl is-enabled --quiet "$unit" || fail "$unit isn't started at boot"
     done
     [[ $(systemctl show caddy --property=MemoryMax --value) =~ ^[0-9]+$ ]] ||
@@ -977,7 +1124,11 @@ ordinary_updates() {
     local data kept
     add_person before-second@example.org
     data=$(data_now)
+    local backups
+    backups=$(stored_backups)
     update_works "$SECOND"
+    grep -qF "Backed up" "$WORK/update.log" || fail "it didn't back up before it started"
+    (($(stored_backups) > backups)) || fail "there is no new backup"
     [[ $(health) == 200 ]] || fail "bunny update ended before the site answered"
     expect_running "$SECOND"
     expect_same_data "$data"
@@ -1324,6 +1475,9 @@ afterwards() {
     [[ $(ls "$OPT/releases") == "$(printf '%s\n' "$SETTLE_FAILS" "$LAST" | sort)" ]] ||
         fail "not just the last two versions are kept: $(ls "$OPT/releases")"
     systemctl is-active --quiet bunnyarchives-tidy.timer || fail "the tidy timer was left stopped"
+    systemctl is-active --quiet bunnyarchives-backup.timer ||
+        fail "the update didn't start the backup timer again"
+    newest_backup_is_good
     expect_private_data
     expect_no_secrets
     pass "all good"
@@ -1334,7 +1488,17 @@ main() {
     trap at_exit EXIT
     trap 'echo "failed at line $LINENO: $BASH_COMMAND" >&2' ERR
     cd /
-    fixtures
+    if [[ ${1:-} == upgrade ]]; then
+        fixtures make_upgrade_commits
+        prepare_machine
+        # As the first start of a server writes them. The folder named above wins.
+        printf '%s\n' BUNNY_PRACTICE=0 BUNNY_BACKUPS_BUCKET=made-up-bunnyarchives-test >>"$SITE_ENV"
+        upgrade_from_main
+        echo
+        echo "The upgrade test passed."
+        return
+    fi
+    fixtures make_commits
 
     local script
     for script in install.sh bunny; do
@@ -1344,6 +1508,7 @@ main() {
     prepare_machine
     wrong_checksums_are_refused
     install_it
+    backups_run_by_themselves # first, so that the timer's first one is over before the rest
     site_answers_through_caddy
     bunny_commands
     the_program_is_shut_in
@@ -1351,12 +1516,14 @@ main() {
     the_pinned_programs
     security_updates
     tidy_needs_a_right_clock
+    backups_by_hand
     installing_again
     it_comes_back_by_itself
     keys_that_cannot_be_had_are_tried_again
 
     stop_automatic_updates
     ordinary_updates
+    hold_the_backups
     a_version_that_fails_its_check
     a_copy_that_cannot_be_made
     failed_update_goes_back "$DIES" dies

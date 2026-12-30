@@ -357,9 +357,13 @@ python manage.py makemigrations --check
 ```
 
 Some tests run Caddy in front of the site, with a certificate that it makes for itself and
-that your computer is never told to trust. They are skipped if Caddy isn't installed. To have them
-fail instead, set `BUNNY_NEED_TOOLS=1`, with the version of Caddy named in `deploy/versions.env`.
+that your computer is never told to trust. Others back up with restic, to a folder in place of
+AWS. They are skipped if the program isn't installed. To have them fail instead, set
+`BUNNY_NEED_TOOLS=1`, with the versions of Caddy and restic named in `deploy/versions.env`.
 
 GitHub runs the same three on every pull request, and on `main`, on the kind of Linux the
-server will use, with Caddy and `BUNNY_NEED_TOOLS=1`. It runs them on a Mac once a week, without
-Caddy, and whenever someone starts the **mac** workflow by hand on the **Actions** tab.
+server will use, with Caddy, restic and `BUNNY_NEED_TOOLS=1`. It runs them on a Mac once a week,
+with restic and without Caddy, and whenever someone starts the **mac** workflow by hand on the
+**Actions** tab.
+
+Your computer makes no backups: there are none unless `BUNNY_BACKUPS` names somewhere to put them.
