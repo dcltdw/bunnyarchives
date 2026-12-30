@@ -65,6 +65,16 @@ class SettingsTests(SimpleTestCase):
         # Debugging is done over plain http, where a Secure cookie is never sent back.
         self.assertEqual(self.output(code, BUNNY_DEBUG="1"), "False True False True")
 
+    def test_browsers_are_told_to_use_https_for_thirty_days(self):
+        code = (
+            "print(settings.SECURE_HSTS_SECONDS, settings.SECURE_HSTS_INCLUDE_SUBDOMAINS,"
+            " settings.SECURE_HSTS_PRELOAD)"
+        )
+        # Nothing about subdomains or preloading, which can't be undone quickly.
+        self.assertEqual(self.output(code), "2592000 False False")
+        # A browser told so by a developer's computer would refuse it over plain http.
+        self.assertEqual(self.output(code, BUNNY_DEBUG="1"), "0 False False")
+
     def test_hosts_come_from_the_environment(self):
         code = "print(settings.ALLOWED_HOSTS)"
         self.assertEqual(self.output(code), "['localhost', '127.0.0.1', '[::1]']")

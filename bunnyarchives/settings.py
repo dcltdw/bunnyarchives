@@ -158,6 +158,10 @@ SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = not DEBUG
 SESSION_COOKIE_HTTPONLY = True
 CSRF_COOKIE_HTTPONLY = True
 
+# Browsers that have visited over https use nothing else for this long. Not said for
+# subdomains, and no preloading: neither can be undone quickly.
+SECURE_HSTS_SECONDS = 0 if DEBUG else int(datetime.timedelta(days=30).total_seconds())
+
 # Django's own logging prints nothing unless DEBUG is on, so a failing page would leave no
 # explanation. This adds one thing to it: with DEBUG off, errors (not warnings, such as a
 # page not found) go to standard error. The traceback includes each error's message, so
