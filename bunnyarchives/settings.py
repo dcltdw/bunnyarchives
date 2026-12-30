@@ -62,6 +62,7 @@ INSTALLED_APPS = [
     "core",
     "people",
     "first_run",
+    "operations",
 ]
 
 MIDDLEWARE = [
