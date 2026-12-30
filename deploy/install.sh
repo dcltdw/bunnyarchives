@@ -16,6 +16,7 @@ source "$HERE/bunny"
 
 PACKAGES=(git curl ca-certificates bzip2 procps unattended-upgrades)
 APT_CONFIG=/etc/apt/apt.conf.d/52bunnyarchives # read after Ubuntu's own, so it has the last word
+NEEDRESTART_CONFIG=/etc/needrestart/conf.d/50-bunnyarchives.conf
 CADDY_HOME=/var/lib/caddy
 
 install_packages() {
@@ -42,6 +43,16 @@ APT::Periodic::Unattended-Upgrade "1";
 Unattended-Upgrade::Automatic-Reboot "false";
 EOF
     cmp -s "$made" "$APT_CONFIG" || install -m 644 "$made" "$APT_CONFIG"
+    # needrestart, which runs after an update, restarts what uses what was updated. A restart
+    # must never land during an event, so these two are left running.
+    cat >"$made" <<'EOF'
+# Written by bunnyarchives' deploy/install.sh: the site and its web server are never restarted
+# by an update of the machine.
+$nrconf{override_rc}{q(^bunnyarchives)} = 0;
+$nrconf{override_rc}{q(^caddy\.service$)} = 0;
+EOF
+    install -d -m 755 "$(dirname "$NEEDRESTART_CONFIG")"
+    cmp -s "$made" "$NEEDRESTART_CONFIG" || install -m 644 "$made" "$NEEDRESTART_CONFIG"
     rm -f -- "$made"
     systemctl unmask --quiet apt-daily.timer apt-daily-upgrade.timer
     systemctl enable --quiet --now apt-daily.timer apt-daily-upgrade.timer
@@ -83,8 +94,7 @@ first_install() { # commit
     commit_exists "$1" || die "There is no commit $1 in the repository."
     say "Installing Python, Caddy and restic."
     install_python "$pins"
-    install_program caddy "$pins"
-    install_program restic "$pins"
+    fetch_programs "$pins"
     say "Installing the site."
     prepare_release "$1" "$pins"
     release=$(release_dir "$1")
@@ -115,7 +125,7 @@ need_server() {
 }
 
 install_main() { # commit, address
-    local commit=${1:-} address=${2:-} installed
+    local commit=${1:-} address=${2:-} installed named current caddy_before got=0
     [[ $commit =~ ^[0-9a-f]{40}$ && $address =~ ^[a-z0-9][a-z0-9.-]*$ ]] ||
         die "Use: sudo bash deploy/install.sh <full commit id, 40 letters and digits> <site address, such as larp.example.org>"
     need_server
@@ -124,14 +134,16 @@ install_main() { # commit, address
 
     recover_if_cut_off
     [[ -z $BUSY ]] || die "An update is running. Try again when it has finished."
+    # Everything that could be wrong is looked at before anything is changed.
+    check_settings
+    named=$(setting BUNNY_SITE_ADDRESS)
+    [[ -z $named || $named == "$address" ]] ||
+        die "$SITE_ENV has the address $named, not $address. Give that one, or change it there first. Nothing was done."
     installed=
     if [[ -L $OPT/current ]]; then
         installed=$(current_commit)
-        # Everything that could be wrong is looked at before anything is changed.
         [[ $installed == "$commit" ]] ||
             die "$installed is installed here. To change the version: sudo bunny update $commit. Nothing was changed."
-        [[ $(setting BUNNY_SITE_ADDRESS) == "$address" ]] ||
-            die "$SITE_ENV has another address than $address. Change it there first. Nothing was done."
         [[ -s $(database) ]] ||
             die "There is no database at $(database). A new, empty one was not made: restore it first. Nothing was done."
     elif [[ ! -s $(database) ]] && compgen -G "$DATA/before-update/*.sqlite3" >/dev/null; then
@@ -152,6 +164,10 @@ install_main() { # commit, address
         die "BUNNY_DATA_DIR in $SITE_ENV must be $DATA. Nothing was installed."
 
     [[ -n $installed ]] || first_install "$commit"
+    # What the version in use pins, which settle puts in place.
+    current=$(current_commit)
+    fetch_programs "$(release_dir "$current")/deploy/versions.env"
+    caddy_before=$(readlink "$BIN/caddy" 2>/dev/null) || caddy_before=
     settle
     release_locks
 
@@ -160,13 +176,10 @@ install_main() { # commit, address
     start_site || die "The site couldn't be started. See: sudo journalctl -u bunnyarchives"
     wait_for_site ||
         die "The site is installed but doesn't answer. See: sudo journalctl -u bunnyarchives"
-    if [[ -n $CADDY_CHANGED ]]; then
-        systemctl restart caddy.service
-    else
-        systemctl start caddy.service
-    fi
-    systemctl start bunnyarchives-tidy.timer
-    web_server_answers ||
+    open_web_server "$caddy_before" || got=$?
+    ((got != 2)) ||
+        die "The site is installed and open, but with the Caddy from before: the new one didn't work. Tell whoever writes the program."
+    ((got == 0)) ||
         die "The site is installed, but the web server isn't answering. Is something else using port 80 or 443? See: sudo journalctl -u caddy -n 30"
     say "$commit is installed, and the site is at https://$address/"
 }

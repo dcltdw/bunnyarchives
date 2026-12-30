@@ -4,12 +4,14 @@ test_server.sh tests bunny on a real server, but only GitHub can run that. Here 
 sourced, and only what needs Linux is stood in for: systemd, becoming the user bunny, fetching
 and installing a version, and asking the site whether it answers. The copy, the database
 changes, putting the copy back and undoing a cut-off update are bunny's own, on a real
-encrypted database. Both "versions" are this checkout.
+encrypted database. Both "versions" are this checkout, each with its own copy of deploy/, so that a test
+can give the newer one another unit, bunny or Caddy. Downloads make little stand-in programs.
 
 Nothing here runs as root or touches anything outside a temporary folder.
 """
 
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -25,19 +27,64 @@ BUNNY = settings.BASE_DIR / "deploy" / "bunny"
 OLD, NEW, OFF_MAIN = "a" * 40, "b" * 40, "c" * 40
 PARTS = [
     "manage.py", "bunnyarchives", "cipherdb", "core", "people", "first_run", "operations",
-    "templates", "static", "deploy",
+    "templates", "static",
 ]
+# Stand-ins for downloaded programs are made to misbehave by their pinned sum: one Caddy
+# refuses its settings, one takes them and then doesn't answer.
+REFUSES = "bad0" + "0" * 60
+MUTE = "dead" + "0" * 60
 
 # Stands in for what needs Linux. Everything else is bunny's own.
 STAND_INS = r"""
 source "$BUNNY_SCRIPT"
 OPT=$T/opt DATA=$T/data STATE=$T/state RUN=$T/run SITE_ENV=$T/site.env
 KEYS=$BUNNY_TEST_KEYS UNITS_DIR=$T/units SBIN=$T/sbin BIN=$T/bin
-HEALTH_SECONDS=2 LOCK_SECONDS=2 TIDY_SECONDS=1 START_SECONDS=3
+HEALTH_SECONDS=2 LOCK_SECONDS=2 TIDY_SECONDS=1 START_SECONDS=3 AGAIN_SECONDS=0.1
+RESERVE_BYTES=1048576 ROOM_BYTES=1048576
 logger() { :; }
+need_root() { :; }
 systemctl() {
     echo "systemctl $*" >>"$T/calls"
+    if [[ $1 == stop && -e $RUN/may-start ]]; then : >"$T/stopped-while-permitted"; fi
+    if [[ $* == "stop caddy.service" && -e $STATE/update-in-progress ]]; then
+        : >"$T/caddy-stopped-after-note"
+    fi
+    # What systemd has loaded is what was in the folder when it was last told to look.
+    if [[ $1 == daemon-reload ]]; then
+        rm -rf "$T/loaded"
+        cp -R "$UNITS_DIR" "$T/loaded"
+    fi
+    if [[ ($1 == start || $1 == restart) && $* == *caddy.service* ]]; then
+        [[ ! -e $T/caddy-will-not-start ]] || return 1
+    fi
     if [[ $1 == is-active ]]; then [[ -e $T/site-up ]]; fi
+}
+eval "real_$(declare -f download)"
+download() { # address, SHA-256, file
+    echo "download $1" >>"$T/calls"
+    local work name=caddy
+    [[ $1 != */restic/* ]] || name=restic
+    work=$(mktemp -d "$T/download.XXXXXX")
+    {
+        echo '#!/bin/sh'
+        echo "echo \"\$0 \$*\" >>'$T/caddy-calls'"
+        [[ $2 != bad0* ]] || echo 'exit 1'
+        [[ $2 != dead* ]] || echo '# MUTE'
+    } >"$work/$name"
+    if [[ $name == caddy ]]; then
+        tar -czf "$3" -C "$work" caddy
+    else
+        bzip2 -c "$work/restic" >"$3"
+    fi
+}
+setpriv() {
+    while [[ $1 != -- ]]; do shift; done
+    shift
+    "$@"
+}
+chown() { :; }
+run_settle() { # the new version's own bunny, with the same stand-ins
+    BUNNY_SCRIPT=$1/deploy/bunny bash -c 'source "$T/stand-ins.sh"; settle' 6>&- 7>&- 8>&- 9>&-
 }
 # There is no user bunny here. The one program that can be left running says who it is.
 pgrep() { [[ -s $DATA/paused ]] && kill -0 "$(<"$DATA/paused")" 2>/dev/null; }
@@ -68,13 +115,18 @@ while True:
 }
 to_bunny() { exec "$@"; }
 release_python() { echo "$PYTHON"; }
-fetch_repository() { :; }
+fetch_repository() { echo "noise from fetching"; }
 commit_exists() { [[ -d $OPT/releases/$1 ]]; }
 on_main() { [[ $1 != "$OFF_MAIN" ]]; }
 prepare_release() { [[ -f $OPT/releases/$1/.complete ]]; }
-check_release() { :; }
-site_answers() { [[ -e $T/answers-$(current_commit) ]]; }
-web_server_answers() { [[ ! -e $T/web-down ]]; }
+# A version answers only with its own units loaded, as a real one might.
+site_answers() {
+    [[ -e $T/answers-$(current_commit) ]] &&
+        diff -r "$(release_dir "$(current_commit)")/deploy/systemd" "$T/loaded" >/dev/null 2>&1
+}
+web_server_answers() {
+    [[ ! -e $T/web-down && ! -e $T/caddy-will-not-start ]] && ! grep -qs MUTE "$BIN/caddy"
+}
 timedatectl() { echo yes; }
 eval "real_$(declare -f manage_in)"
 manage_in() {
@@ -172,15 +224,21 @@ class BunnyTestCase(SimpleTestCase):
         self.marker = self.folder / "state" / "update-in-progress"
         self.database = self.data / "bunnyarchives.sqlite3"
         shutil.copytree(self.prepared, self.data)
-        for part in ("units", "sbin", "bin", "state", "run"):
+        for part in ("sbin", "bin", "state", "run"):
             (self.folder / part).mkdir()
         for sha in (OLD, NEW, OFF_MAIN):
-            release = self.opt / "releases" / sha
-            release.mkdir(parents=True)
-            for part in PARTS:
-                (release / part).symlink_to(settings.BASE_DIR / part)
-            (release / ".complete").touch()
+            self.make_release(sha)
         (self.opt / "current").symlink_to(f"releases/{OLD}")
+        # As install.sh leaves a server: the old version's units, bunny and programs.
+        for folder in ("units", "loaded"):
+            shutil.copytree(self.release(OLD) / "deploy" / "systemd", self.folder / folder)
+        shutil.copy(self.release(OLD) / "deploy" / "bunny", self.folder / "sbin" / "bunny")
+        (self.opt / "programs").mkdir()
+        for name in ("caddy", "restic"):
+            program = self.program(name, self.pin(OLD, f"{name.upper()}_LINUX_ARM64_SHA256"))
+            program.write_text(f"#!/bin/sh\necho \"$0 $*\" >>'{self.folder}/caddy-calls'\n")
+            program.chmod(0o755)
+            (self.folder / "bin" / name).symlink_to(program)
         (self.folder / "site.env").write_text(
             "BUNNY_SITE_ADDRESS=bunny.example.test\n"
             "BUNNY_HOSTS=bunny.example.test\n"
@@ -199,6 +257,34 @@ class BunnyTestCase(SimpleTestCase):
             NEW=NEW,
             OFF_MAIN=OFF_MAIN,
         )
+
+    def release(self, sha):
+        return self.opt / "releases" / sha
+
+    def make_release(self, sha):
+        release = self.release(sha)
+        release.mkdir(parents=True)
+        for part in PARTS:
+            (release / part).symlink_to(settings.BASE_DIR / part)
+        shutil.copytree(
+            settings.BASE_DIR / "deploy", release / "deploy",
+            ignore=shutil.ignore_patterns("__pycache__", "tests"),
+        )
+        (release / ".complete").touch()
+
+    def program(self, name, sum):
+        return self.opt / "programs" / f"{name}-{sum[:12]}"
+
+    def pin(self, sha, name, value=None):
+        """What a version's versions.env says `name` is, after making it `value` if given."""
+        path = self.release(sha) / "deploy" / "versions.env"
+        if value is not None:
+            path.write_text(re.sub(rf"(?m)^{name}=.*$", f"{name}={value}", path.read_text()))
+        return re.search(rf"(?m)^{name}=(.*)$", path.read_text()).group(1)
+
+    def append(self, sha, name, text):
+        with open(self.release(sha) / "deploy" / name, "a") as file:
+            file.write(text)
 
     def command(self, script):
         return ["bash", "-c", f'source "$T/stand-ins.sh"\n{script}']
@@ -538,21 +624,287 @@ class BunnyTests(BunnyTestCase):
         self.assertEqual(self.current(), OLD)
         self.assertEqual(self.calls(), [])
 
+    # -- what an update brings with it: units, bunny, Caddy and restic
+
+    def newer_everything(self):
+        self.append(NEW, "systemd/caddy.service", "# the newer unit\n")
+        self.append(NEW, "bunny", "# the newer bunny\n")
+        self.pin(NEW, "CADDY_LINUX_ARM64_SHA256", "1" * 64)
+        self.pin(NEW, "RESTIC_LINUX_ARM64_SHA256", "2" * 64)
+
+    def test_an_update_installs_the_new_units_bunny_and_programs(self):
+        self.newer_everything()
+        done = self.bunny('main update "$NEW"')
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertNotIn("couldn't be installed", done.output)
+        self.assertIn("the newer unit", (self.folder / "loaded" / "caddy.service").read_text())
+        self.assertIn("the newer bunny", (self.folder / "sbin" / "bunny").read_text())
+        for name, sum in (("caddy", "1" * 64), ("restic", "2" * 64)):
+            self.assertEqual(
+                (self.folder / "bin" / name).resolve(), self.program(name, sum), name
+            )
+        self.assertIn("systemctl enable --quiet --now bunnyarchives-tidy.timer", self.calls())
+
+    def test_a_failed_update_puts_the_old_units_back_and_keeps_the_old_programs(self):
+        self.newer_everything()
+        (self.folder / f"answers-{NEW}").unlink()
+        done = self.bunny('main update "$NEW"')
+        self.assertNotEqual(done.returncode, 0)
+        self.assert_gone_back(done)
+        self.assertNotIn("the newer unit", (self.folder / "loaded" / "caddy.service").read_text())
+        self.assertNotIn("the newer bunny", (self.folder / "sbin" / "bunny").read_text())
+        self.assertEqual(
+            (self.folder / "bin" / "caddy").resolve(),
+            self.program("caddy", self.pin(OLD, "CADDY_LINUX_ARM64_SHA256")),
+        )
+
+    def test_extras_that_cannot_be_installed_leave_the_new_version_open(self):
+        self.append(NEW, "bunny", 'settle() { die "No room."; }\n')
+        done = self.bunny('main update "$NEW"')
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertIn("couldn't be installed", done.output)
+        self.assertIn(f"install.sh {NEW} bunny.example.test", done.output)
+        self.assertIn(f"Updated to {NEW}", done.output)
+        self.assertEqual(self.current(), NEW)
+        self.assertFalse(self.marker.exists())
+
+    def test_everything_is_downloaded_before_the_site_stops(self):
+        self.newer_everything()
+        done = self.bunny('main update "$NEW"')
+        self.assertEqual(done.returncode, 0, done.output)
+        calls = self.calls()
+        downloads = [at for at, call in enumerate(calls) if call.startswith("download")]
+        self.assertEqual(len(downloads), 2, calls)
+        self.assertLess(max(downloads), calls.index(
+            "systemctl stop caddy.service bunnyarchives.service"
+        ))
+
+    def test_the_new_caddy_checks_the_new_settings_before_the_site_stops(self):
+        self.pin(NEW, "CADDY_LINUX_ARM64_SHA256", REFUSES)
+        done = self.bunny('main update "$NEW"')
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertEqual([call for call in self.calls() if "stop" in call], [])
+        self.assertEqual(self.current(), OLD)
+        self.assertIn(
+            f"{self.program('caddy', REFUSES)} validate",
+            (self.folder / "caddy-calls").read_text(),
+        )
+
+    def test_a_new_caddy_that_does_not_answer_gives_way_to_the_one_before(self):
+        self.pin(NEW, "CADDY_LINUX_ARM64_SHA256", MUTE)
+        before = (self.folder / "bin" / "caddy").resolve()
+        done = self.bunny('main update "$NEW"')
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn("the Caddy from before", done.output)
+        self.assertEqual((self.folder / "bin" / "caddy").resolve(), before)
+        self.assertEqual(self.current(), NEW)
+        self.assertIn("systemctl restart caddy.service", self.calls())
+
+    def test_a_download_is_given_up_on(self):
+        done = self.bunny(
+            'curl() { echo "$*" >"$T/curl"; return 7; }\n'
+            'real_download https://example.test/x 00 "$T/x"'
+        )
+        self.assertNotEqual(done.returncode, 0)
+        arguments = (self.folder / "curl").read_text()
+        for option in ("--connect-timeout", "--max-time", "--speed-limit", "--speed-time"):
+            self.assertIn(option, arguments)
+
+    # -- the disk
+
+    def test_an_update_is_refused_without_room_to_go_back(self):
+        done = self.bunny('free_bytes() { echo 1000; }\nmain update "$NEW"')
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn("enough free disk space", done.output)
+        self.assertEqual([call for call in self.calls() if "stop" in call], [])
+        self.assertEqual(self.current(), OLD)
+
+    def test_going_back_works_when_the_change_filled_the_disk(self):
+        # Room is set aside before the change. A full disk is modelled: nothing can be copied
+        # until that room is given back.
+        full = (
+            'eval "real_$(declare -f as_bunny)"\n'
+            "as_bunny() {\n"
+            '    if [[ $1 == cp && -e $STATE/reserve ]]; then echo "No space left" >&2; return 1; fi\n'
+            '    real_as_bunny "$@"\n'
+            "}\n"
+        )
+        note_the_reserve = (
+            "import os\nfrom pathlib import Path\n"
+            "state = Path(os.environ['BUNNY_DATA_DIR']).parent / 'state'\n"
+            "size = (state / 'reserve').stat().st_size\n"
+            "(state.parent / 'reserve-size').write_text(str(size))\n"
+        )
+        size = self.database.stat().st_size
+        done = self.bunny(full + 'main update "$NEW"', NEW_CHANGE=note_the_reserve + DIES)
+        self.assertNotEqual(done.returncode, 0)
+        self.assert_gone_back(done)
+        self.assertGreater(int((self.folder / "reserve-size").read_text()), size)
+        self.assertFalse((self.folder / "state" / "reserve").exists())
+
+    def test_versions_that_nothing_uses_are_removed(self):
+        for sha in ("d" * 40, "e" * 40):
+            self.make_release(sha)
+        (self.opt / "releases" / "notes").mkdir()  # not a version: not bunny's to remove
+        done = self.bunny('main update "$NEW"')
+        self.assertEqual(done.returncode, 0, done.output)
+        kept = sorted(path.name for path in (self.opt / "releases").iterdir())
+        self.assertEqual(kept, sorted([OLD, NEW, "notes"]))
+        self.assertFalse((self.folder / "state" / "reserve").exists())
+
+    # -- starting and stopping
+
+    def test_nothing_may_start_the_site_once_going_back_begins(self):
+        (self.folder / f"answers-{NEW}").unlink()
+        done = self.bunny('main update "$NEW"')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertFalse((self.folder / "stopped-while-permitted").exists(), done.output)
+
+    def test_the_permission_to_start_is_gone_before_a_copy_is_put_back(self):
+        self.kill_an_update()
+        done = self.bunny(
+            'eval "real_$(declare -f restore)"\n'
+            "restore() {\n"
+            '    [[ ! -e $RUN/may-start ]] || : >"$T/permitted-during-restore"\n'
+            '    real_restore "$@"\n'
+            "}\n"
+            'take_update_lock && take_data_lock -x 0 && : >"$RUN/may-start"\n'
+            "recover_now"
+        )
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertFalse((self.folder / "permitted-during-restore").exists())
+
+    def test_the_web_server_is_stopped_again_once_the_note_is_written(self):
+        done = self.bunny('main update "$NEW"')
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertTrue((self.folder / "caddy-stopped-after-note").exists())
+
+    def test_a_web_server_that_cannot_be_started_is_said(self):
+        (self.folder / "caddy-will-not-start").touch()
+        done = self.bunny('main update "$NEW"')
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn("web server isn't answering", done.output)
+
+    def test_one_answer_is_not_enough_to_accept_a_version(self):
+        once = (
+            'eval "real_$(declare -f site_answers)"\n'
+            "site_answers() {\n"
+            '    [[ $(current_commit) == "$NEW" ]] || { real_site_answers; return; }\n'
+            '    [[ ! -e $T/asked ]] || return 1\n'
+            '    : >"$T/asked"\n'
+            "}\n"
+        )
+        done = self.bunny(once + 'main update "$NEW"')
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assert_gone_back(done)
+
+    def test_recovering_a_version_that_does_not_answer_is_not_a_success(self):
+        for command in ("main recover", "main status"):
+            with self.subTest(command):
+                self.kill_an_update()
+                (self.folder / f"answers-{OLD}").unlink()
+                done = self.bunny(command)
+                self.assertNotEqual(done.returncode, 0, done.output)
+                self.assertIn("doesn't answer", done.output)
+                self.assertFalse(self.marker.exists())
+                (self.folder / f"answers-{OLD}").touch()
+                (self.data / "paused").unlink()
+
+    # -- what is said, and who may say it
+
+    def test_without_sudo_it_does_not_claim_that_nothing_needed_doing(self):
+        done = subprocess.run(
+            ["bash", str(BUNNY), "recover"],
+            env=self.environment, cwd=self.folder, capture_output=True, text=True, timeout=60,
+        )
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("sudo bunny recover", done.stdout + done.stderr)
+
+    def test_failed_tries_do_not_push_out_the_copies_from_before_good_updates(self):
+        before = self.data / "before-update"
+        before.mkdir()
+        good = ["20000101T000000-old.sqlite3", "20000102T000000-old.sqlite3"]
+        for number, name in enumerate(good):
+            (before / name).touch()
+            os.utime(before / name, (number, number))
+        (self.folder / f"answers-{NEW}").unlink()
+        for _ in range(3):
+            self.assert_gone_back(self.bunny('main update "$NEW"'))
+        self.assertEqual(sorted(path.name for path in before.iterdir()), good)
+
+    def test_a_command_leaves_no_history_of_what_was_typed(self):
+        done = self.bunny(
+            "main manage shell -v 0 --no-imports -c "
+            "'import os; print(\"HOME\", os.environ[\"HOME\"], os.environ.get(\"PYTHON_HISTORY\"))'"
+        )
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertIn("HOME /nonexistent /dev/null", done.output)
+
+    def test_a_missing_pin_is_named(self):
+        done = self.bunny('value=$(pinned "$T/site.env" NOPE)\necho went on')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("doesn't say NOPE", done.output)
+        self.assertNotIn("went on", done.output)
+
+    def test_missing_keys_are_not_called_only_a_damaged_copy(self):
+        self.kill_an_update()
+        done = self.bunny('KEYS=$T/no-keys.json\nmain recover')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("or the keys are missing", done.output)
+
+    def test_a_refusal_is_not_followed_by_the_log(self):
+        done = self.bunny('main update "$OFF_MAIN"')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("not on main", done.output)
+        self.assertIn("The site was not stopped", done.output)
+        self.assertNotIn("noise from fetching", done.output)
+        self.assertNotIn("failed while", done.output)
+
+    def test_a_setting_that_two_readers_would_read_differently_is_refused(self):
+        path = self.folder / "site.env"
+        good = path.read_text()
+        for line in (
+            'BUNNY_PORT="8000"', "  BUNNY_PORT=8000", "BUNNY_PORT= 8000", "BUNNY_PORT=8000 ",
+            "BUNNY_PORT='8000'", "bunny_port=8000", "BUNNY_PORT=80\\",
+        ):
+            for command in ('main update "$NEW"', "main manage check", "main status"):
+                with self.subTest(line, command=command):
+                    path.write_text(f"{good}# a comment is fine\n\n{line}\n")
+                    done = self.bunny(command)
+                    self.assertNotEqual(done.returncode, 0, done.output)
+                    self.assertIn("Line 7", done.output)
+                    self.assertEqual(self.calls(), [])
+
+    def test_the_keys_folder_is_roots(self):
+        with open(self.folder / "site.env", "a") as file:
+            file.write(f"BUNNY_TEST_KEYS_FILE={self.folder}/keys\n")
+        done = self.bunny(
+            'install() { echo "$*" >>"$T/installed"; }\nmv() { :; }\nKEYS=$T/keys-in-memory/keys.json\n'
+            "main keys"
+        )
+        self.assertEqual(done.returncode, 0, done.output)
+        folder, key = (self.folder / "installed").read_text().splitlines()
+        self.assertEqual(folder, f"-d -m 750 -o root -g bunny {self.folder}/keys-in-memory")
+        self.assertIn("-m 600 -o bunny -g bunny", key)
+
+    def test_the_keys_wait_for_the_network(self):
+        unit = (settings.BASE_DIR / "deploy" / "systemd" / "bunnyarchives-keys.service").read_text()
+        self.assertIn("After=network-online.target\n", unit)
+        self.assertIn("Wants=network-online.target\n", unit)
+
 
 # What install.sh does that needs a real server.
 INSTALL_STAND_INS = r"""
 need_server() { :; }
 install_packages() { :; }
+eval "real_$(declare -f security_updates)"
 security_updates() { :; }
 make_user() { :; }
 make_folders() { mkdir -p "$DATA" "$STATE"; }
 cmd_keys() { :; }
 install_python() { :; }
-install_program() { :; }
-settle() {
-    echo settle >>"$T/calls"
-    CADDY_CHANGED=
-}
+fetch_programs() { :; }
+settle() { echo settle >>"$T/calls"; }
 """
 
 
@@ -569,6 +921,47 @@ class InstallTests(BunnyTestCase):
 
     def not_installed(self):
         (self.opt / "current").unlink()
+
+    def test_an_address_other_than_the_settings_one_is_refused(self):
+        self.not_installed()
+        done = self.install(OLD, "other.example.test")
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn("bunny.example.test", done.output)
+        self.assertNotIn("is installed, and the site is at", done.output)
+        self.assertFalse((self.opt / "current").exists())
+        self.assertEqual(self.calls(), [])
+
+    def test_a_quoted_setting_is_refused(self):
+        with open(self.folder / "site.env", "a") as file:
+            file.write('BUNNY_PORT="8000"\n')
+        done = self.install(OLD)
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn("Line 5", done.output)
+        self.assertEqual(self.calls(), [])
+
+    def test_updates_of_the_machine_do_not_restart_the_site(self):
+        done = self.bunny(
+            "APT_CONFIG=$T/apt NEEDRESTART_CONFIG=$T/needrestart/conf.d/50-bunnyarchives.conf\n"
+            "real_security_updates"
+        )
+        self.assertEqual(done.returncode, 0, done.output)
+        config = self.folder / "needrestart" / "conf.d" / "50-bunnyarchives.conf"
+        # As needrestart reads it: Perl, filling in %nrconf, whose keys are patterns.
+        read = subprocess.run(
+            ["perl", "-e", """
+                our %nrconf = (); do $ARGV[0]; die $@ if $@;
+                for my $unit (qw(caddy.service bunnyarchives.service bunnyarchives-keys.service)) {
+                    print "$unit\\n" if grep { $unit =~ $_ && !$nrconf{override_rc}{$_} }
+                        keys %{ $nrconf{override_rc} };
+                }
+            """, str(config)],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(
+            read.stdout.split(),
+            ["caddy.service", "bunnyarchives.service", "bunnyarchives-keys.service"],
+            read.stderr,
+        )
 
     def test_running_it_again_leaves_the_data_alone(self):
         before = self.database.read_bytes()

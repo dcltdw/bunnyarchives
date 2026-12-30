@@ -3,6 +3,9 @@
 Description=bunnyarchives: put the keys in memory
 # It runs at every start of what needs it, however often that is.
 StartLimitIntervalSec=0
+# The keys will come from AWS, so the network has to be there.
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=oneshot

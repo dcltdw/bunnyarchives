@@ -12,6 +12,7 @@
 #   bash deploy/install.sh <full commit id> <site address>        as root
 #     Uses the versions.env beside it, which names PYTHON_, CADDY_ and RESTIC_VERSION and their
 #     _SHA256s. A download with the wrong checksum stops it, and the output says "checksum".
+#     Every line of site.env is NAME=value, unquoted, a # comment, or empty.
 #     Keeps what /etc/bunnyarchives/site.env already says, and adds BUNNY_SITE_ADDRESS,
 #     BUNNY_HOSTS (the address), BUNNY_DATA_DIR=/var/lib/bunnyarchives and
 #     BUNNY_DATABASE_MUST_EXIST=1. It reads from there:
@@ -19,6 +20,7 @@
 #       BUNNY_TEST_KEYS_FILE  only for this test: the key file that the keys service copies to
 #                             /run/bunnyarchives-keys/keys.json, which is in memory.
 #       BUNNY_CADDY_TLS       only for this test: the Caddyfile's certificate file.
+#     Automatic updates of the machine never restart the site or Caddy (needrestart is told).
 #     Run again with the same commit, it changes nothing and restarts nothing. With another, it
 #     does nothing and names "bunny update". On a server whose database is missing, it fails,
 #     and makes none.
@@ -45,7 +47,10 @@
 #
 #   /opt/bunnyarchives/releases/<commit>/ is the repository at that commit, with its packages,
 #     and /opt/bunnyarchives/current links to the one in use. The site's process works in it.
-#   /var/lib/bunnyarchives/before-update/*.sqlite3 are the copies, the last three.
+#   /var/lib/bunnyarchives/before-update/*.sqlite3 are the copies from before the last three
+#     updates that worked. Of the versions, the one in use and the one before it are kept.
+#     An update that works installs that version's units, bunny, Caddy and restic. If only
+#     that last part fails, the new version stays in use, and it says how to finish.
 #   Units: bunnyarchives.service, bunnyarchives-keys.service, bunnyarchives-recover.service,
 #     caddy.service, bunnyarchives-tidy.service and .timer. The site and Caddy are restarted if they stop.
 #     The site must stop quickly even while a new version hangs as it starts, or the old one
@@ -240,6 +245,22 @@ expect_running() {
 
 running_commit() { basename "$(readlink -f "$OPT/current")"; }
 
+# The units in place are those of version $1, systemd has loaded them, and the running site
+# was started with what they say: BUNNY_SERVERTEST=$2, or nothing.
+expect_units() {
+    local unit pid said=
+    for unit in "$OPT/releases/$1"/deploy/systemd/*; do
+        cmp -s "$unit" "/etc/systemd/system/$(basename "$unit")" ||
+            fail "$(basename "$unit") isn't that version's"
+    done
+    [[ $(systemctl show bunnyarchives --property=NeedDaemonReload --value) == no ]] ||
+        fail "systemd hasn't loaded the units as they are"
+    pid=$(site_pid)
+    # Only this one variable is read, so that nothing else of the process is printed.
+    said=$(tr '\0' '\n' <"/proc/$pid/environ" | sed -n 's/^BUNNY_SERVERTEST=//p')
+    [[ $said == "$2" ]] || fail "the site was started by another version's unit: '$said', not '$2'"
+}
+
 expect_private_data() {
     local found file
     [[ $(stat -c '%U %a' "$DATA") == "bunny 700" ]] || fail "$DATA isn't bunny's alone"
@@ -400,6 +421,28 @@ time.sleep(1800)
 EOF
 }
 
+# What a version brings besides the program: a unit and a bunny of its own.
+change_a_unit() {
+    sed -i "/^\[Service\]$/a Environment=BUNNY_SERVERTEST=$1" \
+        "$SRC/deploy/systemd/bunnyarchives.service"
+    grep -qxF "Environment=BUNNY_SERVERTEST=$1" "$SRC/deploy/systemd/bunnyarchives.service" ||
+        fail "the fixture changed nothing"
+}
+change_the_unit_again() {
+    sed -i '/^Environment=BUNNY_SERVERTEST=newer$/a Environment=BUNNY_SERVERTEST=broken' \
+        "$SRC/deploy/systemd/bunnyarchives.service"
+    grep -qxF 'Environment=BUNNY_SERVERTEST=broken' "$SRC/deploy/systemd/bunnyarchives.service" ||
+        fail "the fixture changed nothing"
+}
+change_bunny() { echo '# servertest: a newer bunny' >>"$SRC/deploy/bunny"; }
+
+# Its bunny can't install what comes after the version itself.
+settle_that_fails() {
+    sed -i '/^# Sourced, it only gives its functions.$/i settle() { die "server test: settle fails"; }' \
+        "$SRC/deploy/bunny"
+    grep -q 'settle fails' "$SRC/deploy/bunny" || fail "the fixture changed nothing"
+}
+
 # It starts, but /up/ fails.
 break_the_health_page() {
     cat >>"$SRC/operations/views.py" <<'EOF'
@@ -427,15 +470,18 @@ make_commits() {
     git_ checkout --quiet main
 
     echo second >"$SRC/servertest-second.txt"
-    SECOND=$(commit "an ordinary change")
+    change_a_unit newer
+    change_bunny
+    SECOND=$(commit "an ordinary change, to a unit and bunny too")
     add_database_change
     CHANGE=$(commit "a database change")
     BAD_CHECK=$(broken "fails its check" fail_the_check)
     DIES=$(broken "dies while migrating" change_the_data die_while_migrating)
     CRASHES=$(broken "doesn't start" change_the_data stop_at_start)
-    UNHEALTHY=$(broken "/up/ fails" change_the_data break_the_health_page)
+    UNHEALTHY=$(broken "/up/ fails" change_the_data break_the_health_page change_the_unit_again)
     HANGS=$(broken "hangs as it starts" change_the_data hang_at_start)
     PAUSES=$(broken "takes for ever to migrate" change_the_data pause_while_migrating)
+    SETTLE_FAILS=$(broken "its settle fails" settle_that_fails)
     echo last >"$SRC/servertest-last.txt"
     LAST=$(commit "the newest")
 
@@ -588,6 +634,11 @@ from django.conf import settings
 print('ANSWER', pwd.getpwuid(os.getuid()).pw_name,
       settings.DATABASES['default']['OPTIONS']['must_exist'], settings.DEBUG)
 "
+    # No history of what was typed can be written: see bunny.
+    expect_answer "/nonexistent /dev/null" "
+import os
+print('ANSWER', os.environ['HOME'], os.environ['PYTHON_HISTORY'])
+"
     local out
     out=$(bunny status) || fail "bunny status failed"
     grep -qF "$(running_commit)" <<<"$out" || fail "bunny status doesn't say what is running: $out"
@@ -642,6 +693,8 @@ nobody_else_reads_the_data_or_keys() {
     [[ $(stat -c '%U' "$KEYS") == bunny && -z $(find "$KEYS" -perm /077) ]] ||
         fail "$KEYS isn't bunny's alone"
     cmp --silent "$KEYS" "$WORK/keys.json" || fail "$KEYS isn't the key file it was given"
+    [[ $(stat -c '%U:%G %a' "$(dirname "$KEYS")") == "root:bunny 750" ]] ||
+        fail "the folder of $KEYS isn't root's, for bunny to read"
     cat "$KEYS" "$DB" >/dev/null || fail "root can't read them, so this shows nothing"
     local other
     for other in "$KEYS" "$DB"; do
@@ -716,6 +769,15 @@ security_updates() {
     [[ $(dpkg-query --show --showformat='${db:Status-Status}' unattended-upgrades) == installed ]] ||
         fail "unattended-upgrades isn't installed"
     systemctl is-enabled --quiet apt-daily-upgrade.timer || fail "nothing runs the updates"
+    # As needrestart reads it: it must not restart these after an update of the machine.
+    perl -e '
+        our %nrconf = ();
+        do $ARGV[0]; die $@ if $@;
+        for my $unit (qw(caddy.service bunnyarchives.service)) {
+            die "$unit would be restarted\n"
+                unless grep { $unit =~ $_ && !$nrconf{override_rc}{$_} } keys %{$nrconf{override_rc}};
+        }
+    ' /etc/needrestart/conf.d/50-bunnyarchives.conf || fail "updates may restart the site"
     pass "set"
 }
 
@@ -847,6 +909,8 @@ ordinary_updates() {
     [[ $(health) == 200 ]] || fail "bunny update ended before the site answered"
     expect_running "$SECOND"
     expect_same_data "$data"
+    expect_units "$SECOND" newer
+    grep -qF '# servertest: a newer bunny' "$(command -v bunny)" || fail "bunny wasn't updated"
     sound
     expect_private_data
     kept=$(find "$DATA/before-update" -name '*.sqlite3' -print -quit)
@@ -938,6 +1002,7 @@ expect_gone_back() {
     rm -f -- "$DATA/servertest-paused" # the test's own, however it was made
     (($(longest_outage) <= 60)) || fail "the site was down $(longest_outage) seconds"
     expect_running "$CHANGE"
+    expect_units "$CHANGE" newer
     expect_same_data "$data"
     sound
     add_person "after-$name@example.org"
@@ -1148,6 +1213,22 @@ an_update_without_the_database() {
     pass "made none"
 }
 
+a_version_whose_extras_cannot_be_installed() {
+    step "A version whose settle fails is in use all the same, and says how to finish"
+    local data
+    add_person before-settle-fails@example.org
+    data=$(data_now)
+    update_works "$SETTLE_FAILS"
+    grep -qF "couldn't be installed" "$WORK/update.log" || fail "it didn't say so"
+    grep -qF "install.sh $SETTLE_FAILS $ADDRESS" "$WORK/update.log" ||
+        fail "it didn't say how to finish"
+    [[ $(health) == 200 ]] || fail "the site isn't open"
+    expect_running "$SETTLE_FAILS"
+    expect_units "$SETTLE_FAILS" newer
+    expect_same_data "$data"
+    pass "open"
+}
+
 afterwards() {
     step "After all that, updating still works"
     local data name
@@ -1156,13 +1237,16 @@ afterwards() {
     expect_running "$LAST"
     expect_same_data "$data"
     sound
-    for name in second no-copy dies crashes unhealthy hangs pauses cut-off killed power-cut; do
+    for name in second no-copy dies crashes unhealthy hangs pauses cut-off killed power-cut \
+        settle-fails; do
         grep -qF "before-$name@example.org" <<<"$data" || fail "the row before-$name is gone"
     done
     [[ $(copies_before_updates | wc -l) == 3 ]] ||
         fail "before-update holds, not the last three copies: $(copies_before_updates)"
     [[ $(copies_before_updates | grep -c '\.sqlite3$') == 3 ]] ||
         fail "before-update holds something else: $(copies_before_updates)"
+    [[ $(ls "$OPT/releases") == "$(printf '%s\n' "$SETTLE_FAILS" "$LAST" | sort)" ]] ||
+        fail "not just the last two versions are kept: $(ls "$OPT/releases")"
     systemctl is-active --quiet bunnyarchives-tidy.timer || fail "the tidy timer was left stopped"
     expect_private_data
     expect_no_secrets
@@ -1206,6 +1290,7 @@ main() {
     a_killed_update_is_undone_by_the_next_command
     a_restart_undoes_a_cut_off_update
     an_update_without_the_database
+    a_version_whose_extras_cannot_be_installed
     afterwards
     echo
     echo "All server tests passed."

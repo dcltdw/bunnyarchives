@@ -34,6 +34,11 @@ The new version is fetched and checked while the old one goes on running. The si
 closed to everyone, from *Stopping the site* until the end, so pick a quiet time, and never
 during an event.
 
+**If it turns the version down**, it says why, then *The site was not stopped: the old version
+is still running.* Nothing was changed. This happens for an ID that isn't on `main`, for a
+version older than the database, and when the disk is too full
+([below](#if-the-disk-is-full)).
+
 **If something goes wrong**, it says what it was doing, shows the end of its log, and puts the
 old version back with the data as it was: *The old version is running again*. Nobody could use
 the site in the meantime, so nothing anyone typed is lost. Tell whoever writes the program; the
@@ -41,6 +46,13 @@ whole log is shown by `sudo cat /var/lib/bunnyarchives-update/last-update.log`.
 
 **If it says the web server isn't answering**, the new version is in, but nobody can reach the
 site. `sudo journalctl -u caddy -n 30` says why, such as another program using port 80 or 443.
+
+**If it says the site is open, but with the Caddy from before**, the version brought a newer web
+server which didn't work here, and the one before was put back. The site is fine to use. Tell
+whoever writes the program.
+
+**If it says some of what the new version needs couldn't be installed**, the new version is in
+use. Run the command it gives, which starts `sudo bash`, to finish.
 
 **If your connection drops** during an update, it puts the old version back by itself. Sign in
 again and see where things stand:
@@ -59,8 +71,16 @@ Answers: yes
 **You can't go back to an older version** this way once the database has been changed: it says
 that the older version *doesn't know a database change already made here*, and changes nothing.
 Going back after an update that worked would also lose whatever was saved since, so ask whoever
-writes the program. A copy of the database from before each of the last three updates, still
-encrypted, is in `/var/lib/bunnyarchives/before-update`.
+writes the program. A copy of the database from before each of the last three updates that
+worked, still encrypted, is in `/var/lib/bunnyarchives/before-update`.
+
+## The settings file
+
+The server's settings are in `/etc/bunnyarchives/site.env`. There are no passwords or keys in
+it. Each line is one setting, as `NAME=value`: capitals, digits and `_` in the name, no quotes
+or backslashes, and no space before the name, after the `=` or at the end. A line starting with
+`#` is a note, and empty lines are fine. `bunny` refuses to go on with any other line, and says
+which.
 
 ## Run a command
 
@@ -104,9 +124,10 @@ version would start on a half-changed database.
 
 | `<why>` says | What to do |
 |---|---|
-| *the copy couldn't be copied: is the disk full?* | `df -h /var/lib/bunnyarchives` shows the space left. Make room, then `sudo bunny recover`. |
+| *the copy couldn't be copied: is the disk full?* | Make room ([below](#if-the-disk-is-full)), then `sudo bunny recover`. |
 | *a program of the site's is still running* | Restart the server. |
-| *the copy ... is gone*, or *is damaged* | Leave the server as it is and ask whoever writes the program. |
+| *the copy ... is damaged, or the keys are missing or wrong* | `sudo systemctl restart bunnyarchives-keys`, then `sudo bunny recover`. If it says the same, leave the server as it is and ask whoever writes the program. |
+| *the copy ... is gone* | Leave the server as it is and ask whoever writes the program. |
 | *the old version ... is gone or incomplete* | The same. |
 | *the note of the update ... can't be understood* | The same. |
 | *the files couldn't be put in place* | The same. |
@@ -114,3 +135,21 @@ version would start on a half-changed database.
 If it says *The old version was put back, but doesn't answer*, the data is back and the trouble
 is something else: `sudo journalctl -u bunnyarchives -n 50` shows what the site says as it
 starts.
+
+## If the disk is full
+
+`df -h /` shows the space left. An update wants five times the size of the database free, and
+1 GB more.
+
+**These may be deleted**, or cleared by the command given:
+
+- Old system logs: `sudo journalctl --vacuum-size=200M`
+- Downloaded system packages: `sudo apt-get clean`
+- What is in `/opt/bunnyarchives/downloads`, when no update or install is running.
+- A folder in `/opt/bunnyarchives/releases` whose name is neither of the two that
+  `readlink /opt/bunnyarchives/current /opt/bunnyarchives/previous` shows, when no update is
+  running or cut off. An update removes these itself.
+
+**Delete nothing else**, and above all nothing in `/var/lib/bunnyarchives` (the database and its
+copies) or `/var/lib/bunnyarchives-update`. If that isn't enough, ask whoever looks after the
+server to make its disk bigger.
