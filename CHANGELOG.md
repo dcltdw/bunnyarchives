@@ -13,6 +13,11 @@ starts a fresh one.
 
 ### Added
 
+- The server's install script, `deploy/install.sh`, and `bunny`, which updates it, runs the
+  site's commands and says how it is. An update copies the database first, and if the new version
+  fails, or the update is cut off by a power cut or otherwise, the old version and the data are
+  put back before the site can start again. A version older than the database is refused.
+  `docs/running/server.md` says how to use it. Fetching the keys from AWS is still to come.
 - `docs/requirements/incoming-requirements.md`: the running requirements
   doc, imported as captured and then updated with the first round of
   clarifications (tags-first access model, capacity/waitlists, refunds,

@@ -1,0 +1,113 @@
+# Looking after the server
+
+For the volunteers who look after the site. You don't need to have built it. What is here is
+typed on the server itself, after signing in to it. Setting the server up, and signing in to it,
+are not written yet.
+
+**Leave session logging off.** Some commands print a temporary password on the screen. AWS can be
+set to keep a copy of everything a session shows (Session Manager, *Preferences*, logging to S3
+or to CloudWatch). Anyone who could read those copies could sign in as that person.
+
+## Update the site
+
+1. **Find the version.** On GitHub, open the project and then its list of commits, on `main`.
+   Copy the full ID of the one you want: 40 letters and digits, which the copy button beside it
+   gives you.
+2. **Update**, with that ID in place of `<ID>`:
+
+   ```sh
+   sudo bunny update <ID>
+   ```
+
+3. **What you should see:**
+
+   ```text
+   Fetching.
+   Installing the new version beside the old one.
+   Stopping the site and copying the database.
+   Changing the database to suit the new version.
+   Starting the new version.
+   Updated to <ID>.
+   ```
+
+The new version is fetched and checked while the old one goes on running. The site is then
+closed to everyone, from *Stopping the site* until the end, so pick a quiet time, and never
+during an event.
+
+**If something goes wrong**, it says what it was doing, shows the end of its log, and puts the
+old version back with the data as it was: *The old version is running again*. Nobody could use
+the site in the meantime, so nothing anyone typed is lost. Tell whoever writes the program; the
+whole log is shown by `sudo cat /var/lib/bunnyarchives-update/last-update.log`.
+
+**If your connection drops** during an update, it puts the old version back by itself. Sign in
+again and see where things stand:
+
+```sh
+sudo bunny status
+```
+
+```text
+Version: <ID>
+Site: active
+Web server: active
+Answers: yes
+```
+
+**You can't go back to an older version** this way once the database has been changed: it says
+that the older version *doesn't know a database change already made here*, and changes nothing.
+Going back after an update that worked would also lose whatever was saved since, so ask whoever
+writes the program. A copy of the database from before each of the last three updates, still
+encrypted, is in `/var/lib/bunnyarchives/before-update`.
+
+## Run a command
+
+The site's own commands, those that the README starts with `python manage.py`, are run like this:
+
+```sh
+sudo bunny manage <command>
+```
+
+For example:
+
+- `sudo bunny manage reset_sign_in ada@example.org` for someone who has lost their authenticator
+  app. It prints a temporary password, once. First make sure it really is them: in person, or by
+  calling a number you already had.
+- `sudo bunny manage start_setup` prints a code for the setup wizard of a new site.
+
+A command is refused while an update is running, because what it saved would be lost if the
+update went back. Try again when the update has finished.
+
+## If an update was cut off
+
+A power cut, a restart or a killed program can stop an update part way. The update notes what it
+is about to do, so the old version and the data from just before are put back by themselves,
+before the site can start. `sudo bunny status` does the same if nothing has yet. You should see
+*The old version is running again*, or the site simply works as before.
+
+**If it can't be put back**, you see this, and the site stays closed:
+
+```text
+An update was cut off, or failed, and could not be undone: <why>.
+The site is kept stopped, so that the old version never runs on the newer database.
+Put that right, then run: sudo bunny recover
+```
+
+After a restart there is no screen to see it on: `sudo journalctl -u bunnyarchives-recover` shows
+it.
+
+**Don't delete anything to get the site started**, above all not
+`/var/lib/bunnyarchives-update/update-in-progress`, which is the note. Without it, the old
+version would start on a half-changed database.
+
+| `<why>` says | What to do |
+|---|---|
+| *the copy couldn't be copied: is the disk full?* | `df -h /var/lib/bunnyarchives` shows the space left. Make room, then `sudo bunny recover`. |
+| *a program of the site's is still running* | Restart the server. |
+| *the copy ... is gone*, or *is damaged* | Leave the server as it is and ask whoever writes the program. |
+| *the old version ... is gone or incomplete* | The same. |
+| *the note of the update ... can't be understood* | The same. |
+| *the files couldn't be put in place* | The same. |
+
+If it says *The old version was put back, but doesn't answer*, the data is back and the trouble
+is something else: `sudo journalctl -u bunnyarchives -n 50` shows what the site says as it
+starts.
