@@ -1,0 +1,44 @@
+# The web server in front of the site. deploy/serve.sh runs the program behind it.
+#
+# BUNNY_SITE_ADDRESS is the site's address, such as larp.example.org: the only one answered.
+# Caddy gets a certificate for it by itself. The other variables have the values a server
+# needs, and only the tests change them.
+{
+	# No way to reconfigure it while it runs: restart it instead.
+	admin off
+	# A certificate that Caddy makes itself is never added to this computer's trusted ones.
+	skip_install_trust
+	http_port {$BUNNY_HTTP_PORT:80}
+	https_port {$BUNNY_HTTPS_PORT:443}
+	# Not HTTP/3, which would need another port opened.
+	servers {
+		protocols h1 h2
+		# How long a visitor has to send what they are sending: enough for a 2 MB form
+		# from a slow phone. Without it, one that never ends is never given up on.
+		timeouts {
+			read_body 2m
+		}
+	}
+}
+
+# Left out, it is refused with a message that names the variable.
+{$BUNNY_SITE_ADDRESS:BUNNY_SITE_ADDRESS://is-not-set} {
+	# Only the tests have this file. The "?" lets it be missing.
+	import {$BUNNY_CADDY_TLS:/etc/caddy/bunny-tls.con?}
+
+	request_body {
+		max_size 2MB
+	}
+
+	reverse_proxy 127.0.0.1:{$BUNNY_PORT:8000} {
+		# Caddy collects a whole form before it tells uvicorn. uvicorn takes 200 requests
+		# at once (serve.sh), so forms still on their way must not count among them, or one
+		# computer sending slowly would shut everyone else out.
+		request_buffers 2MB
+		transport http {
+			# Less than the 5 seconds uvicorn keeps one, so that a form is never sent down
+			# a connection that uvicorn is just closing.
+			keepalive 4s
+		}
+	}
+}

@@ -64,6 +64,9 @@ class Runner(DiscoverRunner):
 
     def setup_test_environment(self, **kwargs):
         super().setup_test_environment(**kwargs)
+        # The tests make databases of their own, here and in processes they start, so a
+        # shell with the server's settings must not have new ones refused.
+        self.must_exist = os.environ.pop("BUNNY_DATABASE_MUST_EXIST", None)
         self.fast_hashing = override_settings(
             PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"]
         )
@@ -77,6 +80,8 @@ class Runner(DiscoverRunner):
     def teardown_test_environment(self, **kwargs):
         self.test_apps.disable()
         self.fast_hashing.disable()
+        if self.must_exist is not None:
+            os.environ["BUNNY_DATABASE_MUST_EXIST"] = self.must_exist
         super().teardown_test_environment(**kwargs)
 
     def setup_databases(self, **kwargs):
@@ -84,6 +89,7 @@ class Runner(DiscoverRunner):
         connections["default"].settings_dict["TEST"]["NAME"] = os.path.join(
             self.database_folder.name, f"test-{os.getpid()}.sqlite3"
         )
+        connections["default"].settings_dict["OPTIONS"]["must_exist"] = False
         old_config = super().setup_databases(**kwargs)
         # Only now: setting up the database runs migrations, which may move rows about.
         connection_created.connect(_start_watching)

@@ -80,7 +80,7 @@ class SiteRoutesTests(SimpleTestCase):
             "setup_done",
             "setup_close",
         }
-        self.assertEqual(names, {"home", "sign_in", "sign_up", "sign_out"} | wizard)
+        self.assertEqual(names, {"home", "sign_in", "sign_up", "sign_out", "up"} | wizard)
 
 
 class MarkingTests(SimpleTestCase):

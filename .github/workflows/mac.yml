@@ -1,6 +1,7 @@
 name: mac
 
-# The same commands as tests.yml, on a Mac, as laptops will run the program too.
+# The same commands as tests.yml, on a Mac, as laptops will run the program too. Caddy isn't
+# installed, as a laptop has none, so the tests that need it are skipped.
 # Weekly, and by hand from the Actions tab.
 on:
   schedule:

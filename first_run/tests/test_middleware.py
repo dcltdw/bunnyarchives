@@ -30,6 +30,7 @@ OPEN_DURING_SETUP = {
     "setup_temporary_password",
     "setup_done",
     "setup_close",
+    "up",
     "sign_in",
     "sign_out",
     "change_password",

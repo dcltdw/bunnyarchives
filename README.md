@@ -45,6 +45,9 @@ In a new terminal, run the `source` and `export` lines again first.
 `BUNNY_DEBUG=1` is for your own computer only. Without it the sign-in cookies are sent only over
 `https`, so some browsers, such as Safari, can't sign in here.
 
+`--no-proxy-headers` is for your own computer too, where nothing stands between the browser and
+the site. A server has a web server in front (see **Behind a web server**, below).
+
 If a page says "Server Error", the reason is printed in the terminal where you started the
 site. You don't need `BUNNY_DEBUG` to see it.
 
@@ -54,6 +57,7 @@ it**, so keep a second copy of the key file somewhere safe, such as a password m
 **Check `BUNNY_DATA_DIR`** if you set it (see **Settings**). If it names the wrong folder, the
 program doesn't complain: `python manage.py migrate` makes a new, empty database there, which is a
 new site, closed and with none of your people in it. `start_setup` prints the folder it is using.
+With `BUNNY_DATABASE_MUST_EXIST=1`, the program says there is no database instead of making one.
 
 ### Set up a new site
 
@@ -308,10 +312,35 @@ These are environment variables, set with `export` like the one above.
 |---|---|---|
 | `BUNNY_KEYS_FILE` | Where the key file is | The database can't be opened |
 | `BUNNY_DATA_DIR` | The folder for the database | `data` in this folder |
+| `BUNNY_DATABASE_MUST_EXIST` | `1` never makes a new database: a missing or empty one is an error. For a server, once its database is made | A new one is made when there is none |
 | `BUNNY_HOSTS` | Web addresses the site answers to, separated by commas | Only this computer |
 | `BUNNY_DEBUG` | `1` shows detailed error pages and allows sign-in cookies over plain `http`. **Only while developing**: with it on, the site won't start if `BUNNY_HOSTS` has a public web address | Off |
 | `BUNNY_MODE` | How the program runs. Only `site` exists so far | `site` |
 | `BUNNY_SETUP_FILE` | Answers for the setup wizard, written in advance | The wizard's boxes start empty or with the usual values |
+
+### Behind a web server
+
+A real server has [Caddy](https://caddyserver.com), a web server, in front of the program. Caddy
+gets the `https` certificate, sends plain `http` visitors to `https`, answers only to the site's
+own address, and refuses anything larger than 2 MB. It takes in the whole of a form before it
+passes it to the program, and gives a visitor 2 minutes to send one, so that slow ones don't shut
+others out. Setting up a whole server isn't written yet. These are the two parts that run on it:
+
+- `deploy/serve.sh` starts the program, on port 8000, reachable only from the server itself. It
+  takes each visitor's address, which the lock on signing in counts, from Caddy and nobody else.
+- `deploy/Caddyfile` is Caddy's settings. Caddy needs `BUNNY_SITE_ADDRESS`, the site's address,
+  such as `larp.example.org`, and the program needs the same address in `BUNNY_HOSTS`. Restart
+  Caddy after changing the file, as it can't reload it while running.
+
+`/up/` on the site answers `ok` while the program runs and can read its database, so that
+something can watch the site. It needs no sign-in, on a new site too. Someone signed in with a
+temporary password, or who still has a code to enter, is sent to deal with that instead.
+
+Browsers that have visited are told to use only `https` for that address for 30 days, unless
+`BUNNY_DEBUG` is on.
+
+The versions of the programs a server downloads are in `deploy/versions.env`, each with a
+checksum of the exact file.
 
 ### Checking that it works
 
@@ -323,6 +352,10 @@ python manage.py check
 python manage.py makemigrations --check
 ```
 
+Some tests run Caddy in front of the site, with a certificate that it makes for itself and
+that your computer is never told to trust. They are skipped if Caddy isn't installed. To have them
+fail instead, set `BUNNY_NEED_TOOLS=1`, with the version of Caddy named in `deploy/versions.env`.
+
 GitHub runs the same three on every pull request, and on `main`, on the kind of Linux the
-server will use. It runs them on a Mac once a week, and whenever someone starts the **mac**
-workflow by hand on the **Actions** tab.
+server will use, with Caddy and `BUNNY_NEED_TOOLS=1`. It runs them on a Mac once a week, without
+Caddy, and whenever someone starts the **mac** workflow by hand on the **Actions** tab.

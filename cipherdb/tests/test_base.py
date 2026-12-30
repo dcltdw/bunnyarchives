@@ -1,10 +1,12 @@
 import datetime
 import os
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from decimal import Decimal
 from pathlib import Path
@@ -54,8 +56,10 @@ class DatabaseFileTestCase(SimpleTestCase):
         self.addCleanup(connections.__delitem__, "scratch")
         self.addCleanup(self.db.close)
 
-    def wrapper(self, path, alias="scratch"):
-        return connector.DatabaseWrapper({**connection.settings_dict, "NAME": str(path)}, alias)
+    def wrapper(self, path, alias="scratch", **options):
+        settings_dict = {**connection.settings_dict, "NAME": str(path)}
+        settings_dict["OPTIONS"] = {**settings_dict["OPTIONS"], **options}
+        return connector.DatabaseWrapper(settings_dict, alias)
 
     def open_with(self, key):
         """Open this test's database as if `key` were the key file's database key."""
@@ -142,6 +146,27 @@ class ConnectionTests(DatabaseFileTestCase):
             with self.subTest(pragma):
                 self.assertEqual(self.one(f"PRAGMA {pragma}"), (expected,))
 
+    def test_a_database_that_stays_out_of_wal_mode_is_refused(self):
+        # SQLite answers with the mode it is still in, rather than failing.
+        real = connector.Connection.execute
+
+        def execute(opened, sql, *args):
+            if sql == "PRAGMA journal_mode = WAL":
+                sql = "SELECT 'delete'"
+            return real(opened, sql, *args)
+
+        with mock.patch.object(connector.Connection, "execute", execute):
+            with self.assertRaisesMessage(OperationalError, "WAL"):
+                self.db.ensure_connection()
+        self.assertIsNone(self.db.connection)
+
+    def test_a_database_in_memory_needs_no_wal(self):
+        memory = self.wrapper(":memory:", "memory")
+        self.addCleanup(memory.close)
+        with memory.cursor() as cursor:
+            cursor.execute("PRAGMA journal_mode")
+            self.assertEqual(cursor.fetchone(), ("memory",))
+
     def test_limits_match_the_ones_sqlcipher_was_built_with(self):
         self.db.ensure_connection()
         built = dict(
@@ -203,6 +228,159 @@ class KeyTests(DatabaseFileTestCase):
             self.fail("the wrong key was accepted")
         self.assertTrue(seen)
         self.assertNotIn("cd" * 32, "".join(seen))
+
+
+class MustExistTests(DatabaseFileTestCase):
+    """As on a server, where a new database would be a new, empty site (must_exist)."""
+
+    def open_existing(self, path):
+        other = self.wrapper(path, "other", must_exist=True)
+        self.addCleanup(other.close)
+        other.ensure_connection()
+        return other
+
+    def refused(self, path):
+        with self.assertRaisesMessage(OperationalError, "BUNNY_DATA_DIR") as refused:
+            self.open_existing(path)
+        self.assertIn(str(path), str(refused.exception))
+
+    def test_a_missing_database_is_not_made_when_it_must_exist(self):
+        self.refused(self.path)  # no folder either
+        self.assertEqual(list(self.folder.iterdir()), [])
+        self.path.parent.mkdir()
+        self.refused(self.path)
+        self.assertEqual(list(self.path.parent.iterdir()), [])
+
+    def test_an_empty_file_is_not_made_into_a_database(self):
+        # SQLite would take it as a new one, such as after a restore that failed.
+        self.path.parent.mkdir()
+        self.path.touch()
+        self.refused(self.path)
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+        self.assertEqual(self.path.stat().st_size, 0)
+
+    def test_one_removed_just_after_it_was_seen_is_not_made_again(self):
+        self.create_table()
+        self.db.close()
+        real = sqlcipher.connect
+
+        def gone(*args, **kwargs):
+            self.path.unlink()
+            return real(*args, **kwargs)
+
+        with mock.patch.object(connector.Database, "connect", gone):
+            with self.assertRaisesMessage(OperationalError, "unable to open"):
+                self.open_existing(self.path)
+        self.assertFalse(self.path.exists())
+
+    def refused_as_not_allowed(self, closed):
+        """With no permission for `closed`, a good database is there but can't be reached."""
+        if os.geteuid() == 0:
+            self.skipTest("root may read anything")
+        self.create_table()
+        self.db.close()
+        mode = stat.S_IMODE(closed.stat().st_mode)
+        closed.chmod(0)
+        self.addCleanup(closed.chmod, mode)  # or the folder couldn't be cleared away
+        with self.assertRaisesMessage(OperationalError, "isn't allowed") as refused:
+            self.open_existing(self.path)
+        # Nothing that would have someone put an old backup over it. The temporary folder's
+        # name is random, so it is left out of the search.
+        said = str(refused.exception).replace(str(self.folder), "").lower()
+        for words in ("no database", "restore", "backup", "lost"):
+            self.assertNotIn(words, said)
+
+    def test_a_folder_this_user_cannot_read_is_not_a_missing_database(self):
+        self.refused_as_not_allowed(self.path.parent)
+
+    def test_a_file_this_user_cannot_read_is_not_a_missing_database(self):
+        self.refused_as_not_allowed(self.path)
+
+    def test_one_that_is_there_opens(self):
+        # In a folder whose name means something in an address, as the path is given as one.
+        path = self.folder / "data ?#%20&" / "bunny.sqlite3"
+        first = self.wrapper(path, "first")
+        self.addCleanup(first.close)
+        with first.cursor() as cursor:
+            cursor.execute("CREATE TABLE kept (a)")
+            cursor.execute("INSERT INTO kept VALUES (7)")
+        first.close()
+        with self.open_existing(path).cursor() as cursor:
+            cursor.execute("SELECT a FROM kept")
+            self.assertEqual(cursor.fetchall(), [(7,)])
+        self.assertEqual(sorted(self.folder.iterdir()), [path.parent])
+
+
+class NewDatabaseTests(DatabaseFileTestCase):
+    SECONDS_ALLOWED = 120  # it takes a few
+
+    def test_several_processes_can_open_a_new_database_at_once(self):
+        openers = [
+            subprocess.Popen(
+                [sys.executable, "-m", "cipherdb.tests.opener"],
+                cwd=settings.BASE_DIR,
+                env={**os.environ, "DJANGO_SETTINGS_MODULE": "bunnyarchives.settings"},
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            for _ in range(6)
+        ]
+        for opener in openers:
+            self.addCleanup(opener.communicate, timeout=120)
+            self.addCleanup(opener.kill)
+        # Reading from a stuck one would wait for ever. Stopped, it answers with nothing.
+        watchdog = threading.Timer(
+            self.SECONDS_ALLOWED, lambda: [opener.kill() for opener in openers]
+        )
+        watchdog.start()
+        self.addCleanup(watchdog.cancel)
+        for opener in openers:
+            self.assertEqual(opener.stdout.readline(), "ready\n")
+        for round_ in range(10):
+            path = self.folder / f"new-{round_}" / "bunny.sqlite3"
+            for opener in openers:  # all are loaded, so start them together
+                opener.stdin.write(f"{path}\n")
+                opener.stdin.flush()
+            answers = [opener.stdout.readline().rstrip("\n") for opener in openers]
+            self.assertEqual(answers, ["ok"] * 6, f"round {round_}")
+
+    def about_to_change_to_wal(self):
+        """A database not yet in WAL mode, with another connection in the middle of writing."""
+        self.path.parent.mkdir()
+        other = self.open_keyed(self.path)
+        other.execute("CREATE TABLE kept (a)")
+        other.commit()
+        other.execute("BEGIN IMMEDIATE")
+        return other
+
+    def test_the_change_to_wal_waits_for_another_writer(self):
+        other = self.about_to_change_to_wal()
+        finish = threading.Timer(0.5, other.rollback)
+        finish.start()
+        self.addCleanup(finish.join)
+        self.assertEqual(self.one("PRAGMA journal_mode"), ("wal",))
+
+    def test_the_change_to_wal_gives_up_in_the_end(self):
+        self.about_to_change_to_wal()
+        started = time.monotonic()
+        with mock.patch.object(connector, "LOCK_WAIT_SECONDS", 0.3):
+            with self.assertRaisesMessage(OperationalError, "locked"):
+                self.db.ensure_connection()
+        self.assertGreaterEqual(time.monotonic() - started, 0.3)
+
+    def test_the_database_and_its_wal_are_mode_0600(self):
+        self.path.parent.mkdir()
+        self.path.parent.chmod(0o755)
+        before = os.umask(0o022)  # a usual one, which lets others read a new file
+        self.addCleanup(os.umask, before)
+        self.create_table()
+        Thing.objects.using("scratch").bulk_create([thing()])
+        for name in ("bunny.sqlite3", "bunny.sqlite3-wal", "bunny.sqlite3-shm"):
+            with self.subTest(name):
+                mode = stat.S_IMODE((self.path.parent / name).stat().st_mode)
+                self.assertEqual(oct(mode), oct(0o600))
 
 
 class UnreadableTests(DatabaseFileTestCase):
