@@ -1,12 +1,26 @@
 # Looking after the server
 
-For the volunteers who look after the site. You don't need to have built it. What is here is
-typed on the server itself, after signing in to it. Setting the server up, and signing in to it,
-are not written yet.
+For the volunteers who look after the site. You don't need to have built it.
+[Set up AWS](#set-up-aws), at the end, is done once, for a new site. Most of the rest is typed on
+the server itself, after [signing in to it](#sign-in-to-the-server).
 
 **Leave session logging off.** Some commands print a temporary password on the screen. AWS can be
 set to keep a copy of everything a session shows (Session Manager, *Preferences*, logging to S3
 or to CloudWatch). Anyone who could read those copies could sign in as that person.
+
+## Sign in to the server
+
+1. Sign in to the AWS website as yourself, with the address for your sign-in page that is in the
+   shared password manager. At the top right, choose **US East (Ohio)**.
+2. Search for **EC2** and open it, then **Instances**.
+3. Tick **bunnyarchives-server**, press **Connect**, open the **Session Manager** tab and press
+   **Connect**.
+
+You should see a black window with a `$` prompt. Type the commands on this page there. `sudo`
+asks for no password.
+
+When you have finished, press **Terminate** at the top of that window. It ends your session only.
+**Never use *Terminate instance*** in the list of instances: that destroys the server.
 
 ## Update the site
 
@@ -161,5 +175,304 @@ starts.
   running or cut off. An update removes these itself.
 
 **Delete nothing else**, and above all nothing in `/var/lib/bunnyarchives` (the database and its
-copies) or `/var/lib/bunnyarchives-update`. If that isn't enough, ask whoever looks after the
-server to make its disk bigger.
+copies) or `/var/lib/bunnyarchives-update`. If that isn't enough, make the disk bigger.
+
+**To make the disk bigger**, on the AWS website, in Ohio: **EC2**, **Volumes**, tick the server's
+60 GB disk, **Actions**, **Modify volume**, type the new size, **Modify**. Then
+[restart the server](#restart-the-server) at a quiet time: it takes up the new room as it starts,
+and `df -h /` shows it. A disk can't be made smaller again.
+
+## Restart the server
+
+Security updates install themselves, and nothing restarts the server but you. Pick a quiet time,
+and never during an event:
+
+```sh
+sudo reboot
+```
+
+The session ends. After a few minutes, open the site. **If it doesn't come back**, sign in again
+and look:
+
+```sh
+sudo bunny status
+sudo journalctl -u bunnyarchives-keys -n 30
+```
+
+The second says why the keys couldn't be fetched, if that is what went wrong. `sudo bunny
+recover` starts the site and the web server once it is put right.
+
+**A bigger server**, if this one is too slow: in **EC2**, **Instances**, tick it, **Instance
+state**, **Stop instance**. When it has stopped: **Actions**, **Instance settings**, **Change
+instance type**, choose one whose name starts `t4g.` or another with an ARM processor, then
+**Instance state**, **Start instance**. The address stays the same. It costs more.
+
+## What never to change
+
+| Never | Because |
+|---|---|
+| Change **AmiId**, **Commit**, **SiteAddress** or **Practice** of the server's stack | AWS would replace or restart the server, and a new server has an empty disk. The stack is set up to refuse. Don't choose to override its *stack policy*. |
+| Delete either stack, or turn off **termination protection** | It protects the server, its disk and its address. |
+| **Terminate** the server, or **release** its address (*Elastic IP*) | The database is on its disk, and the web address points at that number. |
+| Change or delete the parameter `/bunnyarchives/keys`, in either region | The database and the backups can only be opened with the keys they were made with. |
+| Turn on session logging | See the top of this page. |
+| Make an **access key** for any sign-in | Nothing here needs one, and whoever finds one can use the account. |
+
+To install a new version of the program, use [`bunny update`](#update-the-site), never the
+stack.
+
+## Set up AWS
+
+Once, for a new site. You need the AWS account, the place where the web address's DNS records are
+managed, the password manager that the two of you share, and an authenticator app on each of your
+phones.
+
+As you go, note in the shared password manager: your sign-in page's address, the web address, the
+full ID of the version to install, the two bucket names and the picture's ID. None is secret, and
+you'll want them again. Where a command below has `<ADDRESS>`, `<COMMIT>`, `<BACKUPS>`,
+`<REMOVALS>` or `<AMI>`, type yours, without the `<` and `>`.
+
+**The account must be able to use both Ohio and Oregon, and to have users of its own.** If you
+sign in to it with Google or the like and AWS calls what you have a *project*, it may work in one
+region only. Ask whoever writes the program before going on.
+
+### 1. Add a second sign-in step to the account
+
+The account's own sign-in, the email address it was opened with, can do anything to it. AWS calls
+it the *root user*; it has nothing to do with *root* on the site. Its owner keeps its password to
+themselves and doesn't use it day to day.
+
+1. Sign in at <https://console.aws.amazon.com/> as **Root user**.
+2. At the top right, press the account's name, then **Security credentials**.
+3. Under **Multi-factor authentication (MFA)**, press **Assign MFA device**. Give it a name,
+   choose **Authenticator app**, and press **Next**.
+4. Show the QR code, scan it with the app on your phone, type two codes in a row, and press
+   **Add MFA**.
+
+You should see the device in the list. Do the same wherever the web address's DNS records are
+managed, if it has no second step yet.
+
+### 2. Give each of you your own sign-in
+
+Still as the root user:
+
+1. Press the account's name, then **Account**. At **IAM user and role access to Billing
+   information**, press **Edit**, tick **Activate IAM Access**, and press **Update**.
+2. Search for **IAM** and open it. **User groups**, **Create group**: name it `volunteers`, tick
+   **AdministratorAccess** in the list of permissions, and create it.
+3. **Users**, **Create user**. Type a name for one of you, such as `ada`. Tick **Provide user
+   access to the AWS Management Console**; if it asks what kind of user, choose **I want to create
+   an IAM user**. Keep the password it makes, with **Users must create a new password at next
+   sign-in** ticked. Press **Next**, add the user to `volunteers`, and create it.
+4. You see the **Console sign-in URL**, the user name and a password. Put the URL in the shared
+   password manager. Hand the password to that person only, in person.
+5. Do steps 3 and 4 for the other volunteer.
+
+Then each of you: sign out, open the sign-in URL, sign in, and choose a password of your own.
+Press your name at the top right, **Security credentials**, and add a second sign-in step as in
+step 1. Never press **Create access key**.
+
+Use these from now on. Each of you can do everything on this page, and neither needs the other's
+password.
+
+### 3. Ask to be told of spending
+
+Search for **Billing and Cost Management** and open it. **Budgets**, **Create budget**, **Use a
+template (simplified)**, **Monthly cost budget**. Name it, type `75` as the amount, put both your
+email addresses in, and press **Create budget**.
+
+It sends email when the month's cost passes $75, or looks like it will. It stops nothing. The
+site is meant to cost under $50 a month, so an email means something is wrong.
+
+### 4. Make the keys
+
+The keys lock the database and the backups. They are made by the program, on the AWS website, and
+are never shown on the way.
+
+1. Get the full ID of the version to install: on GitHub, the project's list of commits on
+   `main`, then the copy button beside the newest one.
+2. Signed in as yourself, choose **US East (Ohio)** at the top right.
+3. Press the **CloudShell** button at the top (`>_`). After a minute you see a black window with
+   a `$` prompt. If you are asked to confirm pasting, press **Paste**.
+4. Type:
+
+   ```sh
+   git clone https://github.com/dcltdw/bunnyarchives.git
+   cd bunnyarchives
+   git checkout <COMMIT>
+   python3 -m deploy.make_keys
+   ```
+
+You should see:
+
+```text
+New keys are stored in us-east-2 and us-west-2, as /bunnyarchives/keys.
+Before anything else, copy them into the password manager that the two of you share:
+```
+
+and two more lines saying where. **Do that now.** Search for **Systems Manager**, open
+**Parameter Store**, open `/bunnyarchives/keys`, and turn on **Show decrypted value**. Copy the
+whole of it, from `{` to `}`, into a new secure note in the shared password manager, and nowhere
+else. **If these keys are lost, the database and every backup are lost with them.**
+
+If it says *There are already keys*, delete nothing: they are the ones to keep. If it says
+anything about one region only, see below.
+
+If CloudShell was closed in the meantime, type `cd bunnyarchives` before the commands that
+follow.
+
+### If only one region has the keys
+
+Both regions need the same keys. **Never make a second set**: copy the set there is.
+
+1. At the top right, choose the region that has them, Ohio or Oregon. In **Systems Manager**,
+   **Parameter Store**, open `/bunnyarchives/keys`, turn on **Show decrypted value**, and copy the
+   whole value.
+2. Choose the other region at the top right. In **Parameter Store**, press **Create parameter**.
+3. Name: `/bunnyarchives/keys`. Tier: **Standard**. Type: **SecureString**, with the key source
+   and the key left as they are (`alias/aws/ssm`). Paste the value, and press **Create
+   parameter**.
+4. See that the shared password manager has the same value.
+
+### 5. Make the storage
+
+> **Read this first: it can't be undone.** The backups bucket is locked in AWS's *compliance*
+> mode. Whatever is put in it **can't be removed or changed for 30 days, by anybody**: not by
+> you, not by the account's owner, not by AWS support. It is paid for until then, and the bucket
+> can't be deleted while anything in it is locked. The only way round it is to close the whole
+> AWS account. That is what keeps the backups safe from a thief, or a mistake.
+
+Choose two bucket names that nobody else in the world has, in small letters, digits and hyphens,
+such as your site's name followed by `-backups` or `-removals` and a few random letters. In
+CloudShell, in the `bunnyarchives` folder:
+
+```sh
+aws cloudformation create-stack --region us-west-2 \
+    --stack-name bunnyarchives-storage \
+    --template-body file://deploy/aws/storage.yaml \
+    --stack-policy-body file://deploy/aws/storage-policy.json \
+    --enable-termination-protection \
+    --parameters \
+        ParameterKey=BackupsBucketName,ParameterValue=<BACKUPS> \
+        ParameterKey=RemovalsBucketName,ParameterValue=<REMOVALS>
+aws cloudformation wait stack-create-complete --region us-west-2 \
+    --stack-name bunnyarchives-storage
+aws cloudformation describe-stacks --region us-west-2 --stack-name bunnyarchives-storage \
+    --query 'Stacks[0].StackStatus' --output text
+```
+
+The first prints a `StackId`, the second waits and prints nothing, and the last should print
+`CREATE_COMPLETE`. The file named `storage-policy.json` is the *stack policy*: it makes AWS
+refuse an update that would replace or remove a bucket.
+
+**If it doesn't**, search for **CloudFormation** in **Oregon**, open `bunnyarchives-storage` and
+its **Events**: the first line that says *CREATE_FAILED* says why, such as a bucket name that is
+taken. Turn termination protection off (**Stack actions**, **Edit termination protection**),
+delete the stack, and run the commands again.
+
+### 6. Make the server
+
+First find Ubuntu's newest picture of 26.04 for ARM. In CloudShell:
+
+```sh
+aws ssm get-parameter --region us-east-2 \
+    --name /aws/service/canonical/ubuntu/server/26.04/stable/current/arm64/hvm/ebs-gp3/ami-id \
+    --query Parameter.Value --output text
+```
+
+It prints something like `ami-0123456789abcdef0`. That is `<AMI>`: note it. Check what it calls
+its disk:
+
+```sh
+aws ec2 describe-images --region us-east-2 --image-ids <AMI> \
+    --query 'Images[0].RootDeviceName' --output text
+```
+
+It should print `/dev/sda1`. If it prints anything else, stop and ask whoever writes the program.
+
+Then make the server:
+
+```sh
+aws cloudformation create-stack --region us-east-2 \
+    --stack-name bunnyarchives-server \
+    --template-body file://deploy/aws/server.yaml \
+    --stack-policy-body file://deploy/aws/server-policy.json \
+    --enable-termination-protection \
+    --capabilities CAPABILITY_IAM \
+    --parameters \
+        ParameterKey=SiteAddress,ParameterValue=<ADDRESS> \
+        ParameterKey=Commit,ParameterValue=<COMMIT> \
+        ParameterKey=AmiId,ParameterValue=<AMI> \
+        ParameterKey=Practice,ParameterValue=false \
+        ParameterKey=BackupsBucketName,ParameterValue=<BACKUPS> \
+        ParameterKey=RemovalsBucketName,ParameterValue=<REMOVALS>
+aws cloudformation wait stack-create-complete --region us-east-2 \
+    --stack-name bunnyarchives-server
+aws cloudformation describe-stacks --region us-east-2 --stack-name bunnyarchives-server \
+    --query 'Stacks[0].Outputs' --output table
+```
+
+`<ADDRESS>` is the web address with no `https://`, such as `larp.example.org`. After a few
+minutes you see a table with **Address**, four numbers with dots between them: the server's fixed
+address. `--capabilities CAPABILITY_IAM` says that you know the stack makes the server's own
+identity, so that it needs no password or key.
+
+**If it fails**, look at the **Events** as in step 5, in **Ohio**. Before deleting the stack:
+turn off its termination protection, and, if the server was made, the server's too (**EC2**,
+**Instances**, tick it, **Actions**, **Instance settings**, **Change termination protection**).
+This is only for a server that never worked. Afterwards, under **EC2**, **Volumes**, delete the
+60 GB disk the failed try left, going by the time it was made. The template uses the network AWS
+gives every account (the *default VPC*), so it fails if someone deleted that.
+
+### 7. Point the address at the server
+
+Where the web address's DNS records are managed, add a record:
+
+- Type: **A**
+- Name: your web address
+- Value: the four numbers from step 6
+- TTL: **5 minutes** (300 seconds)
+
+Add no *AAAA* record. If the DNS provider offers to stand in front of the address (often called
+*proxy*, shown as an orange cloud by some), turn that off.
+
+### 8. Check the server
+
+The server installs the site by itself. Wait ten minutes after step 6, then
+[sign in to it](#sign-in-to-the-server) and type:
+
+```sh
+sudo tail -n 5 /var/log/cloud-init-output.log
+sudo bunny status
+df -h /
+```
+
+The log should end with `<COMMIT> is installed, and the site is at https://<ADDRESS>/`, and
+some lines about the first start finishing. `status` should say *active*, *active* and *Answers:
+yes*, and `df` should show a disk of about 58G. Open `https://<ADDRESS>/` in your browser: you
+should see a page headed *Not open yet*.
+
+**If the browser warns about the certificate** and the DNS record has been there for a while:
+`sudo systemctl restart caddy`, and try again after a minute.
+
+**If the log ends with an error**, run the install again. It carries on from where it stopped:
+
+```sh
+sudo bash /root/bunnyarchives-first/deploy/install.sh <COMMIT> <ADDRESS>
+```
+
+If there is no such folder, or it fails again, ask whoever writes the program.
+
+### 9. Run the setup wizard
+
+Do this as soon as step 8 is done. On the server:
+
+```sh
+sudo bunny manage start_setup
+```
+
+It prints the database folder, `/var/lib/bunnyarchives`, and a code. Open
+`https://<ADDRESS>/setup/`, type the code, and go through the steps, as in *Set up a new site* in
+the [README](../../README.md#set-up-a-new-site). The code works once, for 24 hours. The page is
+open to the internet now, and five wrong tries by anybody lock the code: if that happens, run the
+command again for a new one.

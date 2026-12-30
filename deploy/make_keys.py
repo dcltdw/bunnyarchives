@@ -109,7 +109,7 @@ def main(arguments, client_for=aws_client) -> int:
     print(f"New keys are stored in {' and '.join(REGIONS)}, as {PARAMETER}.")
     print("Before anything else, copy them into the password manager that the two of you share:")
     print(f"on the AWS website, open Systems Manager, then Parameter Store, in {REGIONS[0]},")
-    print(f"open {PARAMETER} and press Show. docs/running/server.md says how.")
+    print(f"open {PARAMETER} and turn on Show decrypted value (docs/running/server.md).")
     return 0
 
 
