@@ -197,21 +197,21 @@ link_current() {
     ln -sfn "releases/$1" "$OPT/current.new" && put_in_place "$OPT/current.new" "$OPT/current"
 }
 
-# Copies the units of the version in folder $1 to systemd's folder, if they differ. An update
-# does this while the bunny before it is still installed: a unit must not ask it for anything
+# Copies the units of the version in folder $1 to systemd's folder, if they differ, and has
+# systemd read them. It is told even when nothing differed: a run that was cut off may have
+# written them and not got that far. An update does this while the bunny before it is still installed: a unit must not ask it for anything
 # the one before couldn't do.
 install_units() {
-    local file target changed=
+    local file target
     for file in "$1"/deploy/systemd/*; do
         [[ -f $file ]] || return 1 # a version without units is no version
         target=$UNITS_DIR/$(basename "$file")
         if ! cmp -s "$file" "$target"; then
             install -m 644 "$file" "$target.new" && put_in_place "$target.new" "$target" ||
                 return 1
-            changed=1
         fi
     done
-    [[ -z $changed ]] || systemctl daemon-reload
+    systemctl daemon-reload
 }
 
 # After an update that worked: keeps the copy just made and the two newest before it. Run as
@@ -284,19 +284,31 @@ web_server_answers() {
     done
 }
 
-# Lets visitors in: starts the web server, or restarts it if Caddy was replaced, and sees that
-# it answers. $1 is the Caddy that was in use before, if one was replaced just now. If the new
-# one doesn't answer, that one is put back. Returns 2 if that worked, and 1 if visitors can't
-# get in. Its callers use "||", so it checks each step itself.
+# The file the Caddy that is running was started from, or nothing if it isn't running.
+running_caddy() {
+    local pid
+    pid=$(systemctl show caddy.service --property=MainPID --value 2>/dev/null) || return 0
+    [[ $pid =~ ^[1-9][0-9]*$ ]] || return 0
+    readlink "/proc/$pid/exe" || true
+}
+
+# Lets visitors in: starts the web server, or restarts it if it is to run another Caddy, and
+# sees that it answers. $1 is the Caddy that was in use before, if one was replaced just now.
+# The one that is running counts too: an earlier run may have put the new one in place and
+# been cut off before restarting. If the new one doesn't answer, the one before is put back.
+# Returns 2 if that worked, and 1 if visitors can't get in. Its callers use "||", so it checks
+# each step itself.
 open_web_server() {
-    local how=start now
+    local how=start now running before=$1
     now=$(readlink "$BIN/caddy" 2>/dev/null) || now=
-    [[ -z $1 || $1 == "$now" ]] || how=restart
+    running=$(running_caddy)
+    [[ -z $running || $running == "$now" ]] || before=$running
+    [[ -z $before || $before == "$now" ]] || how=restart
     systemctl "$how" caddy.service || true # whether it worked, the answer shows
     web_server_answers && return 0
-    [[ $how == restart && -x $1 ]] || return 1
+    [[ $how == restart && -x $before ]] || return 1
     say "The new Caddy, the web server, doesn't work here. Putting back the one from before."
-    link_program caddy "$1" || return 1
+    link_program caddy "$before" || return 1
     systemctl reset-failed caddy.service 2>/dev/null || true
     systemctl restart caddy.service || true
     web_server_answers || return 1

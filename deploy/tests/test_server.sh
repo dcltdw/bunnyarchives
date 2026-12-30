@@ -736,6 +736,11 @@ the_pinned_programs() {
     caddy=$(readlink -f "/proc/$(systemctl show caddy --property=MainPID --value)/exe")
     version=$("$caddy" version | awk '{ print $1 }')
     [[ $version == "v$CADDY_VERSION" ]] || fail "Caddy is $version"
+    # bunny restarts Caddy when it runs from another file than the one in place, so it must
+    # be able to tell.
+    version=$(bash -c 'source /usr/local/sbin/bunny && running_caddy')
+    [[ $version == "$(readlink -f /usr/local/bin/caddy)" ]] ||
+        fail "bunny says Caddy runs from '$version'"
     version=$(restic version | awk '{ print $2 }')
     [[ $version == "$RESTIC_VERSION" ]] || fail "restic is $version"
     pass "pinned"

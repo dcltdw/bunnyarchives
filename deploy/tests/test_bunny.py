@@ -124,6 +124,8 @@ site_answers() {
     [[ -e $T/answers-$(current_commit) ]] &&
         diff -r "$(release_dir "$(current_commit)")/deploy/systemd" "$T/loaded" >/dev/null 2>&1
 }
+# The file the running Caddy was started from, which only Linux can say.
+running_caddy() { cat "$T/running-caddy" 2>/dev/null || true; }
 web_server_answers() {
     [[ ! -e $T/web-down && ! -e $T/caddy-will-not-start ]] && ! grep -qs MUTE "$BIN/caddy"
 }
@@ -752,6 +754,31 @@ class BunnyTests(BunnyTestCase):
         self.assertEqual(kept, sorted([OLD, NEW, "notes"]))
         self.assertFalse((self.folder / "state" / "reserve").exists())
 
+    def test_a_recovery_cut_off_before_systemd_reloads_is_finished_by_the_next(self):
+        self.append(NEW, "systemd/caddy.service", "# the newer unit\n")
+        (self.folder / f"answers-{NEW}").unlink()
+        # Killed the second time systemd is to be told to look again: the old units are
+        # written back by then, and that is as far as it gets.
+        killed = (
+            'eval "real_$(declare -f systemctl)"\n'
+            "systemctl() {\n"
+            "    if [[ $1 == daemon-reload ]]; then\n"
+            "        [[ ! -e $T/reloaded-once ]] || kill -KILL $$\n"
+            '        : >"$T/reloaded-once"\n'
+            "    fi\n"
+            '    real_systemctl "$@"\n'
+            "}\n"
+        )
+        done = self.bunny(killed + 'main update "$NEW"')
+        self.assertEqual(done.returncode, -signal.SIGKILL, done.output)
+        self.assertTrue(self.marker.exists())
+        self.assertNotIn("the newer unit", (self.folder / "units" / "caddy.service").read_text())
+        self.assertIn("the newer unit", (self.folder / "loaded" / "caddy.service").read_text())
+        done = self.bunny("main recover")
+        self.assertNotIn("the newer unit", (self.folder / "loaded" / "caddy.service").read_text())
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assert_gone_back(done)
+
     # -- starting and stopping
 
     def test_nothing_may_start_the_site_once_going_back_begins(self):
@@ -962,6 +989,33 @@ class InstallTests(BunnyTestCase):
             ["caddy.service", "bunnyarchives.service", "bunnyarchives-keys.service"],
             read.stderr,
         )
+
+    def test_running_it_again_restarts_a_caddy_left_running_from_another_file(self):
+        # As after a run that put the new Caddy in place and was cut off before restarting it.
+        (self.folder / "running-caddy").write_text(str(self.program("caddy", "f" * 64)))
+        done = self.install(OLD)
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertIn("systemctl restart caddy.service", self.calls())
+
+    def test_running_it_again_leaves_the_right_caddy_running(self):
+        (self.folder / "running-caddy").write_text(os.readlink(self.folder / "bin" / "caddy"))
+        done = self.install(OLD)
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertNotIn("systemctl restart caddy.service", self.calls())
+
+    def test_the_caddy_that_was_running_comes_back_if_the_one_in_place_does_not_answer(self):
+        link = self.folder / "bin" / "caddy"
+        working = os.readlink(link)
+        mute = self.program("caddy", MUTE)
+        mute.write_text("# MUTE\n")
+        mute.chmod(0o755)
+        link.unlink()
+        link.symlink_to(mute)
+        (self.folder / "running-caddy").write_text(working)
+        done = self.install(OLD)
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn("the Caddy from before", done.output)
+        self.assertEqual(os.readlink(link), working)
 
     def test_running_it_again_leaves_the_data_alone(self):
         before = self.database.read_bytes()
