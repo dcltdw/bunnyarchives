@@ -421,7 +421,8 @@ def test_add_missing_keeps_the_keys_there_are(self): ...
   stay if the stack is deleted.
   - **Backups:** Object Lock in **compliance** mode for 30 days, and a lifecycle rule that expires files
     after 30 days and old versions a day later.
-  - **Removals:** no lock and no expiry, as entries are kept for good.
+  - **Removals:** no lock and no expiry, as entries are kept for good. Its policy refuses every write
+    that could overwrite, and every delete (see the notes under Task 8).
 - [ ] **Step 4: Write `server.yaml`**, which must work unchanged in Ohio and Oregon: one `t4g.medium` with
   `CpuCredits: standard`, a 60 GB encrypted disk, a fixed address, ports 80 and 443 only, IMDSv2 only, and
   Session Manager. Its first start checks out `Commit` and runs `install.sh`.
@@ -585,8 +586,18 @@ def test_a_practice_server_never_sends(self): ...
   > leave the row waiting and alert. So `Removal.id` must be a UUID, never a number that a restored
   > or rebuilt database could hand out again. A `409 Conflict` is not sent either: leave the row
   > for the next run.
-- [ ] **Step 3:** Run the tests. Expected: PASS. On the real server, take away a tag, and find its entry in
-  Oregon within a few seconds.
+
+  > **dcltdw's decision, 2026-12-30: nobody deletes an entry either.** The same policy refuses
+  > `s3:DeleteObject` and `s3:DeleteObjectVersion` to everyone, so nothing here may delete from that
+  > storage, and entries made while trying things on the real server stay for good. It doesn't stop
+  > a lifecycle rule, or somebody changing the policy. If an entry ever really must be removed, the
+  > policy has to be changed first.
+
+- [ ] **Step 3:** Run the tests. Expected: PASS. On the real server, with a made-up person, take away a
+  tag, and find its entry in Oregon within a few seconds. Then, with that real entry and a volunteer's
+  sign-in (CloudShell), confirm that a second write under its name (`aws s3api put-object`, with and
+  without `--if-none-match '*'`) and a delete (`aws s3api delete-object`, with and without
+  `--version-id`) are all refused, and that the entry is as it was.
 
 ---
 
@@ -624,7 +635,8 @@ def test_if_the_removal_list_cannot_be_read_the_site_stays_closed(self): ...
 - [ ] **Step 2: Implement `repeat_missing`.** Take the entries in storage whose `id` has no `Removal` row,
   oldest first, and do each as `SYSTEM`. **Save the original entry as a row with the same `id` in the same
   transaction**, or the next restore would repeat it. Only names missing from the database are fetched.
-  `password-changed` empties the password.
+  `password-changed` empties the password. Nothing here deletes an entry: the storage refuses it
+  (dcltdw's decision, see Task 8).
 - [ ] **Step 3: Implement `bunny restore`:** close the site, fetch the newest copy that passes
   `check_copy`, put it in place, migrate, end all sign-ins, repeat the removals, and start. It ends with
   what it did, how old the backup was, and what to do next. `bunny open` refuses while a removal is

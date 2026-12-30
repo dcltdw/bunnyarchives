@@ -217,7 +217,8 @@ instance type**, choose one whose name starts `t4g.` or another with an ARM proc
 | Delete either stack, or turn off **termination protection** | It protects the server, its disk and its address. |
 | **Terminate** the server, or **release** its address (*Elastic IP*) | The database is on its disk, and the web address points at that number. |
 | Change or delete the parameter `/bunnyarchives/keys`, in either region | The database and the backups can only be opened with the keys they were made with. |
-| Delete anything in the removals bucket, or change its policy | A restore goes by that list: an entry lost or replaced can bring back what was removed. |
+| Add a **lifecycle rule** to the removals bucket (its **Management** tab) | Such a rule deletes by itself, whatever the bucket's policy says. A restore needs every entry: one lost can bring back what was removed. |
+| Edit or delete the removals bucket's **bucket policy** (its **Permissions** tab) | The policy is what stops an entry being written over or deleted. |
 | Turn on session logging | See the top of this page. |
 | Make an **access key** for any sign-in | Nothing here needs one, and whoever finds one can use the account. |
 
@@ -445,11 +446,12 @@ The first prints a `StackId`, the second waits and prints nothing, and the last 
 refuse an update that would replace or remove a bucket.
 
 The other bucket holds the list of what was removed from the site, which a restore goes through
-so that nothing removed comes back. **An entry can be added to it, but not written over**: AWS
-turns down any write that could do that, unless the bucket's policy is changed. Nothing on the
-server can delete an entry either, though a server that has been broken into could add false ones
-under new names. A volunteer's sign-in can delete an entry, and could then add another in its
-place, so never delete anything in that bucket.
+so that nothing removed comes back. **An entry can be added to it, but not written over or
+deleted**, by the server, by you or by the account's owner: the bucket's policy turns those
+requests down. A server that has been broken into could still add false entries under new names.
+The policy doesn't stop a *lifecycle rule*, which deletes by itself without asking it, or somebody
+changing the policy (see [What never to change](#what-never-to-change)). If an entry ever really
+must be removed, the bucket's policy has to be changed first: ask whoever writes the program.
 
 **If the last command doesn't print `CREATE_COMPLETE`**, search for **CloudFormation** in
 **Oregon**, open `bunnyarchives-storage` and its **Events**: the first line that says

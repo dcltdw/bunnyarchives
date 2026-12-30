@@ -19,7 +19,8 @@ starts a fresh one.
   put back before the site can start again. A version older than the database is refused.
   `docs/running/server.md` says how to use it.
 - The server in AWS: `deploy/aws/storage.yaml` (backups that nobody can remove for 30 days, and
-  the list of removals, where the server can add entries but not write over or delete them) and
+  the list of removals, where entries can be added, but the bucket's policy lets nobody write
+  over or delete one) and
   `deploy/aws/server.yaml`, each with a stack policy. The server has no stored password or key,
   opens only ports 80 and 443, and installs the site at its first start. `deploy/make_keys.py`
   makes the keys and stores them in both regions, and the server fetches them into memory at each

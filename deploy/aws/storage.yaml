@@ -104,7 +104,7 @@ Resources:
 
   RemovalsPolicy:
     Type: AWS::S3::BucketPolicy
-    # Stays with the bucket if the stack is deleted, or the refusal below would go with it.
+    # Stays with the bucket if the stack is deleted, or the refusals below would go with it.
     DeletionPolicy: RetainExceptOnCreate
     UpdateReplacePolicy: Retain
     Properties:
@@ -122,6 +122,16 @@ Resources:
             Condition:
               Bool:
                 aws:SecureTransport: "false"
+          # No entry is deleted, by anybody, while this policy is as it is. That doesn't stop a
+          # lifecycle rule, which deletes without asking the policy, or somebody changing the
+          # policy: see "What never to change" in docs/running/server.md.
+          - Sid: NobodyDeletesAnEntry
+            Effect: Deny
+            Principal: "*"
+            Action:
+              - s3:DeleteObject
+              - s3:DeleteObjectVersion
+            Resource: !Sub "${Removals.Arn}/*"
           # An entry is added, never written over: AWS takes a write only with the header
           # "If-None-Match: *", which makes it fail if the name is taken. So a server that has
           # been broken into can't rewrite or remove the entries that are there. It can still

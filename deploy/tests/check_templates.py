@@ -385,7 +385,7 @@ class StorageTests(unittest.TestCase):
                 continue
             # Every condition must hold, as IAM decides it.
             holds_all = True
-            for operator, wanted in statement["Condition"].items():
+            for operator, wanted in statement.get("Condition", {}).items():
                 for name, value in wanted.items():
                     given = context.get(name)
                     if operator == "Null":
@@ -419,6 +419,29 @@ class StorageTests(unittest.TestCase):
         self.assertFalse(self.refused("RemovalsPolicy", "s3:PutObject", entry, **only_if_new))
         # An upload in parts starts without the header, which only its last step can carry.
         self.assertFalse(self.refused("RemovalsPolicy", "s3:PutObject", entry, **self.PART))
+
+    def test_nobody_can_delete_a_removals_entry(self):
+        secure = {"aws:SecureTransport": "true"}
+        for action in ("s3:DeleteObject", "s3:DeleteObjectVersion"):
+            self.assertTrue(
+                self.refused("RemovalsPolicy", action, "2026/12/a.json", **secure), action
+            )
+            # The backup program deletes its lock files, so no such refusal there.
+            self.assertFalse(
+                self.refused("BackupsPolicy", action, "daily/x/locks/a", **secure), action
+            )
+        self.assertFalse(self.refused("RemovalsPolicy", "s3:GetObject", "x", **secure))
+
+    def test_a_failed_first_create_can_still_be_cleared_away(self):
+        # AWS then deletes the policy and the empty bucket. So no refusal may name the bucket
+        # itself or its policy, but the one for unencrypted connections.
+        for statement in self.refusals("RemovalsPolicy"):
+            if statement["Sid"] != "OnlyEncryptedConnections":
+                self.assertEqual(as_list(statement["Resource"]), ["<Removals.Arn>/*"])
+                for action in as_list(statement["Action"]):
+                    self.assertIn(
+                        action, ("s3:PutObject", "s3:DeleteObject", "s3:DeleteObjectVersion")
+                    )
 
     def test_backups_are_written_as_before(self):
         self.assertFalse(self.refused("BackupsPolicy", "s3:PutObject", "daily/x", **self.MAKES))
