@@ -240,7 +240,7 @@ whole update.
 
 ## Set up AWS
 
-Once, for a new site. You need the AWS account; a sign-in to Cloudflare
+Once, for a new site. You need an AWS account made for it (below); a sign-in to Cloudflare
 (<https://dash.cloudflare.com/login>) that can change the site's domain, as that is where the
 domain's *DNS records* are kept, the ones that say where its web address and its email lead; the
 sign-in for Pair Domains (<https://www.pairdomains.com/>), where the domain is registered; the
@@ -254,6 +254,32 @@ you'll want them again. Where a command below has `<ADDRESS>`, `<COMMIT>`, `<BAC
 **The account must be able to use both Ohio and Oregon, and to have users of its own.** If you
 sign in to it with Google or the like and AWS calls what you have a *project*, it may work in one
 region only. Ask whoever writes the program before going on.
+
+### First: make an AWS account for this site
+
+Give the site an AWS account of its own, apart from anything else you run on AWS. If it has been
+made already, go on to the next part. A new one can take a day before it works, so do this early.
+
+You need an email address that no other AWS account uses, and that you'll keep, as it signs in to
+the account and gets it back if the password is lost; a payment card; and a phone that takes text
+messages. Sign out of any other AWS account first.
+
+1. Open <https://signin.aws.amazon.com/signup?request_type=register>, which AWS calls *Sign up for
+   AWS (advanced)*. **Don't sign up with Google, GitHub, Apple or Amazon**: that makes a different
+   kind of account, which can't choose the regions this site uses.
+2. Type the email address and a name for the account, and press **Verify email address**. Type the
+   code that AWS emails you, and press **Verify**.
+3. Choose a password that you use nowhere else, type it twice, and press **Continue**.
+4. For the account plan, choose the **Paid** one. If it offers no choice, carry on: the check below
+   tells you which you have.
+5. Enter your contact details, read and accept the **AWS Customer Agreement**, and enter the
+   payment card.
+6. If it asks you to confirm who you are, give your country code and phone number, press **Send
+   SMS**, type the code that arrives, and press **Continue**.
+7. For the support plan, choose **Basic**, which is free. Press **Complete sign up**.
+
+Then wait for the email that says the account is active, and look in your spam too. It usually
+takes a few minutes, and sometimes up to 24 hours.
 
 ### Before you start: the account must be on the Paid plan
 
