@@ -65,6 +65,10 @@ LINK_TEXT = "Reset their sign-in first"
 ASK = "ask a root holder"
 ASK_ONLY = "<p>To reset their sign-in first, ask a root holder.</p>"
 SWITCH = 'or <a href="/root-mode/">switch to root mode</a> yourself.'
+ALREADY_RESET = (
+    "If you have already reset it and they have told you they chose their own password, "
+    "you don’t need to do it again."
+)
 HOW_TO_SIGN_IN = (
     "<p>Signing in takes their email address and this password, hyphens included.</p>"
 )
@@ -550,6 +554,7 @@ class WarningTests(ResettingTestCase):
             self.open_page(person, eve)
         self.assertNotIn(reset_page(self.dan), html)  # has an app
         self.assertNotContains(response, ASK)
+        self.assertContains(response, ALREADY_RESET, count=2)
 
     def test_there_is_no_link_for_your_own(self):
         eve = self.in_root_mode()
@@ -559,6 +564,7 @@ class WarningTests(ResettingTestCase):
         self.assertContains(response, "has no authenticator app")
         self.assertNotContains(response, LINK_TEXT)
         self.assertNotContains(response, ASK)
+        self.assertNotContains(response, "already reset")
 
     def test_without_root_mode_the_warning_says_who_can(self):
         role = self.medics()
@@ -567,6 +573,7 @@ class WarningTests(ResettingTestCase):
         response = self.warning_for(admin, role)
         self.assertContains(response, ASK, count=2)
         self.assertContains(response, ASK_ONLY, count=2)
+        self.assertContains(response, ALREADY_RESET, count=2)
         self.assertNotContains(response, SWITCH)
         self.assertNotContains(response, LINK_TEXT)
         self.assertNotContains(response, "reset-sign-in")
@@ -579,6 +586,7 @@ class WarningTests(ResettingTestCase):
         response = client.post(f"/access/{self.bea.pk}/give/", {"tag": "MedicalReader"})
         self.assertTemplateUsed(response, "change_warning.html")
         self.assertContains(response, SWITCH, count=1)
+        self.assertContains(response, ALREADY_RESET, count=1)
         self.assertNotContains(response, LINK_TEXT)
         self.assertNotContains(response, "reset-sign-in")
 
@@ -591,6 +599,7 @@ class WarningTests(ResettingTestCase):
             self.assertTemplateUsed(response, "change_warning.html")
             self.assertNotContains(response, LINK_TEXT)
             self.assertNotContains(response, ASK)
+            self.assertNotContains(response, "already reset")
 
 
 class CommandTests(ResettingTestCase):

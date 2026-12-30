@@ -252,6 +252,8 @@ starts a fresh one.
 
 ### Changed
 
+- Where the warning about access suggests resetting someone's sign-in, it now says there is no need
+  to do it again if you have already reset it and they have told you they chose their own password.
 - A new database file, and the files SQLite keeps beside it, can be read only by their owner.
   They were encrypted before, and still are.
 
