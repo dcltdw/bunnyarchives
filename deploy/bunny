@@ -6,8 +6,8 @@
 #   sudo bunny status               say what is running
 #   sudo bunny recover              undo an update that was cut off, or start what is stopped
 #
-# The units also run "bunny keys", "bunny recover --before-start", "bunny may-serve" and
-# "bunny tidy", and an update runs "bunny settle".
+# The units also run "bunny keys", "bunny retry-keys", "bunny recover --before-start",
+# "bunny may-serve" and "bunny tidy", and an update runs "bunny settle".
 #
 # An update that fails puts the old version and the data back itself. One that is cut off, by a
 # power cut or by being killed, can't. So before it changes the database it writes a note
@@ -1041,11 +1041,24 @@ cmd_keys() {
         "$(release_python "$release")" -I "$release/deploy/fetch_keys.py" "$KEYS" --owner bunny
 }
 
+# bunnyarchives-keys-retry.timer runs this every few minutes. When the keys can't be had at a
+# start, the site and the web server are left stopped, and nothing else tries again. It does
+# nothing unless that happened, and never during an update, which stops the site itself.
+cmd_retry_keys() {
+    systemctl is-failed --quiet bunnyarchives-keys.service || return 0
+    ! update_running || return 0
+    say "The keys couldn't be fetched before. Trying to start again."
+    # --no-block: whatever they need is started with them, the keys first.
+    systemctl start --no-block bunnyarchives.service caddy.service
+}
+
 main() {
     umask 022 # versions are read by bunny, whatever the shell that ran this had
     cd /
     case ${1:-} in
-    update | manage | status | recover | may-serve | tidy | keys | settle) need_root "$@" ;;
+    update | manage | status | recover | may-serve | tidy | keys | retry-keys | settle)
+        need_root "$@"
+        ;;
     esac
     case ${1:-} in
     update) cmd_update "${2:-}" ;;
@@ -1058,6 +1071,7 @@ main() {
     may-serve) cmd_may_serve ;;
     tidy) cmd_tidy ;;
     keys) cmd_keys ;;
+    retry-keys) cmd_retry_keys ;;
     settle) settle ;;
     *)
         echo "Usage: sudo bunny update <commit> | manage <command>... | status | recover" >&2

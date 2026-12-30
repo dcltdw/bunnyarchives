@@ -1,0 +1,10 @@
+# Nothing else tries again after the keys couldn't be had at a start, and the site and the web
+# server don't start without them. This does nothing unless that happened (deploy/bunny). The
+# keys' own unit must not restart itself: "bunny recover" would wait for it for ever.
+[Unit]
+Description=bunnyarchives: start again if the keys couldn't be fetched
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/bunny retry-keys

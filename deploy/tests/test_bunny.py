@@ -55,6 +55,10 @@ systemctl() {
         cp -R "$UNITS_DIR" "$T/loaded"
     fi
     local unit
+    if [[ $1 == is-failed ]]; then
+        [[ -e $T/failed-${!#} ]] && return 0
+        return 1
+    fi
     if [[ $1 == start || $1 == restart ]]; then
         [[ $* != *caddy.service* || ! -e $T/caddy-will-not-start ]] || return 1
         for unit in "${@:2}"; do [[ $unit == -* ]] || : >"$T/up-$unit"; done
@@ -666,7 +670,8 @@ class BunnyTests(BunnyTestCase):
             self.assertEqual(
                 (self.folder / "bin" / name).resolve(), self.program(name, sum), name
             )
-        self.assertIn("systemctl enable --quiet --now bunnyarchives-tidy.timer", self.calls())
+        for timer in ("bunnyarchives-tidy.timer", "bunnyarchives-keys-retry.timer"):
+            self.assertIn(f"systemctl enable --quiet --now {timer}", self.calls())
 
     def test_a_failed_update_puts_the_old_units_back_and_keeps_the_old_programs(self):
         self.newer_everything()
@@ -1118,6 +1123,55 @@ class BunnyTests(BunnyTestCase):
     def test_keys_that_cannot_be_fetched_are_a_failure(self):
         done = self.bunny(self.stand_in_python(then="exit 1") + "main keys")
         self.assertNotEqual(done.returncode, 0, done.output)
+
+    # -- the keys couldn't be fetched at a start, so the site and the web server didn't start
+
+    def stopped(self):
+        for unit in ("bunnyarchives.service", "caddy.service"):
+            self.up(unit).unlink()
+
+    def keys_failed(self):
+        (self.folder / "failed-bunnyarchives-keys.service").touch()
+
+    def test_a_start_that_failed_for_want_of_the_keys_is_tried_again(self):
+        self.stopped()
+        self.keys_failed()
+        done = self.bunny("main retry-keys")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertEqual(
+            self.starts_of_the_site(),
+            ["systemctl start --no-block bunnyarchives.service caddy.service"],
+        )
+
+    def test_a_site_stopped_for_any_other_reason_stays_stopped(self):
+        self.stopped()
+        done = self.bunny("main retry-keys")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertEqual(self.starts_of_the_site(), [])
+
+    def test_nothing_is_tried_again_during_an_update(self):
+        self.stopped()
+        self.keys_failed()
+        other = 'bash -c \'source "$T/stand-ins.sh"; main retry-keys\' 8>&- 9>&-'
+        done = self.bunny("take_update_lock || exit 9\n" + other)
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertEqual(self.starts_of_the_site(), [])
+
+    def test_a_timer_does_the_trying_again_and_the_keys_unit_does_not(self):
+        def unit(name):
+            text = (settings.BASE_DIR / "deploy" / "systemd" / name).read_text()
+            return [line for line in text.splitlines() if not line.startswith("#")]
+
+        timer = unit("bunnyarchives-keys-retry.timer")
+        for line in ("OnBootSec=5min", "OnUnitActiveSec=5min", "WantedBy=timers.target"):
+            self.assertIn(line, timer)
+        service = unit("bunnyarchives-keys-retry.service")
+        self.assertIn("ExecStart=/usr/local/sbin/bunny retry-keys", service)
+        # It mustn't need the keys itself, or it couldn't run when they can't be had.
+        self.assertFalse([line for line in service if "bunnyarchives-keys.service" in line])
+        # "bunny recover" ignores Ctrl+C while it waits for this unit: it must come to an end.
+        keys_unit = unit("bunnyarchives-keys.service")
+        self.assertFalse([line for line in keys_unit if line.startswith("Restart")])
 
     def test_the_keys_wait_for_the_network(self):
         unit = (settings.BASE_DIR / "deploy" / "systemd" / "bunnyarchives-keys.service").read_text()
