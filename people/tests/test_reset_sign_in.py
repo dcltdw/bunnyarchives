@@ -48,9 +48,13 @@ from people.views import sign_in as sign_in_view
 MAKE_SURE = (
     "First make sure it is really them: in person, or by calling a number you already had."
 )
+# Decided after the plan was written, whose words told the reader to wait for an app that
+# someone without the access yet can't set up.
 WHAT_NEXT = (
-    "They sign in with this password, choose their own, and set up an app. If you are about "
-    "to give them more access, wait until they have done that."
+    "They sign in with this password and choose their own. If their access needs an "
+    "authenticator app, they are then asked to set one up. If you are about to give them more "
+    "access, wait until they have chosen their own password. They are asked for the app once "
+    "they have the access."
 )
 YOUR_OWN_SIGN_IN = (
     "This is your own account, so you can&#x27;t reset its sign-in here. Another root holder "
@@ -398,7 +402,8 @@ class PageTests(ResettingTestCase):
         self.assertNotContains(page, WHAT_NEXT)
         result = self.press(self.bea, eve)
         password = shown_password(result)
-        self.assertContains(result, WHAT_NEXT)
+        self.assertContains(result, f"<p>{WHAT_NEXT}</p>")
+        self.assertNotContains(result, "wait until they have done that")
         self.assertContains(result, HOW_TO_SIGN_IN)
         self.assertContains(
             result,
