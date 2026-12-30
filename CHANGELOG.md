@@ -215,6 +215,9 @@ starts a fresh one.
   one. Changes that carry their own time, as a laptop's will, follow the old rules.
 - The README starts the site with `python -m uvicorn`, as a plain `uvicorn` can run another
   Python's copy, which doesn't have the site's packages.
+- Wrong passwords and codes typed while the server's clock was ahead stop counting once the clock is
+  corrected, so they no longer lock anyone out until that date. A try counts for nothing when it is
+  dated more than a minute ahead, and `tidy` clears it.
 
 ### Changed
 
@@ -303,6 +306,16 @@ starts a fresh one.
   returns by the end of the next day after a failure, loses at most an
   hour of work, and costs about $50 a month. Removals are recorded so that
   a restore can't undo them (§5).
+- The tests run on ARM Linux, the server's own kind (Ubuntu 26.04), for every pull request. On a
+  Mac they run weekly, or when started by hand, no longer for every pull request. The steps GitHub
+  uses are pinned to exact commits.
+- `requirements.txt` carries the checksum of every ready-made build of each package, and installing
+  checks them: pip refuses a package that doesn't match. The README's install command has
+  `--require-hashes`.
+- Backup and swap copies (`*.bak`, `*~`, `*.swp`) are ignored by git, so a copy of a key file isn't
+  committed by mistake.
+- `docs/requirements/incoming-requirements.md`: a password set for someone else is on §15's list of
+  what is always logged, as the program already does.
 
 ### Removed
 
