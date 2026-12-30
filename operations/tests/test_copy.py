@@ -501,3 +501,12 @@ class CommandTests(CopyTestCase):
     def test_the_command_says_why_it_failed(self):
         with self.assertRaisesMessage(CommandError, "no-such-folder"):
             call_command("copy_database", str(self.folder / "no-such-folder" / "copy.sqlite3"))
+
+    def test_the_check_command_takes_a_whole_copy_and_refuses_a_damaged_one(self):
+        copy_database(self.target)
+        out = StringIO()
+        call_command("check_copy", str(self.target), stdout=out)
+        self.assertIn(str(self.target), out.getvalue())
+        self.target.write_bytes(self.target.read_bytes()[:-100])
+        with self.assertRaisesMessage(CommandError, "damaged"):
+            call_command("check_copy", str(self.target))
