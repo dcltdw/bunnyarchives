@@ -5,6 +5,8 @@ Set by environment variables:
 BUNNY_MODE       how the program runs. Only "site" so far, which is also the default.
 BUNNY_KEYS_FILE  the key file (see bunnyarchives/keys.py).
 BUNNY_DATA_DIR   the folder for the database. Default: data/ in this folder.
+BUNNY_DATABASE_MUST_EXIST  "1" or "on" on a server, once its database is made: none is ever
+                 made again, so a wrong or emptied folder is an error, not a new, empty site.
 BUNNY_HOSTS      web addresses the site answers to, separated by commas. Default: this computer.
 BUNNY_DEBUG      "1" or "on" while developing. Never on a real site: it won't start with
                  a public web address in BUNNY_HOSTS (see bunnyarchives/hosts.py).
@@ -31,10 +33,16 @@ if MODE != "site":
     raise ImproperlyConfigured(f"BUNNY_MODE is {MODE!r}. The only mode so far is 'site'.")
 
 _SWITCH = {"": False, "0": False, "off": False, "1": True, "on": True}
-_debug = os.environ.get("BUNNY_DEBUG", "")
-if _debug not in _SWITCH:
-    raise ImproperlyConfigured(f"BUNNY_DEBUG is {_debug!r}. Use 1 or on, or 0 or off.")
-DEBUG = _SWITCH[_debug]
+
+
+def _switched_on(name):
+    value = os.environ.get(name, "")
+    if value not in _SWITCH:
+        raise ImproperlyConfigured(f"{name} is {value!r}. Use 1 or on, or 0 or off.")
+    return _SWITCH[value]
+
+
+DEBUG = _switched_on("BUNNY_DEBUG")
 
 _hosts = os.environ.get("BUNNY_HOSTS") or "localhost,127.0.0.1,[::1]"
 ALLOWED_HOSTS = [host.strip() for host in _hosts.split(",") if host.strip()]
@@ -137,6 +145,7 @@ DATABASES = {
             # A transaction takes the write lock as it starts, so two saves can't both
             # read before either writes.
             "transaction_mode": "IMMEDIATE",
+            "must_exist": _switched_on("BUNNY_DATABASE_MUST_EXIST"),
         },
     }
 }

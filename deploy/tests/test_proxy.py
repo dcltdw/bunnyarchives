@@ -216,6 +216,7 @@ class Site:
         server = self.server_environment(
             BUNNY_PORT=str(self.port),
             BUNNY_PYTHON=sys.executable,
+            BUNNY_DATABASE_MUST_EXIST="1",  # as on a server, once its database is made
             # None of these may change how the server is run.
             UVICORN_HOST="0.0.0.0",
             UVICORN_UDS=str(self.folder / "not-used.sock"),

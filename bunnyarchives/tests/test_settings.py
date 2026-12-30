@@ -1,6 +1,8 @@
 import os
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
 from django.apps import apps
 from django.conf import settings
@@ -13,7 +15,13 @@ class SettingsTests(SimpleTestCase):
     def load(self, code="", **environment):
         """Load the settings in a new process, then run `code`. None unsets a variable."""
         env = {**os.environ, "DJANGO_SETTINGS_MODULE": "bunnyarchives.settings"}
-        for name in ("BUNNY_MODE", "BUNNY_DEBUG", "BUNNY_HOSTS", "BUNNY_DATA_DIR"):
+        for name in (
+            "BUNNY_MODE",
+            "BUNNY_DEBUG",
+            "BUNNY_HOSTS",
+            "BUNNY_DATA_DIR",
+            "BUNNY_DATABASE_MUST_EXIST",
+        ):
             env.pop(name, None)
         for name, value in environment.items():
             if value is None:
@@ -114,6 +122,31 @@ class SettingsTests(SimpleTestCase):
         self.assertEqual(
             self.output(code, BUNNY_DATA_DIR="/somewhere"), "/somewhere/bunnyarchives.sqlite3"
         )
+
+    def test_a_new_database_is_made_unless_told_not_to(self):
+        code = "print(settings.DATABASES['default']['OPTIONS']['must_exist'])"
+        self.assertEqual(self.output(code), "False")
+        for value in ("0", "off", ""):
+            self.assertEqual(self.output(code, BUNNY_DATABASE_MUST_EXIST=value), "False")
+        for value in ("1", "on"):
+            self.assertEqual(self.output(code, BUNNY_DATABASE_MUST_EXIST=value), "True")
+        for value in ("yes", "true"):
+            told = self.refusal(BUNNY_DATABASE_MUST_EXIST=value)
+            self.assertIn("BUNNY_DATABASE_MUST_EXIST", told)
+
+    def test_no_command_makes_a_database_that_must_exist(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder) / "data"
+            done = subprocess.run(
+                [sys.executable, "manage.py", "migrate"],
+                cwd=settings.BASE_DIR,
+                env={**os.environ, "BUNNY_DATA_DIR": str(data), "BUNNY_DATABASE_MUST_EXIST": "1"},
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("BUNNY_DATA_DIR", done.stderr)
+            self.assertFalse(data.exists())
 
     def test_loading_the_settings_does_not_read_the_key_file(self):
         self.output("", BUNNY_KEYS_FILE="/nowhere/keys.json")

@@ -1,7 +1,8 @@
 """Django's SQLite backend, on SQLCipher instead of Python's own sqlite3.
 
 OPTIONS names the key ("key_name"); the key itself is fetched each time a connection opens,
-so it is never part of the settings.
+so it is never part of the settings. With "must_exist", no database is ever made: one that is
+missing is an error.
 
 Django's backend refers to the standard sqlite3 module by name, so anything it does to that
 module (converters, adapters, the cursor class) has to be done again here for SQLCipher.
@@ -9,7 +10,9 @@ module (converters, adapters, the cursor class) has to be done again here for SQ
 
 import datetime
 import decimal
+import os
 import sqlite3
+import time
 from collections.abc import Mapping
 from itertools import chain
 from pathlib import Path
@@ -67,6 +70,51 @@ class Cursor(Database.Cursor):
         return super().executemany(self.convert_query(query, param_names=names), param_list)
 
 
+def _make_if_missing(path):
+    """Make the file, readable by its owner only, and the folder it goes in.
+
+    SQLite would let others read it, as far as the umask does. It gives the WAL and the other
+    files beside a database the database's own mode.
+    """
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except FileExistsError:
+        pass
+
+
+def _without_making(path):
+    """The address that has SQLite open the database at `path`, and never make one.
+
+    An empty file counts as no database: SQLite would take it for a new one.
+    """
+    if not path.is_file() or not path.stat().st_size:
+        raise Database.OperationalError(
+            f"There is no database at {path}, and BUNNY_DATABASE_MUST_EXIST is on, so none "
+            "was made. Check that BUNNY_DATA_DIR names the folder the database is in. If the "
+            "database is lost, restore it from a backup."
+        )
+    return f"{path.absolute().as_uri()}?mode=rw"  # Django has asked for addresses
+
+
+def _use_wal(connection):
+    """Change to WAL, if the database isn't in it already.
+
+    SQLite doesn't wait for a lock while it changes this, as busy_timeout has it do
+    elsewhere, so when several open a new database at once, each has to try again.
+    """
+    give_up = time.monotonic() + LOCK_WAIT_SECONDS
+    while True:
+        try:
+            if connection.execute("PRAGMA journal_mode").fetchone() != ("wal",):
+                connection.execute("PRAGMA journal_mode = WAL").fetchone()
+            return
+        except Database.OperationalError as error:
+            if "locked" not in str(error) or time.monotonic() >= give_up:
+                raise
+            time.sleep(0.01)
+
+
 def _unlock(connection, key_name):
     # The key is never held in a variable, so an error page that lists local variables
     # can't show it. It goes straight to SQLCipher, so Django never logs it.
@@ -80,9 +128,14 @@ class DatabaseWrapper(base.DatabaseWrapper):
     def get_new_connection(self, conn_params):
         params = {"timeout": LOCK_WAIT_SECONDS, **conn_params, "factory": Connection}
         key_name = params.pop("key_name")
+        must_exist = params.pop("must_exist", False)
         keys.get_key(key_name)  # without a key, stop before any file is made
         if not self.is_in_memory_db():
-            Path(params["database"]).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            path = Path(params["database"])
+            if must_exist:
+                params["database"] = _without_making(path)
+            else:
+                _make_if_missing(path)
 
         connection = Database.connect(**params)
         try:
@@ -99,7 +152,7 @@ class DatabaseWrapper(base.DatabaseWrapper):
             register_functions(connection)
             connection.execute("PRAGMA foreign_keys = ON")
             connection.execute("PRAGMA legacy_alter_table = OFF")
-            connection.execute("PRAGMA journal_mode = WAL")
+            _use_wal(connection)
             # SQLCipher doesn't encrypt temporary files, so there must be none.
             connection.execute("PRAGMA temp_store = MEMORY")
             for command in self.init_commands:
