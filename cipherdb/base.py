@@ -145,6 +145,22 @@ def _unlock(connection, key_name):
     connection.execute(f"""PRAGMA key = "x'{keys.get_key(key_name)}'" """)
 
 
+def open_file(path, key_name):
+    """A connection of its own, outside Django, to a database file that is there, such as a
+    copy of the database. It never makes one.
+    """
+    address = f"{Path(path).absolute().as_uri()}?mode=rw"
+    connection = Database.connect(address, uri=True, timeout=LOCK_WAIT_SECONDS)
+    try:
+        _unlock(connection, key_name)
+        # As for every connection: SQLCipher doesn't encrypt temporary files.
+        connection.execute("PRAGMA temp_store = MEMORY")
+    except BaseException:
+        connection.close()
+        raise
+    return connection
+
+
 class DatabaseWrapper(base.DatabaseWrapper):
     Database = Database
 
