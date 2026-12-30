@@ -18,7 +18,7 @@ and these commands typed in a terminal, in this folder.
    ```sh
    python3.15 -m venv .venv
    source .venv/bin/activate
-   python -m pip install --only-binary=:all: -r requirements.txt
+   python -m pip install --require-hashes --only-binary=:all: -r requirements.txt
    ```
 
 2. Make a key file. It holds the secret keys, including the one that locks the database, so
