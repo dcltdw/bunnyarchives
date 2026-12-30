@@ -39,6 +39,9 @@ old version back with the data as it was: *The old version is running again*. No
 the site in the meantime, so nothing anyone typed is lost. Tell whoever writes the program; the
 whole log is shown by `sudo cat /var/lib/bunnyarchives-update/last-update.log`.
 
+**If it says the web server isn't answering**, the new version is in, but nobody can reach the
+site. `sudo journalctl -u caddy -n 30` says why, such as another program using port 80 or 443.
+
 **If your connection drops** during an update, it puts the old version back by itself. Sign in
 again and see where things stand:
 

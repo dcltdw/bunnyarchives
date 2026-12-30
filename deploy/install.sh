@@ -166,6 +166,8 @@ install_main() { # commit, address
         systemctl start caddy.service
     fi
     systemctl start bunnyarchives-tidy.timer
+    web_server_answers ||
+        die "The site is installed, but the web server isn't answering. Is something else using port 80 or 443? See: sudo journalctl -u caddy -n 30"
     say "$commit is installed, and the site is at https://$address/"
 }
 

@@ -74,6 +74,7 @@ on_main() { [[ $1 != "$OFF_MAIN" ]]; }
 prepare_release() { [[ -f $OPT/releases/$1/.complete ]]; }
 check_release() { :; }
 site_answers() { [[ -e $T/answers-$(current_commit) ]]; }
+web_server_answers() { [[ ! -e $T/web-down ]]; }
 timedatectl() { echo yes; }
 eval "real_$(declare -f manage_in)"
 manage_in() {
@@ -274,6 +275,28 @@ class BunnyTests(BunnyTestCase):
         done = self.bunny('main update "$NEW"')
         self.assertNotEqual(done.returncode, 0)
         self.assert_gone_back(done)
+
+    def test_what_going_back_says_reaches_the_screen_and_not_the_log(self):
+        # A newer bash, as the server's, runs the exit trap with the failed command's own
+        # ">>log" still in force. This Mac's bash doesn't, so it is put there by hand.
+        inherited = (
+            'eval "real_$(declare -f update_ended)"\n'
+            'update_ended() { real_update_ended >>"$STATE/last-update.log" 2>&1; }\n'
+        )
+        done = self.bunny(inherited + 'main update "$NEW"', NEW_CHANGE=DIES)
+        self.assertNotEqual(done.returncode, 0)
+        self.assert_gone_back(done)
+        log = (self.folder / "state" / "last-update.log").read_text()
+        self.assertNotIn("The update failed", log)
+
+    def test_an_update_says_if_the_web_server_is_not_answering(self):
+        (self.folder / "web-down").touch()
+        done = self.bunny('main update "$NEW"')
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn("web server isn't answering", done.output)
+        # The new version was accepted before the web server was started: nothing goes back.
+        self.assertEqual(self.current(), NEW)
+        self.assertFalse(self.marker.exists())
 
     def paused_update(self, output):
         process = subprocess.Popen(
@@ -553,6 +576,13 @@ class InstallTests(BunnyTestCase):
         self.assertEqual(done.returncode, 0, done.output)
         self.assertEqual(self.database.read_bytes(), before)
         self.assertEqual(self.look(), AS_BEFORE)
+
+    def test_it_does_not_claim_success_if_the_web_server_is_not_answering(self):
+        (self.folder / "web-down").touch()
+        done = self.install(OLD)
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn("web server isn't answering", done.output)
+        self.assertNotIn("is installed, and the site is at", done.output)
 
     def test_it_does_not_change_an_installed_version(self):
         done = self.install(NEW)

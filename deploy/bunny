@@ -39,6 +39,7 @@ BIN=/usr/local/bin
 SBIN=/usr/local/sbin
 DEFAULT_REPOSITORY=https://github.com/dcltdw/bunnyarchives.git
 HEALTH_SECONDS=30 # how long a version has to answer
+WEB_SECONDS=20    # how long the web server has to answer
 START_SECONDS=600 # how long a start waits for a running update to say it may go on
 LOCK_SECONDS=120  # how long to wait for another bunny command to finish
 TIDY_SECONDS=900  # how long the daily tidy waits for an update to finish
@@ -120,7 +121,7 @@ be_bunny() {
 # bunny that was killed doesn't hold them.
 as_bunny() {
     (
-        exec 8>&- 9>&-
+        exec 6>&- 7>&- 8>&- 9>&-
         be_bunny "$@"
     )
 }
@@ -131,7 +132,7 @@ manage_in() {
     local release=$1
     shift
     (
-        exec 8>&- 9>&-
+        exec 6>&- 7>&- 8>&- 9>&-
         cd "$release" && as_bunny "$(release_python "$release")" manage.py "$@"
     )
 }
@@ -218,6 +219,27 @@ wait_for_site() {
     until site_answers; do
         ((SECONDS < end)) || return 1
         sleep 0.5
+    done
+}
+
+# Whether the web server has taken its settings and stayed up: it then sends plain http on to
+# https. systemctl says it started even when it stops a moment later, as when something else
+# has its port, so it is asked twice, a few seconds apart.
+web_server_answers() {
+    local port address end=$((SECONDS + WEB_SECONDS)) times=0 got
+    port=$(setting BUNNY_HTTP_PORT)
+    address=$(setting BUNNY_SITE_ADDRESS)
+    while ((times < 2)); do
+        got=$(curl --silent --output /dev/null --max-time 5 --write-out '%{http_code} %{redirect_url}' \
+            --header "Host: $address" "http://127.0.0.1:${port:-80}/" 2>/dev/null) || got=
+        if [[ $got == "308 https://$address"[:/]* ]] && systemctl is-active --quiet caddy.service; then
+            ((++times))
+            ((times == 2)) || sleep 3
+        else
+            times=0
+            ((SECONDS < end)) || return 1
+            sleep 0.5
+        fi
     done
 }
 
@@ -558,10 +580,14 @@ go_back() {
     fi
 }
 
+# Newer bash runs this with whatever redirection the command that failed had, so it first puts
+# the screen back, as cmd_update kept it in 6 and 7. Without that, what it says, and the old
+# version's coming back, goes into the log.
 update_ended() {
     local status=$?
     trap '' HUP INT TERM PIPE # nothing may stop the going back
     set +e
+    exec 1>&6 2>&7
     if [[ -n $UPDATED ]]; then return; fi
     say "The update failed while $STEP."
     tail -n 25 "$STATE/last-update.log" 2>/dev/null
@@ -598,6 +624,7 @@ cmd_update() {
     install -d -m 700 "$STATE"
     : >"$STATE/last-update.log"
     STEP=starting UPDATED='' STOPPED=''
+    exec 6>&1 7>&2
     trap 'exit 129' HUP
     trap 'exit 130' INT
     trap 'exit 143' TERM
@@ -647,11 +674,13 @@ cmd_update() {
     rm -f -- "$(marker)" "$RUN/may-start"
     UPDATED=1
     sync
-    say "Updated to $new."
     # The web server has been stopped all along, so nobody has used the new version until now.
-    bash "$release/deploy/bunny" settle 8>&- 9>&- ||
+    bash "$release/deploy/bunny" settle 6>&- 7>&- 8>&- 9>&- ||
         say "Some of what the new version needs couldn't be installed: see above. To try again: sudo bash $release/deploy/install.sh $new $(setting BUNNY_SITE_ADDRESS)"
     systemctl start caddy.service
+    web_server_answers ||
+        die "Updated to $new, but the web server isn't answering, so nobody can reach the site. See: sudo journalctl -u caddy -n 30"
+    say "Updated to $new."
 }
 
 # ------------------------------------------------------------------- the other commands
