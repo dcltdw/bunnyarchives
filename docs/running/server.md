@@ -36,8 +36,8 @@ during an event.
 
 **If it turns the version down**, it says why, then *The site was not stopped: the old version
 is still running.* Nothing was changed. This happens for an ID that isn't on `main`, for a
-version older than the database, and when the disk is too full
-([below](#if-the-disk-is-full)).
+version older than the database, when the disk is too full ([below](#if-the-disk-is-full)), and
+while the server is installing its own updates: try again in a few minutes.
 
 **If something goes wrong**, it says what it was doing, shows the end of its log, and puts the
 old version back with the data as it was: *The old version is running again*. Nobody could use
@@ -52,7 +52,9 @@ server which didn't work here, and the one before was put back. The site is fine
 whoever writes the program.
 
 **If it says some of what the new version needs couldn't be installed**, the new version is in
-use. Run the command it gives, which starts `sudo bash`, to finish.
+use. Run the command it gives, which starts `sudo bash`, to finish. `sudo bunny status` says
+*Some of what this version needs isn't installed* when an update stopped before finishing: run
+`sudo bunny update <ID>` with the version in use.
 
 **If your connection drops** during an update, it puts the old version back by itself. Sign in
 again and see where things stand:
@@ -67,6 +69,9 @@ Site: active
 Web server: active
 Answers: yes
 ```
+
+If it says *Something is stopped*, run `sudo bunny recover`: it starts the site and the web
+server.
 
 **You can't go back to an older version** this way once the database has been changed: it says
 that the older version *doesn't know a database change already made here*, and changes nothing.
@@ -106,6 +111,9 @@ A power cut, a restart or a killed program can stop an update part way. The upda
 is about to do, so the old version and the data from just before are put back by themselves,
 before the site can start. `sudo bunny status` does the same if nothing has yet. You should see
 *The old version is running again*, or the site simply works as before.
+
+**If the site is still closed**, run `sudo bunny recover`. With nothing left to undo, it starts
+the site and the web server.
 
 **If it can't be put back**, you see this, and the site stays closed:
 

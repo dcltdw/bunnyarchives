@@ -54,10 +54,25 @@ systemctl() {
         rm -rf "$T/loaded"
         cp -R "$UNITS_DIR" "$T/loaded"
     fi
-    if [[ ($1 == start || $1 == restart) && $* == *caddy.service* ]]; then
-        [[ ! -e $T/caddy-will-not-start ]] || return 1
+    local unit
+    if [[ $1 == start || $1 == restart ]]; then
+        [[ $* != *caddy.service* || ! -e $T/caddy-will-not-start ]] || return 1
+        for unit in "${@:2}"; do [[ $unit == -* ]] || : >"$T/up-$unit"; done
     fi
-    if [[ $1 == is-active ]]; then [[ -e $T/site-up ]]; fi
+    if [[ $1 == stop ]]; then
+        for unit in "${@:2}"; do rm -f "$T/up-$unit"; done
+    fi
+    if [[ $1 == is-active ]]; then
+        if [[ -e $T/up-${!#} ]]; then
+            [[ $2 == --quiet ]] || echo active
+        else
+            [[ $2 == --quiet ]] || echo inactive
+            return 3
+        fi
+    fi
+    if [[ $1 == show && $2 == apt-daily-upgrade.service ]]; then
+        cat "$T/upgrading" 2>/dev/null || true
+    fi
 }
 eval "real_$(declare -f download)"
 download() { # address, SHA-256, file
@@ -249,6 +264,8 @@ class BunnyTestCase(SimpleTestCase):
         )
         (self.folder / f"answers-{OLD}").touch()
         (self.folder / f"answers-{NEW}").touch()
+        for unit in ("bunnyarchives.service", "caddy.service"):
+            self.up(unit).touch()
         (self.folder / "stand-ins.sh").write_text(STAND_INS)
         self.environment = environment(
             T=str(self.folder),
@@ -287,6 +304,10 @@ class BunnyTestCase(SimpleTestCase):
     def append(self, sha, name, text):
         with open(self.release(sha) / "deploy" / name, "a") as file:
             file.write(text)
+
+    def up(self, unit):
+        """There while the unit runs."""
+        return self.folder / f"up-{unit}"
 
     def command(self, script):
         return ["bash", "-c", f'source "$T/stand-ins.sh"\n{script}']
@@ -543,7 +564,7 @@ class BunnyTests(BunnyTestCase):
 
     def test_recovering_under_a_running_site_stops_it_and_starts_it_again(self):
         self.kill_an_update()
-        (self.folder / "site-up").touch()  # it was never stopped: nothing restarted the machine
+        self.up("bunnyarchives.service").touch()  # never stopped: nothing restarted the machine
         done = self.bunny("main recover --before-start")
         self.assertEqual(done.returncode, 0, done.output)
         calls = self.calls()
@@ -837,6 +858,149 @@ class BunnyTests(BunnyTestCase):
                 (self.folder / f"answers-{OLD}").touch()
                 (self.data / "paused").unlink()
 
+    # -- a command that is interrupted, or killed, after the note has gone
+
+    def paused_recovery(self):
+        """A recovery held as it waits for the old version: the note is gone, Caddy stopped."""
+        hold = (
+            'eval "real_$(declare -f site_answers)"\n'
+            "site_answers() {\n"
+            '    : >"$T/waiting"\n'
+            "    until [[ -e $T/go-on ]]; do sleep 0.05; done\n"
+            "    real_site_answers\n"
+            "}\n"
+        )
+        with open(self.folder / "recovery.log", "wb") as output:
+            process = subprocess.Popen(
+                self.command(hold + "main recover"),
+                env=self.environment,
+                cwd=self.folder,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        self.addCleanup(self.end_left_behind, process.pid)
+        deadline = time.monotonic() + 60
+        while not (self.folder / "waiting").exists():
+            self.assertIsNone(process.poll(), (self.folder / "recovery.log").read_text())
+            self.assertLess(time.monotonic(), deadline, "the recovery never got to waiting")
+            time.sleep(0.05)
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.up("caddy.service").exists())
+        return process
+
+    def test_an_interrupted_recovery_still_opens_the_site(self):
+        for name in ("SIGINT", "SIGHUP", "SIGTERM"):
+            with self.subTest(name):
+                for left in ("waiting", "go-on", "data/paused"):
+                    (self.folder / left).unlink(missing_ok=True)
+                self.kill_an_update()
+                process = self.paused_recovery()
+                os.killpg(process.pid, getattr(signal, name))
+                time.sleep(0.3)
+                (self.folder / "go-on").touch()
+                log = self.folder / "recovery.log"
+                self.assertEqual(process.wait(timeout=60), 0, log.read_text())
+                self.assertTrue(self.up("caddy.service").exists(), log.read_text())
+
+    def test_recover_opens_a_site_that_a_killed_recovery_left_closed(self):
+        self.kill_an_update()
+        process = self.paused_recovery()
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=30)
+        done = self.bunny("main recover")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertTrue(self.up("caddy.service").exists(), done.output)
+        self.assertTrue(self.up("bunnyarchives.service").exists(), done.output)
+
+    def test_recover_with_nothing_to_undo_starts_what_is_stopped(self):
+        for unit in ("bunnyarchives.service", "caddy.service"):
+            self.up(unit).unlink()
+        done = self.bunny("main recover")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertTrue(self.up("caddy.service").exists(), done.output)
+        self.assertTrue(self.up("bunnyarchives.service").exists(), done.output)
+
+    def test_recover_starts_nothing_during_an_update_or_from_inside_a_unit(self):
+        holding = "take_update_lock || exit 9\n"
+        other = 'bash -c \'source "$T/stand-ins.sh"; main recover\' 8>&- 9>&-'
+        done = self.bunny(holding + other)
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn("An update is running", done.output)
+        self.assertEqual(self.calls(), [])
+        # The unit's own run of it is part of starting them: asking again would wait on itself.
+        done = self.bunny("main recover --before-start")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertEqual(self.calls(), [])
+
+    def test_status_says_to_recover_when_something_is_stopped(self):
+        done = self.bunny("main status")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertNotIn("sudo bunny", done.output)
+        for unit in ("bunnyarchives.service", "caddy.service"):
+            with self.subTest(unit):
+                self.up(unit).unlink()
+                done = self.bunny("main status")
+                self.assertNotEqual(done.returncode, 0, done.output)
+                self.assertIn("sudo bunny recover", done.output)
+                # But not while an update has them stopped.
+                other = 'bash -c \'source "$T/stand-ins.sh"; main status\' 8>&- 9>&-'
+                done = self.bunny("take_update_lock || exit 9\n" + other)
+                self.assertEqual(done.returncode, 0, done.output)
+                self.assertIn("An update is running", done.output)
+                self.assertNotIn("sudo bunny", done.output)
+                self.up(unit).touch()
+
+    # -- an update killed after the new version was accepted
+
+    def killed_before_the_extras(self):
+        done = self.bunny('run_settle() { kill -KILL $$; }\nmain update "$NEW"')
+        self.assertEqual(done.returncode, -signal.SIGKILL, done.output)
+        self.assertEqual(self.current(), NEW)
+        self.assertFalse(self.marker.exists())
+
+    def test_updating_to_the_version_in_use_installs_what_a_killed_update_did_not(self):
+        self.newer_everything()
+        self.killed_before_the_extras()
+        done = self.bunny("main status")
+        self.assertIn(f"sudo bunny update {NEW}", done.output)
+        done = self.bunny('main update "$NEW"')
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertIn("the newer bunny", (self.folder / "sbin" / "bunny").read_text())
+        for name, sum in (("caddy", "1" * 64), ("restic", "2" * 64)):
+            self.assertEqual((self.folder / "bin" / name).resolve(), self.program(name, sum))
+        self.assertTrue(self.up("caddy.service").exists())
+        done = self.bunny("main status")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertNotIn("sudo bunny", done.output)
+
+    def test_status_says_so_when_only_a_program_was_left_behind(self):
+        self.pin(NEW, "CADDY_LINUX_ARM64_SHA256", "1" * 64)
+        self.killed_before_the_extras()
+        done = self.bunny("main status")
+        self.assertIn(f"sudo bunny update {NEW}", done.output)
+
+    # -- the machine's own updates, and old versions
+
+    def test_an_update_waits_for_the_machines_own_upgrade(self):
+        for state in ("activating", "active"):
+            with self.subTest(state):
+                (self.folder / "upgrading").write_text(state + "\n")
+                done = self.bunny('main update "$NEW"')
+                self.assertNotEqual(done.returncode, 0, done.output)
+                self.assertIn("in a few minutes", done.output)
+                self.assertEqual([call for call in self.calls() if " stop " in call], [])
+                self.assertEqual(self.current(), OLD)
+
+    def test_a_version_half_removed_is_not_taken_for_a_whole_one(self):
+        done = self.bunny(
+            'rm() { if [[ $1 == -rf ]]; then return 1; fi; command rm "$@"; }\n'
+            'prune_releases "$OLD"'
+        )
+        self.assertTrue(self.release(NEW).exists(), done.output)
+        self.assertFalse((self.release(NEW) / ".complete").exists())
+        self.assertTrue((self.release(OLD) / ".complete").exists())
+
     # -- what is said, and who may say it
 
     def test_without_sudo_it_does_not_claim_that_nothing_needed_doing(self):
@@ -954,6 +1118,7 @@ class InstallTests(BunnyTestCase):
         done = self.install(OLD, "other.example.test")
         self.assertNotEqual(done.returncode, 0, done.output)
         self.assertIn("bunny.example.test", done.output)
+        self.assertIn("BUNNY_HOSTS", done.output)
         self.assertNotIn("is installed, and the site is at", done.output)
         self.assertFalse((self.opt / "current").exists())
         self.assertEqual(self.calls(), [])

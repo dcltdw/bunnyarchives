@@ -138,7 +138,7 @@ install_main() { # commit, address
     check_settings
     named=$(setting BUNNY_SITE_ADDRESS)
     [[ -z $named || $named == "$address" ]] ||
-        die "$SITE_ENV has the address $named, not $address. Give that one, or change it there first. Nothing was done."
+        die "$SITE_ENV has the address $named, not $address. Give that one, or change BUNNY_SITE_ADDRESS and BUNNY_HOSTS there first. Nothing was done."
     installed=
     if [[ -L $OPT/current ]]; then
         installed=$(current_commit)

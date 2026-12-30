@@ -4,7 +4,7 @@
 #   sudo bunny update <commit>      install that version from main, and go back if it fails
 #   sudo bunny manage <command>...  run one of the site's own commands (manage.py)
 #   sudo bunny status               say what is running
-#   sudo bunny recover              undo an update that was cut off
+#   sudo bunny recover              undo an update that was cut off, or start what is stopped
 #
 # The units also run "bunny keys", "bunny recover --before-start", "bunny may-serve" and
 # "bunny tidy", and an update runs "bunny settle".
@@ -120,6 +120,14 @@ take_update_lock() {
     flock -n 8 || return 1
     rm -f -- "$RUN/may-start" # left by an update that was killed
 }
+# Whether an update is running, asked without getting in its way.
+update_running() {
+    (
+        install -d -m 700 "$RUN"
+        exec 8>>"$RUN/update.lock"
+        ! flock -n 8
+    )
+}
 take_data_lock() { # -x (alone) or -s (shared), and how long to wait
     install -d -m 700 "$RUN"
     exec 9>>"$RUN/data.lock"
@@ -199,8 +207,8 @@ link_current() {
 
 # Copies the units of the version in folder $1 to systemd's folder, if they differ, and has
 # systemd read them. It is told even when nothing differed: a run that was cut off may have
-# written them and not got that far. An update does this while the bunny before it is still installed: a unit must not ask it for anything
-# the one before couldn't do.
+# written them and not got that far. An update does this while the bunny before it is still
+# installed: a unit must not ask it for anything the one before couldn't do.
 install_units() {
     local file target
     for file in "$1"/deploy/systemd/*; do
@@ -497,6 +505,17 @@ settle() {
 # The new version's own bunny does it, as a program of its own.
 run_settle() { bash "$1/deploy/bunny" settle 6>&- 7>&- 8>&- 9>&-; }
 
+# Whether the bunny, Caddy and restic in place are those of version $1. An update that was
+# killed right after accepting it leaves the ones before.
+settled() {
+    local release pins
+    release=$(release_dir "$1")
+    pins=$release/deploy/versions.env
+    cmp -s "$release/deploy/bunny" "$SBIN/bunny" &&
+        [[ $(readlink "$BIN/caddy" 2>/dev/null) == "$(program_file caddy "$pins")" ]] &&
+        [[ $(readlink "$BIN/restic" 2>/dev/null) == "$(program_file restic "$pins")" ]]
+}
+
 # ------------------------------------------------------------------- the disk
 
 free_bytes() { # on the disk that folder $1 is on, what a program that isn't root's may use
@@ -533,7 +552,9 @@ prune_releases() { # the commits to keep
         for keep in "$@"; do
             [[ $name != "$keep" ]] || continue 2
         done
-        rm -rf -- "$folder"
+        # First the mark that says it is whole: a removal that stops part way mustn't leave a
+        # broken version that would be used again.
+        rm -f -- "$folder/.complete" && rm -rf -- "$folder"
     done
 }
 previous_commit() {
@@ -633,6 +654,9 @@ recover_if_cut_off() {
         die "An update was cut off, but another bunny command is still running. Try again."
     if [[ -e $(marker) ]]; then
         say "An update was cut off. Undoing it."
+        # Nothing may stop this until the web server is open: once the note is gone, nothing
+        # would say that the site is still closed.
+        trap '' HUP INT TERM PIPE
         stop_site
         systemctl start bunnyarchives-keys.service || say "The keys couldn't be fetched."
         if ! recover_now; then
@@ -646,6 +670,7 @@ recover_if_cut_off() {
             say "The old version was put back, but doesn't answer. Run: sudo bunny status"
         fi
         open_web_server '' || say "$NO_WEB_SERVER"
+        trap - HUP INT TERM PIPE
     fi
     release_locks
 }
@@ -771,6 +796,37 @@ update_ended() {
     exit $((status ? status : 1))
 }
 
+# "bunny update" of the version in use: installs whatever of what it needs isn't there, as
+# after an update that was killed once it had accepted the version, and sees that it is open.
+finish_version() {
+    local release caddy_before got=0 installed=1
+    release=$(release_dir "$1")
+    fetch_programs "$release/deploy/versions.env"
+    caddy_before=$(readlink "$BIN/caddy" 2>/dev/null) || caddy_before=
+    run_settle "$release" || installed=
+    { start_site && wait_for_site; } || die "That version is the one in use, but it doesn't answer."
+    open_web_server "$caddy_before" || got=$?
+    ((got != 2)) ||
+        die "The site is open, but with the Caddy from before: the new one didn't work. Tell whoever writes the program."
+    ((got == 0)) || die "$NO_WEB_SERVER"
+    [[ -n $installed ]] ||
+        die "That version is running, but some of what it needs couldn't be installed: see above."
+    say "That version is the one running, with what it needs."
+}
+
+# An upgrade of the machine's own packages can make systemd refuse to be asked for a moment,
+# which would spoil an update, and the going back from it.
+refuse_during_upgrade() {
+    local state
+    state=$(systemctl show apt-daily-upgrade.service --property=ActiveState --value) ||
+        refuse "systemd couldn't be asked what is running. Try again in a few minutes."
+    case $state in
+    active | activating | reloading | deactivating)
+        refuse "The server is installing its own updates just now. Try again in a few minutes."
+        ;;
+    esac
+}
+
 cmd_update() {
     local new=${1:-} release copy caddy_before got=0
     [[ $new =~ ^[0-9a-f]{40}$ ]] ||
@@ -784,11 +840,8 @@ cmd_update() {
     [[ ! -e $(marker) ]] || die "An update was just cut off. Run: sudo bunny recover"
     OLD=$(current_commit) || die "No version is installed here. Run deploy/install.sh first."
     if [[ $new == "$OLD" ]]; then
-        { start_site && wait_for_site; } ||
-            die "That version is the one in use, but it doesn't answer."
-        open_web_server '' || die "$NO_WEB_SERVER"
-        say "That version is the one running. Nothing needed changing."
-        return 0
+        finish_version "$OLD"
+        return
     fi
     [[ -s $(database) ]] ||
         die "There is no database at $(database), so nothing was done. Restore it first."
@@ -823,6 +876,7 @@ cmd_update() {
     check_release "$new" >>"$STATE/last-update.log" 2>&1
     refuse_unknown_changes "$release" "$new"
     check_room
+    refuse_during_upgrade # last, so that there is least time for one to begin
 
     say "Stopping the site and copying the database."
     STEP="copying the database"
@@ -904,24 +958,54 @@ cmd_tidy() {
 }
 
 cmd_status() {
+    local commit site web updating=
     recover_if_cut_off
     check_settings
-    [[ -z $BUSY ]] || say "An update is running now."
-    say "Version: $(current_commit)"
-    say "Site: $(systemctl is-active bunnyarchives.service || true)"
-    say "Web server: $(systemctl is-active caddy.service || true)"
+    ! update_running || updating=1
+    [[ -z $updating ]] || say "An update is running now."
+    commit=$(current_commit)
+    site=$(systemctl is-active bunnyarchives.service || true)
+    web=$(systemctl is-active caddy.service || true)
+    say "Version: $commit"
+    say "Site: $site"
+    say "Web server: $web"
     if site_answers; then say "Answers: yes"; else say "Answers: no"; fi
+    # An update stops things and changes them, so nothing is made of that while one runs.
+    if [[ -z $updating ]]; then
+        settled "$commit" ||
+            say "Some of what this version needs isn't installed. Run: sudo bunny update $commit"
+        if [[ $site != active || $web != active ]]; then
+            say "Something is stopped. Run: sudo bunny recover"
+            return 1
+        fi
+    fi
     [[ -z $SICK ]]
+}
+
+# Starts the site and the web server if they are stopped: a command that was killed after it
+# had finished with the note may have left them so. Safe to repeat.
+open_again() {
+    take_update_lock || die "An update is running now."
+    [[ ! -e $(marker) ]] || die "An update was just cut off. Run: sudo bunny recover"
+    trap '' HUP INT TERM PIPE
+    say "No update was cut off. Making sure the site is running."
+    { start_site && wait_for_site; } ||
+        die "The site doesn't answer. See: sudo journalctl -u bunnyarchives -n 50"
+    open_web_server '' || die "$NO_WEB_SERVER"
+    say "The site and the web server are running."
+    trap - HUP INT TERM PIPE
+    release_locks
 }
 
 cmd_recover() {
     if [[ ${1:-} == --before-start ]]; then
+        # Run by a unit, as part of starting the others: it must not ask for them itself.
         recover_before_start
         return
     fi
     if [[ ! -e $(marker) ]]; then
-        say "No update was cut off. Nothing needed doing."
-        return 0
+        open_again
+        return
     fi
     recover_if_cut_off
     [[ -z $BUSY ]] || die "An update is running now."

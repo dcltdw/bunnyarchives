@@ -43,7 +43,8 @@
 #     in /var/lib/bunnyarchives-update/update-in-progress. If it can't be undone, the site and
 #     Caddy stay stopped, commands say "kept stopped", and putting it right and starting them,
 #     or "bunny recover", finishes it.
-#     manage runs manage.py as the user bunny, with site.env's settings.
+#     status says to run recover when the site or Caddy is stopped, and, with no update to undo,
+#     recover starts them. manage runs manage.py as the user bunny, with site.env's settings.
 #
 #   /opt/bunnyarchives/releases/<commit>/ is the repository at that commit, with its packages,
 #     and /opt/bunnyarchives/current links to the one in use. The site's process works in it.
@@ -1273,6 +1274,10 @@ a_version_whose_extras_cannot_be_installed() {
     expect_running "$SETTLE_FAILS"
     expect_units "$SETTLE_FAILS" newer
     expect_same_data "$data"
+    local out
+    out=$(bunny status) || fail "bunny status failed"
+    grep -qF "sudo bunny update $SETTLE_FAILS" <<<"$out" ||
+        fail "bunny status doesn't say something is left to install: $out"
     pass "open"
 }
 
