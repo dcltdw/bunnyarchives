@@ -1,0 +1,17 @@
+# Backs up the database, the settings and the Caddyfile: see operations/backup.py. The timer
+# beside this runs it every hour, and "sudo bunny backup" does the same by hand.
+#
+# An update puts this file in place while the bunny before it is still installed, which may not
+# know "backup". Only the timer asks for it, and only the newer bunny enables the timer.
+[Unit]
+Description=bunnyarchives: back up
+Requires=bunnyarchives-keys.service
+After=bunnyarchives-keys.service bunnyarchives.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/bunny backup
+# bunny waits up to 15 minutes for an update, and the backup gives up by itself after 45.
+# Whatever else hangs, this ends it, so that the next one can run.
+TimeoutStartSec=65min

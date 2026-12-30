@@ -18,12 +18,14 @@ import subprocess
 import sys
 import tempfile
 import time
+import unittest
 from pathlib import Path
 
 from django.conf import settings
 from django.test import SimpleTestCase
 
 BUNNY = settings.BASE_DIR / "deploy" / "bunny"
+RESTIC = shutil.which("restic")
 OLD, NEW, OFF_MAIN = "a" * 40, "b" * 40, "c" * 40
 PARTS = [
     "manage.py", "bunnyarchives", "cipherdb", "core", "people", "first_run", "operations",
@@ -40,6 +42,7 @@ source "$BUNNY_SCRIPT"
 OPT=$T/opt DATA=$T/data STATE=$T/state RUN=$T/run SITE_ENV=$T/site.env
 KEYS=$BUNNY_TEST_KEYS UNITS_DIR=$T/units SBIN=$T/sbin BIN=$T/bin
 HEALTH_SECONDS=2 LOCK_SECONDS=2 TIDY_SECONDS=1 START_SECONDS=3 AGAIN_SECONDS=0.1
+BACKUP_WAIT_SECONDS=1 UPDATE_BACKUP_SECONDS=60
 RESERVE_BYTES=1048576 ROOM_BYTES=1048576
 logger() { :; }
 need_root() { :; }
@@ -463,7 +466,7 @@ class BunnyTests(BunnyTestCase):
         self.assertNotIn("systemctl start bunnyarchives.service", self.calls())
 
     def test_a_killed_update_is_undone_by_the_next_command(self):
-        for command in ("main status", "main manage check", "main tidy"):
+        for command in ("main status", "main manage check", "main tidy", "main backup"):
             with self.subTest(command):
                 self.kill_an_update()
                 done = self.bunny(command)
@@ -670,7 +673,11 @@ class BunnyTests(BunnyTestCase):
             self.assertEqual(
                 (self.folder / "bin" / name).resolve(), self.program(name, sum), name
             )
-        for timer in ("bunnyarchives-tidy.timer", "bunnyarchives-keys-retry.timer"):
+        for timer in (
+            "bunnyarchives-backup.timer",
+            "bunnyarchives-tidy.timer",
+            "bunnyarchives-keys-retry.timer",
+        ):
             self.assertIn(f"systemctl enable --quiet --now {timer}", self.calls())
 
     def test_a_failed_update_puts_the_old_units_back_and_keeps_the_old_programs(self):
@@ -1177,6 +1184,163 @@ class BunnyTests(BunnyTestCase):
         unit = (settings.BASE_DIR / "deploy" / "systemd" / "bunnyarchives-keys.service").read_text()
         self.assertIn("After=network-online.target\n", unit)
         self.assertIn("Wants=network-online.target\n", unit)
+
+
+class BackupTests(BunnyTestCase):
+    """"bunny backup", and the backup before an update, with the real restic and a folder in
+    place of S3. Needs restic on PATH, or is skipped, unless BUNNY_NEED_TOOLS=1.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        if not RESTIC:
+            if os.environ.get("BUNNY_NEED_TOOLS") == "1":
+                raise AssertionError("BUNNY_NEED_TOOLS=1, but restic isn't on PATH.")
+            raise unittest.SkipTest("restic isn't installed")
+        super().setUpClass()
+
+    def setUp(self):
+        super().setUp()
+        self.storage = self.folder / "storage"
+        self.restic_first("")
+        self.setting(f"BUNNY_BACKUPS={self.storage}")
+
+    def setting(self, line):
+        with open(self.folder / "site.env", "a") as file:
+            file.write(f"{line}\n")
+
+    def restic_first(self, script):
+        """What bunny's restic is from now on: `script`, then the real one."""
+        program = self.program("restic", self.pin(OLD, "RESTIC_LINUX_ARM64_SHA256"))
+        program.write_text(f"#!/bin/sh\n{script}\nexec '{RESTIC}' \"$@\"\n")
+        program.chmod(0o755)
+
+    def stored_backups(self):
+        return list(self.storage.glob("*/snapshots/*"))
+
+    def test_bunny_backup_makes_one(self):
+        done = self.bunny("main backup")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertIn("Backed up", done.output)
+        self.assertEqual(len(self.stored_backups()), 1)
+        self.assertEqual(self.look(), AS_BEFORE)
+
+    def test_the_database_is_let_go_of_while_the_copy_is_sent(self):
+        # So that an update, which may be what a stuck backup needs, isn't kept waiting.
+        look = (
+            "import fcntl, sys\n"
+            'file = open(sys.argv[1], "a")\n'
+            "try:\n"
+            "    fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+            '    print("free")\n'
+            "except BlockingIOError:\n"
+            '    print("held")\n'
+        )
+        (self.folder / "look.py").write_text(look)
+        self.restic_first(
+            f"'{sys.executable}' -I '{self.folder}/look.py' '{self.folder}/run/data.lock' "
+            f">>'{self.folder}/seen'"
+        )
+        done = self.bunny("main backup")
+        self.assertEqual(done.returncode, 0, done.output)
+        seen = (self.folder / "seen").read_text().split()
+        self.assertGreater(len(seen), 2)
+        self.assertEqual(set(seen), {"free"})
+
+    def test_a_backup_waits_while_an_update_has_the_data(self):
+        other = 'bash -c \'source "$T/stand-ins.sh"; BACKUP_WAIT_SECONDS=%s; main backup\' 9>&-'
+        holding = "take_data_lock -x 0 || exit 9\n"
+        done = self.bunny(holding + other % 1)
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn("no backup was made", done.output)
+        self.assertEqual(self.stored_backups(), [])
+        done = self.bunny(
+            f"{holding}{other % 60} &\nsleep 2\n"
+            'find "$T" -path "*/snapshots/*" | wc -l >"$T/stored-meanwhile"\n'
+            "release_locks\nwait $!"
+        )
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertIn("An update is running", done.output)
+        self.assertEqual((self.folder / "stored-meanwhile").read_text().strip(), "0")
+        self.assertEqual(len(self.stored_backups()), 1)
+
+    def test_an_update_makes_one_before_it_stops_the_site(self):
+        done = self.bunny('main update "$NEW"')
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertLess(
+            done.output.index("Backed up"), done.output.index("Stopping the site"), done.output
+        )
+        self.assertEqual(len(self.stored_backups()), 1)
+        self.assertNotIn("WARNING", done.output)
+
+    def test_an_update_whose_backup_fails_says_so_loudly_and_goes_on(self):
+        for what, break_it, why in (
+            ("restic fails", lambda: self.restic_first('echo "no room" >&2; exit 1'), "no room"),
+            ("a wrong setting", lambda: self.setting("BUNNY_BACKUPS=daily"), "full path"),
+        ):
+            with self.subTest(what):
+                break_it()
+                done = self.bunny('main update "$NEW"')
+                self.assertEqual(done.returncode, 0, done.output)
+                self.assertIn("WARNING: THE BACKUP BEFORE THIS UPDATE FAILED", done.output)
+                self.assertIn(why, done.output)
+                self.assertIn("sudo bunny backup", done.output)
+                self.assertIn(f"Updated to {NEW}", done.output)
+                self.assertEqual(self.current(), NEW)
+                self.assertFalse(self.marker.exists())
+                self.assertEqual(self.look(), AS_BEFORE)
+                (self.opt / "current").unlink()
+                (self.opt / "current").symlink_to(f"releases/{OLD}")
+
+    def test_an_update_does_not_wait_long_for_a_backup(self):
+        self.restic_first("exec sleep 60")
+        started = time.monotonic()
+        done = self.bunny('UPDATE_BACKUP_SECONDS=3\nmain update "$NEW"')
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertIn("WARNING: THE BACKUP BEFORE THIS UPDATE FAILED", done.output)
+        self.assertLess(time.monotonic() - started, 45)
+        self.assertEqual(self.current(), NEW)
+
+    def test_an_update_where_there_are_no_backups_raises_no_alarm(self):
+        self.setting("BUNNY_BACKUPS=")
+        done = self.bunny('main update "$NEW"')
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertIn("aren't set up", done.output)
+        self.assertNotIn("WARNING", done.output)
+        self.assertFalse(self.storage.exists())
+
+    def test_status_says_when_the_last_good_backup_was(self):
+        done = self.bunny("main status")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertIn("Last good backup: none yet", done.output)
+        self.assertEqual(self.bunny("main backup").returncode, 0)
+        done = self.bunny("main status")
+        self.assertRegex(done.output, r"Last good backup: \d{4}-\d\d-\d\d \d\d:\d\d UTC")
+        # And it goes on saying the rest if that can't be found out.
+        self.setting("BUNNY_BACKUPS=daily")
+        done = self.bunny("main status")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertIn("Answers: yes", done.output)
+        self.assertIn("Last good backup: couldn't be found out", done.output)
+
+
+class BackupUnitTests(SimpleTestCase):
+    def unit(self, name):
+        text = (settings.BASE_DIR / "deploy" / "systemd" / name).read_text()
+        return [line for line in text.splitlines() if not line.startswith("#")]
+
+    def test_the_timer_backs_up_every_hour_and_after_the_server_was_off(self):
+        timer = self.unit("bunnyarchives-backup.timer")
+        for line in ("OnCalendar=hourly", "OnActiveSec=1min", "Persistent=true",
+                     "WantedBy=timers.target"):
+            self.assertIn(line, timer)
+        service = self.unit("bunnyarchives-backup.service")
+        self.assertIn("ExecStart=/usr/local/sbin/bunny backup", service)
+        self.assertIn("Requires=bunnyarchives-keys.service", service)
+        self.assertTrue([line for line in service if line.startswith("TimeoutStartSec=")])
+        # A backup must never start the site, or keep it from stopping.
+        pulls_in = [line for line in service if line.startswith(("Requires=", "Wants="))]
+        self.assertFalse([line for line in pulls_in if "bunnyarchives.service" in line])
 
 
 # What install.sh does that needs a real server.
