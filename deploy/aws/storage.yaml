@@ -1,0 +1,121 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  bunnyarchives storage, in Oregon: the backups, which nobody can remove for 30 days, and the
+  list of removals, which is kept for good. Both stay if this stack is deleted.
+  See "Set up AWS" in docs/running/server.md.
+
+Parameters:
+  BackupsBucketName:
+    Type: String
+    Description: A name that no other bucket in the world has, for the backups.
+    AllowedPattern: "[a-z0-9][a-z0-9-]{1,61}[a-z0-9]"
+    ConstraintDescription: 3 to 63 small letters, digits and hyphens.
+  RemovalsBucketName:
+    Type: String
+    Description: A name that no other bucket in the world has, for the list of removals.
+    AllowedPattern: "[a-z0-9][a-z0-9-]{1,61}[a-z0-9]"
+    ConstraintDescription: 3 to 63 small letters, digits and hyphens.
+
+Rules:
+  OnlyInOregon:
+    Assertions:
+      - Assert: !Equals [!Ref "AWS::Region", us-west-2]
+        AssertDescription: Make this stack in Oregon (us-west-2).
+
+Resources:
+  Backups:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref BackupsBucketName
+      # Compliance mode: nobody, not even the account's owner, can remove a file or shorten
+      # its 30 days.
+      ObjectLockEnabled: true
+      ObjectLockConfiguration:
+        ObjectLockEnabled: Enabled
+        Rule:
+          DefaultRetention:
+            Mode: COMPLIANCE
+            Days: 30
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      LifecycleConfiguration:
+        Rules:
+          - Id: KeptFor30Days
+            Status: Enabled
+            ExpirationInDays: 30
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+
+  Removals:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref RemovalsBucketName
+      # No lock and no expiry: it is kept for good.
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+
+  BackupsPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Backups
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: OnlyEncryptedConnections
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt Backups.Arn
+              - !Sub "${Backups.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  RemovalsPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Removals
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: OnlyEncryptedConnections
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt Removals.Arn
+              - !Sub "${Removals.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
