@@ -371,12 +371,12 @@ Still as the root user:
 
 1. Press the account's name, then **Account**. At **IAM user and role access to Billing
    information**, press **Edit**, tick **Activate IAM Access**, and press **Update**.
-2. Search for **IAM** and open it. **User groups**, **Create group**: name it `volunteers`, tick
+2. Search for **IAM** and open it. **User groups**, **Create group**: name it `administrators`, tick
    **AdministratorAccess** in the list of permissions, and create it.
 3. **Users**, **Create user**. Type a name for one of you, such as `ada`. Tick **Provide user
    access to the AWS Management Console**; if it asks what kind of user, choose **I want to create
    an IAM user**. Keep the password it makes, with **Users must create a new password at next
-   sign-in** ticked. Press **Next**, add the user to `volunteers`, and create it.
+   sign-in** ticked. Press **Next**, add the user to `administrators`, and create it.
 4. You see the **Console sign-in URL**, the user name and a password. Put the URL in the shared
    password manager. Hand the password to that person only, in person. **Don't press *Download
    .csv file***: it would leave the password in a file on your computer.
