@@ -16,7 +16,11 @@ or to CloudWatch). Anyone who could read those copies could sign in as that pers
 3. Tick **bunnyarchives-server**, press **Connect**, open the **Session Manager** tab and press
    **Connect**.
 
-You should see a black window with a `$` prompt. Type the commands on this page there. `sudo`
+It opens in a new window: **if pressing *Connect* seems to do nothing**, your browser blocked
+that window. Allow pop-ups for the AWS website and press it again.
+
+You should see a black window with a `$` prompt. **This is the server.** Commands here that start
+with `sudo` are typed in this window, not in CloudShell, which is a different machine. `sudo`
 asks for no password.
 
 When you have finished, press **Terminate** at the top of that window. It ends your session only.
@@ -316,6 +320,16 @@ For any other error, ask whoever writes the program.
 On the Paid plan you pay for what credits don't cover. With no credits, that is all of it, from
 step 6 on.
 
+### Two things that can look wrong on the AWS website
+
+- **The region menu**, at the top right, says **Global** and can't be used on pages that have no
+  region, such as IAM, billing and your account. Press the AWS logo at the top left, and choose
+  the region there. A lock beside a region's name doesn't stop you choosing it. To go straight to
+  Ohio: <https://us-east-2.console.aws.amazon.com/console/home?region=us-east-2>.
+- **CloudShell** is a window in your browser onto a small machine at AWS. It is signed in as you
+  already: there is nothing to install or set up on your own computer. It is not the site's
+  server.
+
 ### 1. Add a second sign-in step to the account
 
 The account's own sign-in, the email address it was opened with, can do anything to it. AWS calls
@@ -612,33 +626,36 @@ where you add it.
 You should see the new record in the list, marked **DNS only**. If you typed something wrong,
 select **Edit** on that record, put it right, and select **Save**.
 
-Add this one record and no other: no *AAAA* record. Change and delete nothing else on the domain.
+Add this one record and no other. There is nothing to fill in for an *AAAA* record: don't make one. Change and delete nothing else on the domain.
 
 ### 8. Check the server
 
 The server installs the site by itself. Wait ten minutes after step 6, then
-[sign in to it](#sign-in-to-the-server) and type:
+[sign in to it](#sign-in-to-the-server). **Type these on the server, not in CloudShell**, which
+would say that there is no such file:
 
 ```sh
-sudo tail -n 5 /var/log/cloud-init-output.log
+sudo grep 'is installed, and the site is at' /var/log/cloud-init-output.log
 sudo bunny status
 df -h /
 ```
 
-The log should end with `<COMMIT> is installed, and the site is at https://<ADDRESS>/`, and
-some lines about the first start finishing. `status` should say *active*, *active* and *Answers:
-yes*, and `df` should show a disk of about 58G. Open `https://<ADDRESS>/` in your browser: you
-should see a page headed *Not open yet*.
+The first should print `<COMMIT> is installed, and the site is at https://<ADDRESS>/`. `status`
+should say *active*, *active* and *Answers: yes*, and `df` should show a disk of about 58G. Open
+`https://<ADDRESS>/` in your browser: you should see a page headed *Not open yet*.
 
 **If the address doesn't lead anywhere yet**: if anybody tried it before the record was there,
 their computer or network may remember for about half an hour that there was nothing. Wait, and
 try again. If it still leads nowhere after an hour, look at the record in Cloudflare again, and ask
 whoever writes the program.
 
-**If the browser warns about the certificate** and the address has been leading to the server for
-a while: `sudo systemctl restart caddy`, and try again after a minute.
+**If the browser warns about the certificate, or says it can't make a secure connection**, and the
+address has been leading to the server for a while: `sudo systemctl restart caddy`, and try again
+after a minute.
 
-**If the log ends with an error**, run the install again. It carries on from where it stopped:
+**If the first command prints nothing**, look at the end of the log
+(`sudo tail -n 40 /var/log/cloud-init-output.log`). If it shows an error, run the install again. It
+carries on from where it stopped:
 
 ```sh
 sudo bash /root/bunnyarchives-first/deploy/install.sh <COMMIT> <ADDRESS>
