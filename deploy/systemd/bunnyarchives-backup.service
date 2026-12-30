@@ -3,11 +3,16 @@
 #
 # An update puts this file in place while the bunny before it is still installed, which may not
 # know "backup". Only the timer asks for it, and only the newer bunny enables the timer.
+#
+# It never fetches the keys. "bunny retry-keys" acts only while their unit has failed, so a backup
+# that fetched them would leave the site stopped with nothing to start it. So it doesn't require
+# their unit: After= makes a run at boot wait for the boot's own fetch, and then it is passed over,
+# without failing, if there are no keys. Requisite= would instead count as a failed job.
 [Unit]
 Description=bunnyarchives: back up
-Requires=bunnyarchives-keys.service
 After=bunnyarchives-keys.service bunnyarchives.service network-online.target
 Wants=network-online.target
+ConditionPathExists=/run/bunnyarchives-keys/keys.json
 
 [Service]
 Type=oneshot

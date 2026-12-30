@@ -3,8 +3,8 @@ Description=bunnyarchives: back up every hour
 
 [Timer]
 OnCalendar=hourly
-# And one soon after this starts, so that a server just installed, updated or restarted
-# doesn't wait for the hour.
+# And one soon after this starts, so that a server just updated or restarted doesn't wait for
+# the hour. (Until the site is set up, a run backs nothing up: see operations/backup.py.)
 OnActiveSec=1min
 # One missed because the server was off is made up.
 Persistent=true

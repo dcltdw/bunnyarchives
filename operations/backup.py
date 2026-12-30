@@ -14,6 +14,9 @@ where the key file is, and nothing that would let it sign in to AWS as whoever r
 server it signs in as the server itself. Everything it is given is already encrypted, or holds no
 secret.
 
+Nothing is backed up until the site has been set up. A server built again starts with an empty
+database, and a backup of that would be the newest one, ahead of what has to be put back.
+
 A backup counts as good, and its time is kept (last_good), only once restic has succeeded and
 lists it. The first of a day also fetches the newest of the day before, and opens it: until that
 has worked, no backup of the day counts as good, though each is still stored.
@@ -35,6 +38,7 @@ from django.conf import settings
 from django.db import connection
 
 from bunnyarchives.keys import get_key
+from core import policies
 from operations.copy import CopyFailed, check_copy, copy_database
 
 BACKED_UP = ("bunnyarchives.sqlite3",)  # the database files, by the names a backup holds them by
@@ -65,6 +69,10 @@ class AlreadyRunning(Exception):
 
 class Refused(Exception):
     """A practice server makes no backups."""
+
+
+class NotSetUp(Exception):
+    """The site hasn't been set up, so there is nothing to back up yet."""
 
 
 @dataclass(frozen=True)
@@ -104,7 +112,7 @@ def back_up(now: datetime, *, copied=None, within=TAKES_AT_MOST) -> None:
 
     `copied` is called once the database has been copied, after which it isn't touched. All of
     restic's work is given up on after `within` seconds. Where there are no backups it does
-    nothing. Raises BackupFailed, CopyFailed, Refused or AlreadyRunning.
+    nothing. Raises BackupFailed, CopyFailed, Refused, NotSetUp or AlreadyRunning.
     """
     if now.utcoffset() is None:
         raise ValueError("The time of a backup needs a time zone.")
@@ -114,6 +122,10 @@ def back_up(now: datetime, *, copied=None, within=TAKES_AT_MOST) -> None:
     stored = destination()
     if stored is None:
         return
+    # The test the site itself goes by. Setup, once finished, stays finished, so what is copied
+    # below is of a set-up site too.
+    if not policies.setup_is_finished():
+        raise NotSetUp("The site isn't set up yet, so there is nothing to back up.")
     give_up = time.monotonic() + within
     folder = _own_folder()
     lock = os.open(folder / "lock", os.O_RDWR | os.O_CREAT, 0o600)

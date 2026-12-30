@@ -18,7 +18,7 @@ PRACTICE = "This is a practice server, so it makes no backups."
 
 
 def _how_long_ago(when):
-    minutes = max(int((datetime.now(UTC) - when).total_seconds() // 60), 0)
+    minutes = int((datetime.now(UTC) - when).total_seconds() // 60)
     if minutes < 120:
         return f"{minutes} minute{'' if minutes == 1 else 's'} ago"
     if minutes < 48 * 60:
@@ -30,7 +30,10 @@ def _last():
     when = backup.last_good()
     if when is None:
         return "Last good backup: none yet."
-    return f"Last good backup: {when:%Y-%m-%d %H:%M} UTC, {_how_long_ago(when)}."
+    made = f"Last good backup: {when:%Y-%m-%d %H:%M} UTC"
+    if when > datetime.now(UTC):
+        return f"{made}, which is in the future by this server's clock. Check the clock."
+    return f"{made}, {_how_long_ago(when)}."
 
 
 class Command(BaseCommand):
@@ -60,6 +63,8 @@ class Command(BaseCommand):
                 self.stdout.write(_last())
             else:
                 self._back_up(within, lock_fd)
+        except backup.NotSetUp as why:
+            self.stdout.write(str(why))
         except backup.AlreadyRunning:
             self.stdout.write("A backup is already running, so this one was left to it.")
         except (

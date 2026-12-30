@@ -26,6 +26,7 @@ from django.test import override_settings
 from bunnyarchives.keys import get_key
 from cipherdb.base import open_file
 from core.testing import BunnyTransactionTestCase
+from first_run.testing import set_up_site
 from operations import backup, copy
 from operations.backup import AlreadyRunning, BackupFailed, Refused, back_up, fetch, last_good
 from operations.backup import newest_copies
@@ -43,9 +44,7 @@ def at(day, hour=12, minute=0):
 
 
 class BackupTestCase(BunnyTransactionTestCase):
-    """A database with a table of our own, a data folder, and storage in a folder."""
-
-    set_up_site = False
+    """A set-up site with a table of our own, a data folder, and storage in a folder."""
 
     @classmethod
     def setUpClass(cls):
@@ -539,6 +538,45 @@ class WhereTests(BackupTestCase):
             backup.destination()
 
 
+class NotSetUpTests(BackupTestCase):
+    """A site nobody has set up holds nothing to lose, and its backup would pose as the newest
+    good one: on a server built again, before anything has been put back.
+    """
+
+    set_up_site = False
+
+    def test_nothing_is_backed_up_until_the_site_is_set_up(self):
+        with self.assertRaisesMessage(backup.NotSetUp, "isn't set up yet"):
+            back_up(at(1, 10))
+        self.assertFalse(self.storage.exists())
+        self.assertFalse((self.data / "backup").exists())
+        self.assertIsNone(last_good())
+        out = StringIO()
+        call_command("backup", stdout=out)  # no error
+        self.assertIn("isn't set up yet", out.getvalue())
+        self.assertNotIn("Backed up", out.getvalue())
+        set_up_site()
+        back_up(at(1, 11))
+        self.assertEqual(last_good(), at(1, 11))
+
+    def test_a_rebuilt_server_adds_nothing_to_what_is_stored(self):
+        # What the server before it stored, from a site that was set up.
+        with mock.patch.object(backup.policies, "setup_is_finished", return_value=True):
+            back_up(at(1, 10))
+        stored = {path: path.read_bytes() for path in self.stored_files()}
+        # The new one: a data folder with nothing in it, and a database nobody has set up.
+        fresh = self.folder / "rebuilt"
+        fresh.mkdir(mode=0o700)
+        with override_settings(DATA_DIR=fresh):
+            with mock.patch.object(backup.subprocess, "run", side_effect=AssertionError("ran")):
+                with self.assertRaises(backup.NotSetUp):
+                    back_up(at(2, 10))
+                call_command("backup", stdout=StringIO())
+            self.assertIsNone(last_good())
+        self.assertEqual({path: path.read_bytes() for path in self.stored_files()}, stored)
+        self.assertEqual([snapshot.made_at for snapshot in newest_copies()], [at(1, 10)])
+
+
 class CommandTests(BackupTestCase):
     def run_command(self, *arguments):
         out = StringIO()
@@ -553,6 +591,15 @@ class CommandTests(BackupTestCase):
         said = self.run_command("--last")
         self.assertIn(f"{made:%Y-%m-%d %H:%M} UTC", said)
         self.assertIn("ago", said)
+
+    def test_a_saved_time_in_the_future_is_said_to_be(self):
+        # As when the clock was wrong while a backup was made.
+        (self.data / "backup").mkdir()
+        (self.data / "backup" / "last-good").write_text("2999-01-01T12:00:00+00:00")
+        said = self.run_command("--last")
+        self.assertIn("2999-01-01 12:00 UTC", said)
+        self.assertIn("in the future", said)
+        self.assertNotIn("ago", said)
 
     def test_a_failure_says_why(self):
         os.environ["BUNNY_BACKUPS"] = "daily"

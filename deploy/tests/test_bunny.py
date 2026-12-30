@@ -1309,6 +1309,21 @@ class BackupTests(BunnyTestCase):
         self.assertNotIn("WARNING", done.output)
         self.assertFalse(self.storage.exists())
 
+    def test_a_site_nobody_has_set_up_is_not_backed_up_and_raises_no_alarm(self):
+        manage(
+            self.data, "shell", "-v", "0", "--no-imports", "-c",
+            "from django.db import connection\n"
+            "connection.cursor().execute('DELETE FROM first_run_setupstate')",
+        )
+        for command in ("main backup", 'main update "$NEW"'):
+            with self.subTest(command):
+                done = self.bunny(command)
+                self.assertEqual(done.returncode, 0, done.output)
+                self.assertIn("isn't set up yet", done.output)
+                self.assertNotIn("Backed up", done.output)
+                self.assertNotIn("WARNING", done.output)
+                self.assertFalse(self.storage.exists())
+
     def test_status_says_when_the_last_good_backup_was(self):
         done = self.bunny("main status")
         self.assertEqual(done.returncode, 0, done.output)
@@ -1336,11 +1351,19 @@ class BackupUnitTests(SimpleTestCase):
             self.assertIn(line, timer)
         service = self.unit("bunnyarchives-backup.service")
         self.assertIn("ExecStart=/usr/local/sbin/bunny backup", service)
-        self.assertIn("Requires=bunnyarchives-keys.service", service)
         self.assertTrue([line for line in service if line.startswith("TimeoutStartSec=")])
-        # A backup must never start the site, or keep it from stopping.
-        pulls_in = [line for line in service if line.startswith(("Requires=", "Wants="))]
-        self.assertFalse([line for line in pulls_in if "bunnyarchives.service" in line])
+        # A backup must never start the site, or keep it from stopping. Nor the keys: had it
+        # fetched them after they couldn't be had, "bunny retry-keys" would find nothing wrong
+        # and leave the site stopped.
+        pulls = ("Requires=", "Wants=", "Requisite=", "BindsTo=", "Upholds=")
+        pulls_in = [line for line in service if line.startswith(pulls)]
+        self.assertFalse([line for line in pulls_in if "bunnyarchives" in line])
+        # It waits for a fetch of them that is under way, and is passed over if there are none.
+        (after,) = [line for line in service if line.startswith("After=")]
+        self.assertIn("bunnyarchives-keys.service", after.split("=")[1].split())
+        script = (settings.BASE_DIR / "deploy" / "bunny").read_text()
+        (keys,) = re.findall(r"^KEYS=(\S+)$", script, re.MULTILINE)
+        self.assertIn(f"ConditionPathExists={keys}", service)
 
 
 # What install.sh does that needs a real server.
