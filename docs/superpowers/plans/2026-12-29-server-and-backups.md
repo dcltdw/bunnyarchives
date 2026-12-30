@@ -580,8 +580,11 @@ def test_a_practice_server_never_sends(self): ...
   > **Changed on 2026-12-30, by the owner's decision. An entry is added, never overwritten.** The
   > removals bucket's policy (`deploy/aws/storage.yaml`) refuses any write without the header
   > `If-None-Match: *`, so the sender must send it, with boto3's `IfNoneMatch="*"`. AWS answers
-  > `412 Precondition Failed` when the name is taken: treat that as sent, since a resend is no
-  > longer a silent overwrite. A `409 Conflict` is not sent: leave the row for the next run.
+  > `412 Precondition Failed` when the name is taken, as a resend no longer silently overwrites:
+  > read that entry back, and count it sent only if it matches what was to be sent. If it doesn't,
+  > leave the row waiting and alert. So `Removal.id` must be a UUID, never a number that a restored
+  > or rebuilt database could hand out again. A `409 Conflict` is not sent either: leave the row
+  > for the next run.
 - [ ] **Step 3:** Run the tests. Expected: PASS. On the real server, take away a tag, and find its entry in
   Oregon within a few seconds.
 

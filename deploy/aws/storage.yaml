@@ -122,9 +122,10 @@ Resources:
             Condition:
               Bool:
                 aws:SecureTransport: "false"
-          # An entry can be added, never overwritten, by anybody: AWS takes a write only with the
-          # header "If-None-Match: *", which makes it fail if the name is taken. So a server that
-          # has been broken into can't rewrite what was removed, and a restore can't be misled.
+          # An entry is added, never written over: AWS takes a write only with the header
+          # "If-None-Match: *", which makes it fail if the name is taken. So a server that has
+          # been broken into can't rewrite or remove the entries that are there. It can still
+          # add false ones, under new names.
           - Sid: AddButNeverOverwrite
             Effect: Deny
             Principal: "*"

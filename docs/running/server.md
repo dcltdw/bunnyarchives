@@ -293,8 +293,9 @@ Then do the same at Pair Domains, if it has no second step yet:
 2. Choose **Account Settings** from the drop-down menu, then **2FA settings**, then **Turn on
    2FA**.
 3. Scan the QR code with an authenticator app.
-4. Save the recovery information in the shared password manager. Without it, only Pair can turn
-   the second step off again, after checking who you are.
+4. Save the recovery information in the shared password manager. If you ever can't sign in,
+   having lost the phone, and don't have it either, only Pair can turn the second step off, after
+   checking who you are.
 5. Type the code from the app, and press **Complete 2FA Setup**.
 
 ### 2. Give each of you your own sign-in
@@ -422,10 +423,11 @@ The first prints a `StackId`, the second waits and prints nothing, and the last 
 refuse an update that would replace or remove a bucket.
 
 The other bucket holds the list of what was removed from the site, which a restore goes through
-so that nothing removed comes back. **An entry can be added to it, but not replaced**, by anybody,
-you included, unless the bucket's policy is changed: AWS turns down any write that could replace
-one. Nothing on the server can delete one either. A volunteer's sign-in still can, and could then
-add another in its place, so never delete anything in that bucket.
+so that nothing removed comes back. **An entry can be added to it, but not written over**: AWS
+turns down any write that could do that, unless the bucket's policy is changed. Nothing on the
+server can delete an entry either, though a server that has been broken into could add false ones
+under new names. A volunteer's sign-in can delete an entry, and could then add another in its
+place, so never delete anything in that bucket.
 
 **If it doesn't**, search for **CloudFormation** in **Oregon**, open `bunnyarchives-storage` and
 its **Events**: the first line that says *CREATE_FAILED* says why, such as a bucket name that is
@@ -455,6 +457,11 @@ aws ec2 describe-images --region us-east-2 --image-ids <AMI> \
 ```
 
 It should print `/dev/sda1`. If it prints anything else, stop and ask whoever writes the program.
+
+**Choose the web address now**, as it can't be changed once the server is made. We recommend a
+name under your domain that nothing uses yet, such as `larp.example.org`, over the bare
+`example.org`: the bare domain's A record may carry a website, and email too if the domain's mail
+record points at it.
 
 Then make the server:
 
@@ -492,35 +499,65 @@ gives every account (the *default VPC*), so it fails if someone deleted that.
 
 ### 7. Point the address at the server
 
-The web address is managed at Pair Domains. You tell it that the address leads to the four
-numbers from step 6.
+You add one record, which leads the web address to the four numbers from step 6. The web address
+is managed at Pair Domains.
 
-> **Read this before you click anything.** If *Custom DNS* is off for the domain, turning it on
-> changes its name servers at once, and **all its current DNS settings for web and email are
-> overwritten**. A website or email that uses the domain stops until its records have been made
-> again. So if anything uses the domain already, write down every record it has first, to make
-> them again afterwards, or ask whoever writes the program before going on. If Custom DNS is
-> already on, **Edit DNS** overwrites nothing.
+> **Don't click *Use Our DNS* yet.** It changes the domain's name servers at once, and **all the
+> current DNS settings for its web and email are overwritten**. A website or email on the domain
+> stops working until its records have been made again.
 
-1. Sign in at <https://www.pairdomains.com/login.html> and click the domain.
-2. If Custom DNS is off: in the **DNS** section, click **Use Our DNS**, tick **I have read and
-   agree to the Domain Name Registration Agreement**, and click **Turn On**. If it is already on:
-   click **Edit DNS**.
-3. On the Custom DNS page, open the **Current Settings** tab. Its table has a line for each
-   record, with its **Type**, **Host** and **Data**, and **Edit** and **Delete** under **Change
-   Record**.
-4. Work out your **host name**. For the bare domain, such as `example.org`, it is `@` (or left
-   blank). For a name under it, it is only the first part: for `larp.example.org`, `larp`.
-5. Look for anything already using that host name: a record of type **A**, **AAAA** or **CNAME**
-   in **Current Settings**, or an entry for it on the **Forwarding** tab. Write it down, then
-   delete it. If it can't be changed because a service needs it, ask whoever writes the program.
-6. Under **DNS Settings**, set **Time to Live** to `300` (seconds, which is 5 minutes). If it
-   won't take 300, use the smallest number it does take. This changes it for every record on the
-   domain.
-7. Open the **Add New Record** tab and make a record of type **A**: your host name, and in the
-   box for the address, the four numbers from step 6. Click **Add Record**.
+The record, wherever it is made:
 
-You should see the new line in **Current Settings**. Add no *AAAA* record.
+- Type: **A**
+- Name, or host: your **host name**. For the bare domain, such as `example.org`, it is `@` (or
+  left blank). For a name under it, it is everything before the domain: `larp` for
+  `larp.example.org`.
+- Value, or address: the four numbers from step 6
+- TTL: **300** seconds (5 minutes)
+
+Add no *AAAA* record. If something is already at your host name (a record of type A, AAAA or
+CNAME, or forwarding), **stop and ask** whoever writes the program, unless you know that nothing
+uses it.
+
+**First look, and change nothing.** Sign in at <https://www.pairdomains.com/login.html>, click
+the domain, and look at its **DNS** section. **Edit DNS** there means that *Custom DNS* is on.
+**Use Our DNS** means that it is off. Then follow the one of these three cases that is yours.
+
+**It is off, and the domain has a website or email** (if you aren't sure, take it that it has).
+**Stop. Don't click *Use Our DNS*.** Its records are kept by the company that runs the name servers
+shown for the domain: add the one record above there, or ask whoever writes the program. You have
+then finished this step.
+
+**It is off, and nothing uses the domain.**
+
+1. Write down the name servers shown for the domain now.
+2. Click **Use Our DNS**, tick **I have read and agree to the Domain Name Registration
+   Agreement**, and click **Turn On**.
+3. Go on to *Add the record*, below.
+
+To undo it: click **Edit DNS**, then **Turn Off Custom DNS**, and confirm. Put the old name
+servers back, and click **Change NS**.
+
+**It is on.**
+
+1. Click **Edit DNS**.
+2. Before you change anything, click **Download DNS Zone**, in the **DNS Settings** section, and
+   keep the file: it is the record of what was there.
+3. Go on to *Add the record*.
+
+**Add the record**, on the Custom DNS page (**Edit DNS**):
+
+1. Open the **Current Settings** tab. Look for a record with your host name, of type **A**,
+   **AAAA** or **CNAME**, and on the **Forwarding** tab for an entry for that name. If there is
+   one, stop and ask, unless you know that nothing uses it. If nothing does, write it down, then
+   delete it. **Delete only website forwarding, never email forwarding.** If a record can't be
+   changed because a service needs it, ask.
+2. Under **DNS Settings**, set **Time to Live** to `300`. If it won't take 300, use the smallest
+   number it does take. This is the domain's default, so it may change the other records too.
+3. Open the **Add New Record** tab and make the record: type **A**, your host name, and the four
+   numbers in the box for the address. Click **Add Record**.
+
+You should see the new line in **Current Settings**.
 
 ### 8. Check the server
 
@@ -538,8 +575,12 @@ some lines about the first start finishing. `status` should say *active*, *activ
 yes*, and `df` should show a disk of about 58G. Open `https://<ADDRESS>/` in your browser: you
 should see a page headed *Not open yet*.
 
-**If the browser warns about the certificate** and the DNS record has been there for a while:
-`sudo systemctl restart caddy`, and try again after a minute.
+**If the address doesn't lead anywhere yet**, and you turned *Custom DNS* on or put other name
+servers in place: a change of name servers can take much longer than ten minutes to spread,
+sometimes many hours. Wait, and try again.
+
+**If the browser warns about the certificate** and the address has been leading to the server for
+a while: `sudo systemctl restart caddy`, and try again after a minute.
 
 **If the log ends with an error**, run the install again. It carries on from where it stopped:
 
