@@ -146,6 +146,27 @@ class ConnectionTests(DatabaseFileTestCase):
             with self.subTest(pragma):
                 self.assertEqual(self.one(f"PRAGMA {pragma}"), (expected,))
 
+    def test_a_database_that_stays_out_of_wal_mode_is_refused(self):
+        # SQLite answers with the mode it is still in, rather than failing.
+        real = connector.Connection.execute
+
+        def execute(opened, sql, *args):
+            if sql == "PRAGMA journal_mode = WAL":
+                sql = "SELECT 'delete'"
+            return real(opened, sql, *args)
+
+        with mock.patch.object(connector.Connection, "execute", execute):
+            with self.assertRaisesMessage(OperationalError, "WAL"):
+                self.db.ensure_connection()
+        self.assertIsNone(self.db.connection)
+
+    def test_a_database_in_memory_needs_no_wal(self):
+        memory = self.wrapper(":memory:", "memory")
+        self.addCleanup(memory.close)
+        with memory.cursor() as cursor:
+            cursor.execute("PRAGMA journal_mode")
+            self.assertEqual(cursor.fetchone(), ("memory",))
+
     def test_limits_match_the_ones_sqlcipher_was_built_with(self):
         self.db.ensure_connection()
         built = dict(
@@ -291,6 +312,8 @@ class MustExistTests(DatabaseFileTestCase):
 
 
 class NewDatabaseTests(DatabaseFileTestCase):
+    SECONDS_ALLOWED = 120  # it takes a few
+
     def test_several_processes_can_open_a_new_database_at_once(self):
         openers = [
             subprocess.Popen(
@@ -307,6 +330,12 @@ class NewDatabaseTests(DatabaseFileTestCase):
         for opener in openers:
             self.addCleanup(opener.communicate, timeout=120)
             self.addCleanup(opener.kill)
+        # Reading from a stuck one would wait for ever. Stopped, it answers with nothing.
+        watchdog = threading.Timer(
+            self.SECONDS_ALLOWED, lambda: [opener.kill() for opener in openers]
+        )
+        watchdog.start()
+        self.addCleanup(watchdog.cancel)
         for opener in openers:
             self.assertEqual(opener.stdout.readline(), "ready\n")
         for round_ in range(10):

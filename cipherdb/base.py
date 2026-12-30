@@ -124,8 +124,14 @@ def _use_wal(connection):
     give_up = time.monotonic() + LOCK_WAIT_SECONDS
     while True:
         try:
-            if connection.execute("PRAGMA journal_mode").fetchone() != ("wal",):
-                connection.execute("PRAGMA journal_mode = WAL").fetchone()
+            if connection.execute("PRAGMA journal_mode").fetchone() == ("wal",):
+                return
+            # Where it can't change, SQLite doesn't fail: it answers with the old mode.
+            (mode,) = connection.execute("PRAGMA journal_mode = WAL").fetchone()
+            if mode != "wal":
+                raise Database.OperationalError(
+                    f"Can't put the database in WAL mode: it stays in {mode!r} mode."
+                )
             return
         except Database.OperationalError as error:
             if "locked" not in str(error) or time.monotonic() >= give_up:
@@ -170,7 +176,8 @@ class DatabaseWrapper(base.DatabaseWrapper):
             register_functions(connection)
             connection.execute("PRAGMA foreign_keys = ON")
             connection.execute("PRAGMA legacy_alter_table = OFF")
-            _use_wal(connection)
+            if not self.is_in_memory_db():  # which has no WAL
+                _use_wal(connection)
             # SQLCipher doesn't encrypt temporary files, so there must be none.
             connection.execute("PRAGMA temp_store = MEMORY")
             for command in self.init_commands:

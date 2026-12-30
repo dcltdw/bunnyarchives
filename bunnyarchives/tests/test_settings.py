@@ -148,6 +148,26 @@ class SettingsTests(SimpleTestCase):
             self.assertIn("BUNNY_DATA_DIR", done.stderr)
             self.assertFalse(data.exists())
 
+    def test_the_tests_run_where_databases_must_exist(self):
+        # As in a shell on the server, or one that has the server's settings. The tests make
+        # databases of their own, here and in other processes.
+        done = subprocess.run(
+            [
+                sys.executable,
+                "manage.py",
+                "test",
+                "operations",
+                "cipherdb.tests.test_base.NewDatabaseTests"
+                ".test_several_processes_can_open_a_new_database_at_once",
+            ],
+            cwd=settings.BASE_DIR,
+            env={**os.environ, "BUNNY_DATABASE_MUST_EXIST": "1"},
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+
     def test_loading_the_settings_does_not_read_the_key_file(self):
         self.output("", BUNNY_KEYS_FILE="/nowhere/keys.json")
         self.output("", BUNNY_KEYS_FILE=None)

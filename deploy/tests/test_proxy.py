@@ -9,6 +9,7 @@ The test database is not used: the servers run in their own processes, on a data
 own in the same temporary folder.
 """
 
+import errno
 import http.client
 import json
 import os
@@ -24,6 +25,7 @@ import time
 import unittest
 from http.cookies import SimpleCookie
 from pathlib import Path
+from unittest import mock
 from urllib.parse import urlencode
 
 from django.conf import settings
@@ -89,6 +91,11 @@ def clean_environment(**values):
 
 def free_ports(count):
     """Ports that nothing is using just now, on 127.0.0.1 or on ::1."""
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as probe:
+            probe.bind(("::1", 0))
+    except OSError as error:
+        raise RuntimeError("This computer has no ::1, which these tests need.") from error
     held, ports = [], []
     try:
         while len(ports) < count:
@@ -574,6 +581,23 @@ def pinned():
     )
     found = dict(entry.split("=", 1) for entry in done.stdout.split("\0") if entry)
     return {name: value for name, value in found.items() if name.endswith(("_VERSION", "_SHA256"))}
+
+
+class FreePortTests(SimpleTestCase):
+    def test_a_computer_with_no_ipv6_of_its_own_is_said_to_have_none(self):
+        real, asked = socket.socket.bind, []
+
+        def bind(sock, address):
+            if sock.family != socket.AF_INET6:
+                return real(sock, address)
+            asked.append(address)
+            # Or it goes on until the computer has no ports left.
+            assert len(asked) < 50, "it kept trying"
+            raise OSError(errno.EADDRNOTAVAIL, "Can't assign requested address")
+
+        with mock.patch.object(socket.socket, "bind", bind):
+            with self.assertRaisesMessage(RuntimeError, "no ::1"):
+                free_ports(3)
 
 
 class VersionsTests(SimpleTestCase):
