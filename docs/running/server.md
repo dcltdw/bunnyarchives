@@ -259,7 +259,8 @@ region only. Ask whoever writes the program before going on.
 ### First: make an AWS account for this site
 
 Give the site an AWS account of its own, apart from anything else you run on AWS. If it has been
-made already, go on to the next part. A new one can take a day before it works, so do this early.
+made already, go on to the last paragraph of this part, which notes its number. A new one can take
+a day before it works, so do this early.
 
 You need an email address that no other AWS account uses, and that you'll keep, as it signs in to
 the account and gets it back if the password is lost; a payment card; and a phone that takes text
@@ -417,7 +418,7 @@ are never shown on the way.
    ```
 
    It should print the account ID you noted, the same 12 digits. **If it prints another, stop**:
-   you are in another AWS account. Sign out, and sign in to the site's.
+   you are in another AWS account. Sign out, sign in to the site's, then start again from 2.
 5. Make the keys:
 
    ```sh
