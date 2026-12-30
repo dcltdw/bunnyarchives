@@ -13,6 +13,11 @@
 	# Not HTTP/3, which would need another port opened.
 	servers {
 		protocols h1 h2
+		# How long a visitor has to send what they are sending: enough for a 2 MB form
+		# from a slow phone. Without it, one that never ends is never given up on.
+		timeouts {
+			read_body 2m
+		}
 	}
 }
 
@@ -26,6 +31,10 @@
 	}
 
 	reverse_proxy 127.0.0.1:{$BUNNY_PORT:8000} {
+		# Caddy collects a whole form before it tells uvicorn. uvicorn takes 200 requests
+		# at once (serve.sh), so forms still on their way must not count among them, or one
+		# computer sending slowly would shut everyone else out.
+		request_buffers 2MB
 		transport http {
 			# Less than the 5 seconds uvicorn keeps one, so that a form is never sent down
 			# a connection that uvicorn is just closing.

@@ -13,6 +13,7 @@ import http.client
 import json
 import os
 import re
+import resource
 import shutil
 import socket
 import ssl
@@ -105,6 +106,25 @@ def free_ports(count):
     finally:
         for each in held:
             each.close()
+
+
+def allow_open_files(test, wanted):
+    """Let this process hold `wanted` files open while `test` runs. A Mac allows 256."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if soft != resource.RLIM_INFINITY and soft < wanted:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (wanted, hard))
+        test.addCleanup(resource.setrlimit, resource.RLIMIT_NOFILE, (soft, hard))
+
+
+def interim_answer(sock):
+    """What the server says before it has been sent the body."""
+    answer = b""
+    while b"\r\n\r\n" not in answer:
+        more = sock.recv(1)
+        if not more:
+            break
+        answer += more
+    return answer
 
 
 class Response:
@@ -447,6 +467,30 @@ class ProxyTests(SimpleTestCase):
         self.assertNotIn("size=too-big", added)
         self.assertNotIn("size=unannounced", added)
 
+    def test_unfinished_forms_do_not_shut_others_out(self):
+        # uvicorn takes 200 at once (serve.sh). A form still on its way must not be one of
+        # them, or one computer sending forms slowly shuts everyone else out.
+        allow_open_files(self, 1024)
+        held = []
+        self.addCleanup(lambda: [connection.close() for connection in held])
+        for number in range(210):
+            connection = self.browser().connection()
+            held.append(connection)
+            connection.putrequest("POST", "/sign-in/?size=unfinished")
+            connection.putheader("Content-Type", "application/x-www-form-urlencoded")
+            connection.putheader("Content-Length", "1000")
+            connection.putheader("Expect", "100-continue")
+            connection.endheaders()
+            # Caddy says this once it starts to read the form.
+            answer = interim_answer(connection.sock)
+            self.assertEqual(answer.split(b"\r\n")[0], b"HTTP/1.1 100 Continue", f"form {number}")
+            connection.send(b"a")
+        self.assertEqual(self.browser().request("GET", "/up/").status, 200)
+        # And each is still there to be finished.
+        for connection in held:
+            connection.send(b"a" * 999)
+            self.assertEqual(connection.getresponse().status, 403)  # it has no CSRF token
+
     def test_neither_log_holds_a_password_or_a_sign_in(self):
         browser = self.browser()
         browser.sign_in(LOGGED, WRONG)
@@ -498,6 +542,9 @@ class CaddyfileTests(SimpleTestCase):
         text = json.dumps(config)
         self.assertIn('"host": ["larp.example.org"]', text)
         self.assertIn('"max_size": 2000000', text)
+        # A whole form is collected before uvicorn hears of it, and it has 2 minutes to come.
+        self.assertIn('"request_buffers": 2000000', text)
+        self.assertEqual(server["read_timeout"], 120 * 10**9)
         self.assertIn('"dial": "127.0.0.1:8000"', text)
         self.assertNotIn('"internal"', text)  # a certificate every browser accepts
         self.assertIs(config["apps"]["pki"]["certificate_authorities"]["local"]["install_trust"], False)
