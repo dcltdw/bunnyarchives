@@ -252,6 +252,29 @@ class MustExistTests(DatabaseFileTestCase):
                 self.open_existing(self.path)
         self.assertFalse(self.path.exists())
 
+    def refused_as_not_allowed(self, closed):
+        """With no permission for `closed`, a good database is there but can't be reached."""
+        if os.geteuid() == 0:
+            self.skipTest("root may read anything")
+        self.create_table()
+        self.db.close()
+        mode = stat.S_IMODE(closed.stat().st_mode)
+        closed.chmod(0)
+        self.addCleanup(closed.chmod, mode)  # or the folder couldn't be cleared away
+        with self.assertRaisesMessage(OperationalError, "isn't allowed") as refused:
+            self.open_existing(self.path)
+        # Nothing that would have someone put an old backup over it. The temporary folder's
+        # name is random, so it is left out of the search.
+        said = str(refused.exception).replace(str(self.folder), "").lower()
+        for words in ("no database", "restore", "backup", "lost"):
+            self.assertNotIn(words, said)
+
+    def test_a_folder_this_user_cannot_read_is_not_a_missing_database(self):
+        self.refused_as_not_allowed(self.path.parent)
+
+    def test_a_file_this_user_cannot_read_is_not_a_missing_database(self):
+        self.refused_as_not_allowed(self.path)
+
     def test_one_that_is_there_opens(self):
         # In a folder whose name means something in an address, as the path is given as one.
         path = self.folder / "data ?#%20&" / "bunny.sqlite3"

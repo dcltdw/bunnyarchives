@@ -12,6 +12,7 @@ import datetime
 import decimal
 import os
 import sqlite3
+import stat
 import time
 from collections.abc import Mapping
 from itertools import chain
@@ -83,17 +84,34 @@ def _make_if_missing(path):
         pass
 
 
+def _not_allowed(path):
+    return Database.OperationalError(
+        f"Can't open the database {path}: this user isn't allowed to look in its folder, or "
+        "to read and write the file. Run this as the user that the site runs as."
+    )
+
+
 def _without_making(path):
     """The address that has SQLite open the database at `path`, and never make one.
 
-    An empty file counts as no database: SQLite would take it for a new one.
+    An empty file counts as no database: SQLite would take it for a new one. One that this
+    user may not reach is not missing, and must not be taken for it: whoever was told it was
+    might put a backup over it.
     """
-    if not path.is_file() or not path.stat().st_size:
+    try:
+        found = path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        found = None
+    except PermissionError:
+        raise _not_allowed(path) from None
+    if found is None or not stat.S_ISREG(found.st_mode) or not found.st_size:
         raise Database.OperationalError(
             f"There is no database at {path}, and BUNNY_DATABASE_MUST_EXIST is on, so none "
             "was made. Check that BUNNY_DATA_DIR names the folder the database is in. If the "
             "database is lost, restore it from a backup."
         )
+    if not os.access(path, os.R_OK | os.W_OK):
+        raise _not_allowed(path)
     return f"{path.absolute().as_uri()}?mode=rw"  # Django has asked for addresses
 
 
