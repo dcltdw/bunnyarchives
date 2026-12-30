@@ -1,0 +1,10 @@
+# Puts the key file in /run, which is in memory, so no key is kept on the server's disk.
+[Unit]
+Description=bunnyarchives: put the keys in memory
+# It runs at every start of what needs it, however often that is.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/bunny keys

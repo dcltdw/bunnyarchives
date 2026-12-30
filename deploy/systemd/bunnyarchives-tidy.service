@@ -1,0 +1,8 @@
+[Unit]
+Description=bunnyarchives daily tidy
+Requires=bunnyarchives-keys.service
+After=bunnyarchives-keys.service bunnyarchives.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/bunny tidy

@@ -1,0 +1,748 @@
+#!/usr/bin/env bash
+# bunny looks after bunnyarchives on its server. Run it with sudo:
+#
+#   sudo bunny update <commit>      install that version from main, and go back if it fails
+#   sudo bunny manage <command>...  run one of the site's own commands (manage.py)
+#   sudo bunny status               say what is running
+#   sudo bunny recover              undo an update that was cut off
+#
+# The units also run "bunny keys", "bunny recover --before-start", "bunny may-serve" and
+# "bunny tidy", and an update runs "bunny settle".
+#
+# An update that fails puts the old version and the data back itself. One that is cut off, by a
+# power cut or by being killed, can't. So before it changes the database it writes a note
+# saying what to go back to, and removes it once the new version answers. While the note is
+# there the web server can't start, so nobody can write anything that going back would lose.
+# The site can't start either, except when the running update starts it: whatever starts it,
+# the update is undone first. Every bunny command does the same.
+# deploy/install.sh sources this file for its functions, and so do the tests, which stand in
+# for the parts that need a real server.
+#
+# What is where:
+#   /opt/bunnyarchives/releases/<commit>   each version, with its packages
+#   /opt/bunnyarchives/current             a link to the version in use
+#   /var/lib/bunnyarchives                 the data: the only folder the site can write in
+#   /var/lib/bunnyarchives-update          the log of the last update, root's only
+#   /etc/bunnyarchives/site.env            the settings. No secrets.
+set -euo pipefail
+# So that a failure inside $(...) is one too. An old Mac's bash has no such option.
+shopt -s inherit_errexit 2>/dev/null || true
+
+OPT=/opt/bunnyarchives
+DATA=/var/lib/bunnyarchives
+STATE=/var/lib/bunnyarchives-update
+RUN=/run/bunnyarchives-update # in memory, so a restart of the machine empties it
+SITE_ENV=/etc/bunnyarchives/site.env
+KEYS=/run/bunnyarchives-keys/keys.json
+UNITS_DIR=/etc/systemd/system
+BIN=/usr/local/bin
+SBIN=/usr/local/sbin
+DEFAULT_REPOSITORY=https://github.com/dcltdw/bunnyarchives.git
+HEALTH_SECONDS=30 # how long a version has to answer
+START_SECONDS=600 # how long a start waits for a running update to say it may go on
+LOCK_SECONDS=120  # how long to wait for another bunny command to finish
+TIDY_SECONDS=900  # how long the daily tidy waits for an update to finish
+
+# ------------------------------------------------------------------- saying
+
+# Writing must never stop anything: whoever was reading may be gone.
+say() {
+    env printf '%s\n' "$*" 2>/dev/null || true
+    logger -t bunny -- "$*" 2>/dev/null || true
+}
+die() {
+    say "$*"
+    exit 1
+}
+
+# ------------------------------------------------------------------- where things are
+
+database() { echo "$DATA/bunnyarchives.sqlite3"; }
+release_dir() { echo "$OPT/releases/$1"; }
+release_python() { echo "$1/.venv/bin/python"; }
+current_commit() {
+    local link
+    link=$(readlink "$OPT/current") || return 1
+    basename "$link"
+}
+
+# The value of a setting in site.env, or nothing.
+setting() {
+    local line value=
+    [[ -f $SITE_ENV ]] || return 0
+    while IFS= read -r line || [[ -n $line ]]; do
+        if [[ $line == "$1="* ]]; then value=${line#*=}; fi
+    done <"$SITE_ENV"
+    value=${value#\"}
+    printf '%s' "${value%\"}"
+}
+
+# ------------------------------------------------------------------- locks
+# An update holds both, alone. Whatever else reads or writes the data shares the second.
+
+take_update_lock() {
+    install -d -m 700 "$RUN"
+    exec 8>>"$RUN/update.lock"
+    flock -n 8 || return 1
+    rm -f -- "$RUN/may-start" # left by an update that was killed
+}
+take_data_lock() { # -x (alone) or -s (shared), and how long to wait
+    install -d -m 700 "$RUN"
+    exec 9>>"$RUN/data.lock"
+    flock "$1" -w "$2" 9
+}
+release_locks() {
+    exec 8>&-
+    exec 9>&-
+}
+
+# ------------------------------------------------------------------- running the program
+
+to_bunny() { exec setpriv --reuid=bunny --regid=bunny --init-groups -- "$@"; }
+
+# Runs "$@" as the user bunny, with the settings, and nothing else of root's. Replaces this
+# shell, so call it in brackets.
+be_bunny() {
+    local line value vars=()
+    while IFS= read -r line || [[ -n $line ]]; do
+        if [[ $line =~ ^[A-Z_][A-Z0-9_]*= ]]; then
+            value=${line#*=}
+            value=${value#\"}
+            vars+=("${line%%=*}=${value%\"}")
+        fi
+    done <"$SITE_ENV"
+    umask 077
+    to_bunny env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$DATA" LANG=C.UTF-8 \
+        TERM="${TERM:-dumb}" ${vars[@]+"${vars[@]}"} BUNNY_KEYS_FILE="$KEYS" "$@"
+}
+# The same, and comes back. The locks are closed first, with "exec": a shell that only
+# redirects keeps a spare copy of what it closed while it waits. So a program left running by a
+# bunny that was killed doesn't hold them.
+as_bunny() {
+    (
+        exec 8>&- 9>&-
+        be_bunny "$@"
+    )
+}
+
+# manage.py of the version in folder $1. The locks are closed here too, as above, since this
+# shell waits as well.
+manage_in() {
+    local release=$1
+    shift
+    (
+        exec 8>&- 9>&-
+        cd "$release" && as_bunny "$(release_python "$release")" manage.py "$@"
+    )
+}
+
+# ------------------------------------------------------------------- files
+
+# Puts file or link $1 under the name $2 in one step, so that it is there after a power cut.
+put_in_place() {
+    python3 -I - "$1" "$2" <<'EOF'
+import os, sys
+
+def sync(path):
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+source, target = sys.argv[1], sys.argv[2]
+if not os.path.islink(source):
+    sync(source)
+os.replace(source, target)
+sync(os.path.dirname(os.path.abspath(target)))
+EOF
+}
+
+link_current() {
+    ln -sfn "releases/$1" "$OPT/current.new" && put_in_place "$OPT/current.new" "$OPT/current"
+}
+
+# Copies the units of the version in folder $1 to systemd's folder, if they differ. An update
+# does this while the bunny before it is still installed: a unit must not ask it for anything
+# the one before couldn't do.
+install_units() {
+    local file target changed=
+    for file in "$1"/deploy/systemd/*; do
+        [[ -f $file ]] || return 1 # a version without units is no version
+        target=$UNITS_DIR/$(basename "$file")
+        if ! cmp -s "$file" "$target"; then
+            install -m 644 "$file" "$target.new" && put_in_place "$target.new" "$target" ||
+                return 1
+            changed=1
+        fi
+    done
+    [[ -z $changed ]] || systemctl daemon-reload
+}
+
+# Keeps the copy just made and the two newest before it. Run as bunny, whose folder it is.
+prune_copies() {
+    as_bunny python3 -I -c '
+import shutil, sys
+from pathlib import Path
+
+folder, keep = Path(sys.argv[1]), Path(sys.argv[2])
+others = [path for path in folder.glob("*.sqlite3") if path != keep]
+others.sort(key=lambda path: (path.stat().st_mtime_ns, path.name), reverse=True)
+for path in others[2:]:
+    path.unlink()
+for left in folder.glob(".*.copying-*"):  # what a copy that was cut off left
+    shutil.rmtree(left, ignore_errors=True)
+' "$DATA/before-update" "$1"
+}
+
+# ------------------------------------------------------------------- the site
+
+start_site() {
+    systemctl start bunnyarchives-keys.service || return 1
+    systemctl reset-failed bunnyarchives-recover.service bunnyarchives.service caddy.service \
+        2>/dev/null || true
+    systemctl start bunnyarchives.service
+}
+stop_site() { systemctl stop caddy.service bunnyarchives.service; }
+
+# Whether the site itself says it is up. It is asked directly, not through the web server.
+site_answers() {
+    local body port
+    port=$(setting BUNNY_PORT)
+    body=$(curl --silent --fail --max-time 5 --header "Host: $(setting BUNNY_SITE_ADDRESS)" \
+        "http://127.0.0.1:${port:-8000}/up/" 2>/dev/null) || return 1
+    [[ $body == ok ]]
+}
+wait_for_site() {
+    local end=$((SECONDS + HEALTH_SECONDS))
+    until site_answers; do
+        ((SECONDS < end)) || return 1
+        sleep 0.5
+    done
+}
+
+# ------------------------------------------------------------------- fetching and installing
+
+# The SHA-256 of a download is pinned in versions.env. $1 is the file, $2 the name.
+pinned() {
+    local line value=
+    while IFS= read -r line || [[ -n $line ]]; do
+        if [[ $line == "$2="* ]]; then value=${line#*=}; fi
+    done <"$1"
+    [[ -n $value ]] || die "$1 doesn't say $2."
+    printf '%s' "$value"
+}
+
+download() { # address, SHA-256, file
+    local got
+    curl --fail --silent --show-error --location --proto '=https' --retry 3 --output "$3" "$1"
+    got=$(sha256sum "$3")
+    if [[ ${got%% *} != "$2" ]]; then
+        rm -f -- "$3"
+        die "The checksum of $1 is not the pinned one, so it was not installed."
+    fi
+}
+
+# Sets PYTHON to the Python that file $1 (a versions.env) pins, installing it if need be.
+install_python() {
+    local version build sum folder work
+    version=$(pinned "$1" PYTHON_VERSION)
+    build=$(pinned "$1" PYTHON_BUILD)
+    sum=$(pinned "$1" PYTHON_LINUX_ARM64_SHA256)
+    folder=$OPT/python/$version-$build-${sum:0:12}
+    PYTHON=$folder/bin/python3
+    [[ ! -e $folder/.complete ]] || return 0
+    mkdir -p "$OPT/python" "$OPT/downloads"
+    download "https://github.com/astral-sh/python-build-standalone/releases/download/$build/cpython-$version%2B$build-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz" \
+        "$sum" "$OPT/downloads/python.tar.gz"
+    work=$(mktemp -d "$OPT/python/new.XXXXXX")
+    tar --extract --gzip --file "$OPT/downloads/python.tar.gz" --directory "$work" \
+        --no-same-owner --no-same-permissions
+    rm -rf -- "$folder"
+    mv -- "$work/python" "$folder"
+    rmdir -- "$work"
+    rm -f -- "$OPT/downloads/python.tar.gz"
+    sync
+    : >"$folder/.complete"
+}
+
+# Installs the program $1 (caddy or restic) that file $2 (a versions.env) pins, unless it is
+# there already. CADDY_CHANGED is set if Caddy was replaced.
+install_program() {
+    local name=$1 versions=$2 version sum address stamp work
+    version=$(pinned "$versions" "${name^^}_VERSION")
+    sum=$(pinned "$versions" "${name^^}_LINUX_ARM64_SHA256")
+    stamp=$OPT/installed/$name
+    if [[ -x $BIN/$name && -f $stamp && $(<"$stamp") == "$sum" ]]; then return 0; fi
+    mkdir -p "$OPT/installed" "$OPT/downloads"
+    work=$(mktemp -d "$OPT/downloads/new.XXXXXX")
+    case $name in
+    caddy)
+        address=https://github.com/caddyserver/caddy/releases/download/v$version/caddy_${version}_linux_arm64.tar.gz
+        download "$address" "$sum" "$work/archive"
+        tar --extract --gzip --file "$work/archive" --directory "$work" --no-same-owner caddy
+        CADDY_CHANGED=1
+        ;;
+    restic)
+        address=https://github.com/restic/restic/releases/download/v$version/restic_${version}_linux_arm64.bz2
+        download "$address" "$sum" "$work/archive"
+        bzip2 --decompress --stdout "$work/archive" >"$work/restic"
+        ;;
+    esac
+    install -m 755 "$work/$name" "$BIN/$name.new"
+    put_in_place "$BIN/$name.new" "$BIN/$name"
+    rm -rf -- "$work"
+    echo "$sum" >"$stamp"
+}
+
+fetch_repository() {
+    local repository
+    repository=$(setting BUNNY_REPOSITORY)
+    [[ -d $OPT/repository.git ]] || git init --quiet --bare "$OPT/repository.git"
+    git --git-dir="$OPT/repository.git" fetch --quiet --prune --no-tags -- \
+        "${repository:-$DEFAULT_REPOSITORY}" '+refs/heads/*:refs/heads/*'
+}
+commit_exists() { git --git-dir="$OPT/repository.git" cat-file -e "$1^{commit}" 2>/dev/null; }
+on_main() { git --git-dir="$OPT/repository.git" merge-base --is-ancestor "$1" refs/heads/main; }
+
+# Puts commit $1 and its packages in a folder of its own, unless it is there already. Its own
+# versions.env says which Python, unless $2 names another: the first install uses the one
+# beside install.sh.
+prepare_release() {
+    local release
+    release=$(release_dir "$1")
+    [[ ! -e $release/.complete ]] || return 0
+    if [[ $(current_commit 2>/dev/null) == "$1" ]]; then
+        die "The folder of the version that is running is incomplete: $release"
+    fi
+    rm -rf -- "$release" # what an install that was cut off left
+    mkdir -p "$release"
+    git --git-dir="$OPT/repository.git" archive "$1" |
+        tar --extract --directory "$release" --no-same-owner --no-same-permissions
+    install_python "${2:-$release/deploy/versions.env}"
+    "$PYTHON" -I -m venv "$release/.venv"
+    (cd "$release" && "$release/.venv/bin/python" -I -m pip install --quiet \
+        --disable-pip-version-check --require-hashes --only-binary=:all: -r requirements.txt)
+    # bunny can't write there, so compile now what Python would compile as it starts.
+    "$release/.venv/bin/python" -I -m compileall -q -x '/\.venv/' "$release"
+    sync
+    : >"$release/.complete"
+}
+
+# What can be found wrong with version $1 while the old one goes on running.
+check_release() {
+    local release home tls
+    release=$(release_dir "$1")
+    manage_in "$release" check
+    tls=$(setting BUNNY_CADDY_TLS) # only the tests of the server set it
+    home=$(mktemp -d /tmp/bunny-caddy.XXXXXX)
+    chown caddy:caddy "$home"
+    setpriv --reuid=caddy --regid=caddy --init-groups -- env -i HOME="$home" \
+        XDG_DATA_HOME="$home" XDG_CONFIG_HOME="$home" \
+        BUNNY_SITE_ADDRESS="$(setting BUNNY_SITE_ADDRESS)" \
+        ${tls:+BUNNY_CADDY_TLS="$tls"} \
+        "$BIN/caddy" validate --config "$release/deploy/Caddyfile" --adapter caddyfile
+    rm -rf -- "$home"
+}
+
+# What the version that is running needs from the machine: run by an update, once the new
+# version is in use, from that version's own bunny, and by install.sh.
+settle() {
+    local release
+    release=$(release_dir "$(current_commit)")
+    # shellcheck disable=SC2034 # install.sh reads it
+    CADDY_CHANGED=
+    install_program caddy "$release/deploy/versions.env"
+    install_program restic "$release/deploy/versions.env"
+    install_units "$release"
+    if ! cmp -s "$release/deploy/bunny" "$SBIN/bunny"; then
+        bash -n "$release/deploy/bunny"
+        install -m 755 "$release/deploy/bunny" "$SBIN/bunny.new"
+        put_in_place "$SBIN/bunny.new" "$SBIN/bunny"
+    fi
+    systemctl enable --quiet bunnyarchives-keys.service bunnyarchives.service caddy.service \
+        bunnyarchives-tidy.timer
+}
+
+# ------------------------------------------------------------------- the note of an update
+
+marker() { echo "$STATE/update-in-progress"; }
+
+# Written whole, and on the disk, before the database is touched.
+write_marker() { # the old commit, the new one, the copy
+    local note
+    note=$(marker)
+    sync # the copy, and the folder it is in
+    printf 'old=%s\nnew=%s\ncopy=%s\n' "$1" "$2" "$3" >"$note.new"
+    put_in_place "$note.new" "$note"
+}
+
+# Sets OLD, NEW and COPY from the note. It is believed only if every part of it makes sense.
+read_marker() {
+    local line name
+    OLD='' NEW='' COPY=''
+    WHY="the note of the update, $(marker), can't be understood"
+    while IFS= read -r line || [[ -n $line ]]; do
+        case $line in
+        old=*) OLD=${line#old=} ;;
+        new=*) NEW=${line#new=} ;;
+        copy=*) COPY=${line#copy=} ;;
+        esac
+    done <"$(marker)" || return 1
+    [[ $OLD =~ ^[0-9a-f]{40}$ && $NEW =~ ^[0-9a-f]{40}$ ]] || return 1
+    name=${COPY#"$DATA/before-update/"}
+    [[ $COPY == "$DATA/before-update/$name" && $name == *.sqlite3 && $name != */* ]]
+}
+
+# ------------------------------------------------------------------- going back
+
+# Nothing of the site's may still be writing. A database change can outlive the update that
+# started it.
+end_bunny_processes() {
+    local tries=0
+    while pgrep -u bunny >/dev/null 2>&1; do
+        pkill -KILL -u bunny || true
+        ((++tries < 50)) || return 1
+        sleep 0.1
+    done
+}
+
+# Undoes the update the note describes. Both locks must be held, and the site stopped. Sets
+# WHY and leaves the note if it can't. It is safe to run again, wherever it was cut off.
+# It is called where the shell doesn't stop at a failure by itself: every step is checked.
+recover_now() {
+    read_marker || return 1
+    WHY="the old version, $(release_dir "$OLD"), is gone or incomplete"
+    [[ -e $(release_dir "$OLD")/.complete ]] || return 1
+    WHY="the copy made before it, $COPY, is gone"
+    [[ -f $COPY ]] || return 1
+    WHY="a program of the site's is still running"
+    end_bunny_processes || return 1
+    restore "$COPY" "$OLD" || return 1
+    sync
+    WHY="the note of the update couldn't be removed"
+    rm -f -- "$(marker)" "$RUN/may-start" || return 1
+    sync
+}
+
+stuck() {
+    say "An update was cut off, or failed, and could not be undone: $WHY."
+    say "The site is kept stopped, so that the old version never runs on the newer database."
+    say "Put that right, then run: sudo bunny recover"
+    say '("If an update was cut off" in docs/running/server.md says how.)'
+}
+
+# Undoes a cut-off update, if there is one, and starts the old version. Sets BUSY instead if an
+# update is running now.
+recover_if_cut_off() {
+    BUSY=''
+    [[ -e $(marker) ]] || return 0
+    if ! take_update_lock; then
+        BUSY=1
+        return 0
+    fi
+    take_data_lock -x "$LOCK_SECONDS" ||
+        die "An update was cut off, but another bunny command is still running. Try again."
+    if [[ -e $(marker) ]]; then
+        say "An update was cut off. Undoing it."
+        stop_site
+        systemctl start bunnyarchives-keys.service
+        if ! recover_now; then
+            stuck
+            exit 1
+        fi
+        if start_site && wait_for_site; then
+            systemctl start caddy.service
+            say "The old version is running again, with its data as it was before the update."
+        else
+            systemctl start caddy.service
+            say "The old version was put back, but doesn't answer. Run: sudo bunny status"
+        fi
+    fi
+    release_locks
+}
+
+# What bunnyarchives-recover.service runs, before the site or the web server starts. They start
+# only if this succeeds.
+recover_before_start() {
+    local end=$((SECONDS + START_SECONDS)) was_up=''
+    [[ -e $(marker) ]] || return 0
+    until take_update_lock; do
+        # An update is running. It says when it is starting the site itself.
+        [[ ! -e $RUN/may-start && -e $(marker) ]] || return 0
+        ((SECONDS < end)) || die "An update is still running, so nothing was started."
+        sleep 1
+    done
+    take_data_lock -x "$LOCK_SECONDS" ||
+        die "An update was cut off, but another bunny command is still running."
+    [[ -e $(marker) ]] || return 0
+    say "An update was cut off. Undoing it before anything starts."
+    # At a start of the machine the site is waiting for this. It is running only if nothing
+    # restarted the machine since.
+    if systemctl is-active --quiet bunnyarchives.service; then
+        was_up=1
+        systemctl stop bunnyarchives.service
+    fi
+    if ! recover_now; then
+        stuck
+        exit 1
+    fi
+    say "The old version and its data are back."
+    release_locks
+    [[ -z $was_up ]] || systemctl start --no-block bunnyarchives.service
+    systemctl start --no-block caddy.service
+}
+
+# Puts copy $1 where the database is, and version $2 back in use. Sets WHY if it can't.
+restore() {
+    local going
+    going=$DATA/going-back.sqlite3
+    WHY="the copy couldn't be copied: is the disk full?"
+    rm -f -- "$going" "$going-wal" "$going-shm" "$going-journal" && as_bunny cp -- "$1" "$going" || return 1
+    WHY="the copy, $1, is damaged"
+    manage_in "$(release_dir "$2")" check_copy "$going" >>"$STATE/last-update.log" 2>&1 ||
+        return 1
+    WHY="the files couldn't be put in place"
+    # What is beside the database belongs to the newer version's file: SQLite would replay it
+    # onto the old one, and the newer version's changes would be back.
+    rm -f -- "$(database)-wal" "$(database)-shm" "$(database)-journal" &&
+        put_in_place "$going" "$(database)" &&
+        link_current "$2" &&
+        install_units "$(release_dir "$2")"
+}
+
+# ------------------------------------------------------------------- updating
+
+# A version that doesn't know a change already made to the database is an older one, or one
+# from elsewhere: its program would not suit the data. A version that drops an app, or removes
+# a migration without "replaces", is refused too, and must first remove those rows itself.
+UNKNOWN_CHANGES='
+from django.db import connection
+from django.db.migrations.loader import MigrationLoader
+loader = MigrationLoader(connection, ignore_no_migrations=True)
+known = set(loader.disk_migrations)
+for migration in loader.disk_migrations.values():
+    known.update(migration.replaces)
+for app, name in sorted(set(loader.applied_migrations) - known):
+    print("UNKNOWN", f"{app}.{name}")
+print("CHECKED")
+'
+
+refuse_unknown_changes() { # the folder of the new version, its commit
+    local output names
+    output=$(manage_in "$1" shell -v 0 --no-imports -c "$UNKNOWN_CHANGES")
+    [[ $'\n'$output$'\n' == *$'\n'CHECKED$'\n'* ]] ||
+        die "Couldn't tell which database changes $2 knows, so it was not installed."
+    names=$(sed -n 's/^UNKNOWN //p' <<<"$output" | tr '\n' ' ')
+    [[ -z $names ]] ||
+        die "$2 was not installed: it doesn't know a database change already made here (${names% }). It is probably older than the version in use."
+}
+
+# Stops the site and puts the old version, with the data as it was, back.
+go_back() {
+    stop_site
+    # Without a note, neither the database nor the version in use has been touched.
+    if [[ -e $(marker) ]]; then
+        if ! recover_now; then
+            stuck
+            return 1
+        fi
+    fi
+    if start_site && wait_for_site; then
+        systemctl start caddy.service
+        say "The old version is running again, with its data as it was."
+    else
+        systemctl start caddy.service
+        say "The old version was started, but doesn't answer. Run: sudo bunny status"
+        return 1
+    fi
+}
+
+update_ended() {
+    local status=$?
+    trap '' HUP INT TERM PIPE # nothing may stop the going back
+    set +e
+    if [[ -n $UPDATED ]]; then return; fi
+    say "The update failed while $STEP."
+    tail -n 25 "$STATE/last-update.log" 2>/dev/null
+    if [[ -n $STOPPED ]]; then
+        go_back
+    else
+        say "The site was not stopped: the old version is still running."
+    fi
+    exit $((status ? status : 1))
+}
+
+cmd_update() {
+    local new=${1:-} release copy
+    [[ $new =~ ^[0-9a-f]{40}$ ]] ||
+        die "Give the full commit id, 40 letters and digits, as in: sudo bunny update 0123..."
+    recover_if_cut_off
+    [[ -z $BUSY ]] || die "An update is already running. Nothing was done."
+    take_update_lock || die "An update is already running. Nothing was done."
+    take_data_lock -x "$LOCK_SECONDS" ||
+        die "Another bunny command is already running. Try again when it has finished."
+    [[ ! -e $(marker) ]] || die "An update was just cut off. Run: sudo bunny recover"
+    OLD=$(current_commit) || die "No version is installed here. Run deploy/install.sh first."
+    if [[ $new == "$OLD" ]]; then
+        start_site && systemctl start caddy.service
+        wait_for_site || die "That version is the one in use, but it doesn't answer."
+        say "That version is the one running. Nothing needed changing."
+        return 0
+    fi
+    [[ -s $(database) ]] ||
+        die "There is no database at $(database), so nothing was done. Restore it first."
+    [[ $(setting BUNNY_DATA_DIR) == "$DATA" ]] ||
+        die "BUNNY_DATA_DIR in $SITE_ENV must be $DATA. Nothing was done."
+
+    install -d -m 700 "$STATE"
+    : >"$STATE/last-update.log"
+    STEP=starting UPDATED='' STOPPED=''
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap '' PIPE
+    trap update_ended EXIT
+
+    STEP="fetching"
+    say "Fetching."
+    fetch_repository >>"$STATE/last-update.log" 2>&1
+    commit_exists "$new" || die "There is no commit $new in the repository."
+    on_main "$new" || die "$new is not on main, so it was not installed."
+
+    STEP="installing the new version"
+    say "Installing the new version beside the old one."
+    prepare_release "$new" >>"$STATE/last-update.log" 2>&1
+    release=$(release_dir "$new")
+    STEP="checking the new version"
+    check_release "$new" >>"$STATE/last-update.log" 2>&1
+    refuse_unknown_changes "$release" "$new"
+
+    say "Stopping the site and copying the database."
+    STEP="copying the database"
+    STOPPED=1
+    stop_site
+    as_bunny mkdir -p -m 700 "$DATA/before-update"
+    copy=$DATA/before-update/$(date -u +%Y%m%dT%H%M%S.%NZ)-${OLD:0:12}.sqlite3
+    manage_in "$(release_dir "$OLD")" copy_database "$copy" >>"$STATE/last-update.log" 2>&1
+    prune_copies "$copy"
+    # From here, anything that cuts the update off has to be undone.
+    write_marker "$OLD" "$new" "$copy"
+
+    STEP="changing the database"
+    say "Changing the database to suit the new version."
+    manage_in "$release" migrate --no-input >>"$STATE/last-update.log" 2>&1
+    link_current "$new"
+    install_units "$release"
+
+    STEP="starting the new version"
+    say "Starting the new version."
+    : >"$RUN/may-start"
+    start_site
+    wait_for_site || die "The new version doesn't answer."
+    sync
+
+    # The new version is accepted. With the note gone, nothing goes back any more.
+    trap '' HUP INT TERM
+    rm -f -- "$(marker)" "$RUN/may-start"
+    UPDATED=1
+    sync
+    say "Updated to $new."
+    # The web server has been stopped all along, so nobody has used the new version until now.
+    bash "$release/deploy/bunny" settle 8>&- 9>&- ||
+        say "Some of what the new version needs couldn't be installed: see above."
+    systemctl start caddy.service
+}
+
+# ------------------------------------------------------------------- the other commands
+
+cmd_manage() {
+    recover_if_cut_off
+    take_data_lock -s 0 ||
+        die "An update is running, so nothing was run: what it wrote would be lost if the update went back. Try again when it has finished."
+    [[ ! -e $(marker) ]] || die "An update was cut off. Run: sudo bunny recover"
+    local release
+    release=$(release_dir "$(current_commit)")
+    cd "$release"
+    # In place of this shell, which keeps the lock for as long as the command runs.
+    be_bunny "$(release_python "$release")" manage.py "$@"
+}
+
+cmd_tidy() {
+    recover_if_cut_off
+    if [[ $(timedatectl show --property=NTPSynchronized --value) != yes ]]; then
+        say "The clock isn't synchronised, so nothing was tidied: a wrong clock can delete too much."
+        return 0
+    fi
+    take_data_lock -s "$TIDY_SECONDS" || die "An update is running, so nothing was tidied."
+    [[ ! -e $(marker) ]] || die "An update was cut off. Run: sudo bunny recover"
+    local release
+    release=$(release_dir "$(current_commit)")
+    manage_in "$release" tidy
+}
+
+cmd_status() {
+    recover_if_cut_off
+    [[ -z $BUSY ]] || say "An update is running now."
+    say "Version: $(current_commit)"
+    say "Site: $(systemctl is-active bunnyarchives.service || true)"
+    say "Web server: $(systemctl is-active caddy.service || true)"
+    if site_answers; then say "Answers: yes"; else say "Answers: no"; fi
+}
+
+cmd_recover() {
+    if [[ ${1:-} == --before-start ]]; then
+        recover_before_start
+        return
+    fi
+    if [[ ! -e $(marker) ]]; then
+        say "No update was cut off. Nothing needed doing."
+        return 0
+    fi
+    recover_if_cut_off
+    [[ -z $BUSY ]] || die "An update is running now."
+}
+
+# The web server's unit runs this before it starts.
+cmd_may_serve() {
+    [[ ! -e $(marker) ]] ||
+        die "An update is not finished, so the web server was not started. Run: sudo bunny recover"
+}
+
+# The key file, put in memory at each start. Fetching it from AWS is still to be built.
+cmd_keys() {
+    local source folder
+    source=$(setting BUNNY_TEST_KEYS_FILE)
+    [[ -n $source ]] || die "This version can't fetch keys yet, and no test key file is named."
+    folder=$(dirname "$KEYS")
+    install -d -m 700 -o bunny -g bunny "$folder"
+    install -m 600 -o bunny -g bunny "$source" "$KEYS.new"
+    mv -f -- "$KEYS.new" "$KEYS"
+}
+
+main() {
+    umask 022 # versions are read by bunny, whatever the shell that ran this had
+    cd /
+    case ${1:-} in
+    update) cmd_update "${2:-}" ;;
+    manage)
+        shift
+        cmd_manage "$@"
+        ;;
+    status) cmd_status ;;
+    recover) cmd_recover "${2:-}" ;;
+    may-serve) cmd_may_serve ;;
+    tidy) cmd_tidy ;;
+    keys) cmd_keys ;;
+    settle) settle ;;
+    *)
+        echo "Usage: sudo bunny update <commit> | manage <command>... | status | recover" >&2
+        exit 2
+        ;;
+    esac
+}
+
+# Sourced, it only gives its functions.
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    main "$@"
+fi
