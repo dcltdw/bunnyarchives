@@ -217,6 +217,7 @@ instance type**, choose one whose name starts `t4g.` or another with an ARM proc
 | Delete either stack, or turn off **termination protection** | It protects the server, its disk and its address. |
 | **Terminate** the server, or **release** its address (*Elastic IP*) | The database is on its disk, and the web address points at that number. |
 | Change or delete the parameter `/bunnyarchives/keys`, in either region | The database and the backups can only be opened with the keys they were made with. |
+| Delete anything in the removals bucket, or change its policy | A restore goes by that list: an entry lost or replaced can bring back what was removed. |
 | Turn on session logging | See the top of this page. |
 | Make an **access key** for any sign-in | Nothing here needs one, and whoever finds one can use the account. |
 
@@ -238,9 +239,9 @@ whole update.
 
 ## Set up AWS
 
-Once, for a new site. You need the AWS account, the place where the web address's DNS records are
-managed, the password manager that the two of you share, and an authenticator app on each of your
-phones.
+Once, for a new site. You need the AWS account, the sign-in for Pair Domains
+(<https://www.pairdomains.com/>), where the web address is managed, the password manager that the
+two of you share, and an authenticator app on each of your phones.
 
 As you go, note in the shared password manager: your sign-in page's address, the web address, the
 full ID of the version to install, the two bucket names and the picture's ID. None is secret, and
@@ -284,8 +285,17 @@ themselves and doesn't use it day to day.
 4. Show the QR code, scan it with the app on your phone, type two codes in a row, and press
    **Add MFA**.
 
-You should see the device in the list. Do the same wherever the web address's DNS records are
-managed, if it has no second step yet.
+You should see the device in the list.
+
+Then do the same at Pair Domains, if it has no second step yet:
+
+1. Sign in at <https://www.pairdomains.com/login.html>.
+2. Choose **Account Settings** from the drop-down menu, then **2FA settings**, then **Turn on
+   2FA**.
+3. Scan the QR code with an authenticator app.
+4. Save the recovery information in the shared password manager. Without it, only Pair can turn
+   the second step off again, after checking who you are.
+5. Type the code from the app, and press **Complete 2FA Setup**.
 
 ### 2. Give each of you your own sign-in
 
@@ -411,6 +421,12 @@ The first prints a `StackId`, the second waits and prints nothing, and the last 
 `CREATE_COMPLETE`. The file named `storage-policy.json` is the *stack policy*: it makes AWS
 refuse an update that would replace or remove a bucket.
 
+The other bucket holds the list of what was removed from the site, which a restore goes through
+so that nothing removed comes back. **An entry can be added to it, but not replaced**, by anybody,
+you included, unless the bucket's policy is changed: AWS turns down any write that could replace
+one. Nothing on the server can delete one either. A volunteer's sign-in still can, and could then
+add another in its place, so never delete anything in that bucket.
+
 **If it doesn't**, search for **CloudFormation** in **Oregon**, open `bunnyarchives-storage` and
 its **Events**: the first line that says *CREATE_FAILED* says why, such as a bucket name that is
 taken. Turn termination protection off (**Stack actions**, **Edit termination protection**),
@@ -476,15 +492,35 @@ gives every account (the *default VPC*), so it fails if someone deleted that.
 
 ### 7. Point the address at the server
 
-Where the web address's DNS records are managed, add a record:
+The web address is managed at Pair Domains. You tell it that the address leads to the four
+numbers from step 6.
 
-- Type: **A**
-- Name: your web address
-- Value: the four numbers from step 6
-- TTL: **5 minutes** (300 seconds)
+> **Read this before you click anything.** If *Custom DNS* is off for the domain, turning it on
+> changes its name servers at once, and **all its current DNS settings for web and email are
+> overwritten**. A website or email that uses the domain stops until its records have been made
+> again. So if anything uses the domain already, write down every record it has first, to make
+> them again afterwards, or ask whoever writes the program before going on. If Custom DNS is
+> already on, **Edit DNS** overwrites nothing.
 
-Add no *AAAA* record. If the DNS provider offers to stand in front of the address (often called
-*proxy*, shown as an orange cloud by some), turn that off.
+1. Sign in at <https://www.pairdomains.com/login.html> and click the domain.
+2. If Custom DNS is off: in the **DNS** section, click **Use Our DNS**, tick **I have read and
+   agree to the Domain Name Registration Agreement**, and click **Turn On**. If it is already on:
+   click **Edit DNS**.
+3. On the Custom DNS page, open the **Current Settings** tab. Its table has a line for each
+   record, with its **Type**, **Host** and **Data**, and **Edit** and **Delete** under **Change
+   Record**.
+4. Work out your **host name**. For the bare domain, such as `example.org`, it is `@` (or left
+   blank). For a name under it, it is only the first part: for `larp.example.org`, `larp`.
+5. Look for anything already using that host name: a record of type **A**, **AAAA** or **CNAME**
+   in **Current Settings**, or an entry for it on the **Forwarding** tab. Write it down, then
+   delete it. If it can't be changed because a service needs it, ask whoever writes the program.
+6. Under **DNS Settings**, set **Time to Live** to `300` (seconds, which is 5 minutes). If it
+   won't take 300, use the smallest number it does take. This changes it for every record on the
+   domain.
+7. Open the **Add New Record** tab and make a record of type **A**: your host name, and in the
+   box for the address, the four numbers from step 6. Click **Add Record**.
+
+You should see the new line in **Current Settings**. Add no *AAAA* record.
 
 ### 8. Check the server
 

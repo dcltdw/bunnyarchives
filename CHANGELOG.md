@@ -19,11 +19,12 @@ starts a fresh one.
   put back before the site can start again. A version older than the database is refused.
   `docs/running/server.md` says how to use it.
 - The server in AWS: `deploy/aws/storage.yaml` (backups that nobody can remove for 30 days, and
-  the list of removals) and `deploy/aws/server.yaml`, each with a stack policy. The server has no
-  stored password or key, opens only ports 80 and 443, and installs the site at its first start.
-  `deploy/make_keys.py` makes the keys and stores them in both regions, and the server fetches
-  them into memory at each start, and tries again every five minutes if it couldn't. "Set up
-  AWS" in `docs/running/server.md` says how.
+  the list of removals, which takes new entries and never lets one be overwritten) and
+  `deploy/aws/server.yaml`, each with a stack policy. The server has no stored password or key,
+  opens only ports 80 and 443, and installs the site at its first start. `deploy/make_keys.py`
+  makes the keys and stores them in both regions, and the server fetches them into memory at each
+  start, and tries again every five minutes if it couldn't. "Set up AWS" in
+  `docs/running/server.md` says how, with the steps for a web address at Pair Domains.
 - A fourth key, `backup`, in the key file. `python -m bunnyarchives.keys add-missing <path>`
   adds it to an older file.
 - `docs/requirements/incoming-requirements.md`: the running requirements
