@@ -24,7 +24,7 @@
 #     and makes none.
 #     Its apt settings must win over files in /etc/apt/apt.conf.d whose names start 21.
 #
-#   bunny update <full commit id> | bunny manage <command> ... | bunny status      as root
+#   bunny update <full commit id> | manage <command> ... | status | recover        as root
 #     In PATH, and restic is too. "status" prints the commit that is running. A command that
 #     fails exits with something other than 0.
 #     update fetches, and takes only a commit on the repository's main: else it says "main".
@@ -34,13 +34,20 @@
 #     A second update says "already" and does nothing. During an update "bunny manage" refuses,
 #     saying "update", as what it wrote would be lost if the update went back. So does the
 #     tidy service.
+#     It refuses a version that doesn't know a database change already made, saying "database
+#     change", and stops nothing.
+#     An update that is cut off (killed, or a power cut) is undone before the site can start,
+#     and by the next bunny command, which says "The old version is running again". It is noted
+#     in /var/lib/bunnyarchives-update/update-in-progress. If it can't be undone, the site and
+#     Caddy stay stopped, commands say "kept stopped", and putting it right and starting them,
+#     or "bunny recover", finishes it.
 #     manage runs manage.py as the user bunny, with site.env's settings.
 #
 #   /opt/bunnyarchives/releases/<commit>/ is the repository at that commit, with its packages,
 #     and /opt/bunnyarchives/current links to the one in use. The site's process works in it.
 #   /var/lib/bunnyarchives/before-update/*.sqlite3 are the copies, the last three.
-#   Units: bunnyarchives.service, bunnyarchives-keys.service, caddy.service,
-#     bunnyarchives-tidy.service and .timer. The site and Caddy are restarted if they stop.
+#   Units: bunnyarchives.service, bunnyarchives-keys.service, bunnyarchives-recover.service,
+#     caddy.service, bunnyarchives-tidy.service and .timer. The site and Caddy are restarted if they stop.
 #     The site must stop quickly even while a new version hangs as it starts, or the old one
 #     can't be back within a minute. The tidy service asks
 #     "timedatectl show --property=NTPSynchronized --value", and tidies only on "yes".
@@ -59,7 +66,9 @@ DATA=/var/lib/bunnyarchives
 DB=$DATA/bunnyarchives.sqlite3
 OPT=/opt/bunnyarchives
 KEYS=/run/bunnyarchives-keys/keys.json
+NOTE=/var/lib/bunnyarchives-update/update-in-progress
 UPDATE_SECONDS=900 # far longer than an update takes, so that a stuck one ends the test
+UPDATER=           # an update running in the background
 WATCHER=
 FAILURE= # why the test failed, said again at the very end
 
@@ -101,8 +110,8 @@ at_exit() {
     if ((status)) && [[ -e $OPT ]]; then
         echo "---------- state of the machine after the failure"
         ls -l "$OPT" "$OPT/releases" "$DATA" "$DATA/before-update"
-        systemctl --no-pager status bunnyarchives bunnyarchives-keys caddy
-        journalctl --no-pager -n 150 -u bunnyarchives -u bunnyarchives-keys -u caddy \
+        systemctl --no-pager status bunnyarchives bunnyarchives-keys bunnyarchives-recover caddy
+        journalctl --no-pager -n 150 -u bunnyarchives -u bunnyarchives-keys -u bunnyarchives-recover -u caddy \
             -u bunnyarchives-tidy
     fi
     if ((status)) && [[ -n $FAILURE ]]; then printf '\nFAIL: %s\n' "$FAILURE" >&2; fi
@@ -846,6 +855,16 @@ print('ANSWER', 'servertest_added' in connection.introspection.table_names())
 "
     sound
     pass "changed"
+
+    step "A version from before that database change is refused"
+    data=$(data_now)
+    watch_site
+    update_fails "$SECOND" "database change"
+    stop_watching
+    (($(polls_unanswered) == 0)) || fail "the site was stopped"
+    expect_running "$CHANGE"
+    expect_same_data "$data"
+    pass "refused"
 }
 
 a_version_that_fails_its_check() {
@@ -937,6 +956,11 @@ while_updating() {
     stop_pretending
 
     if systemctl is-active --quiet bunnyarchives; then fail "something started the site"; fi
+    # Asked to, the web server doesn't start until the update is over, and the way the update
+    # ends takes the request back.
+    systemctl start --no-block caddy.service
+    sleep 10
+    if systemctl is-active --quiet caddy; then fail "the web server started during an update"; fi
     if gone "$updater"; then fail "the first update ended"; fi
     pass "nothing else ran"
 }
@@ -983,6 +1007,100 @@ os.execvp(sys.argv[1], sys.argv[1:])
     expect_gone_back "$data" "$name"
 }
 
+# Starts "bunny update $1" in a process group of its own, as a session has, and waits until it
+# has got into the new version. Sets UPDATER. Its output goes to $WORK/$2.log.
+start_update_that_pauses() {
+    rm -f -- "$DATA/servertest-paused"
+    python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' \
+        bunny update "$1" >"$WORK/$2.log" 2>&1 &
+    UPDATER=$!
+    wait_for $UPDATE_SECONDS "the update to reach the new version" reached_or_gone "$UPDATER"
+    cat "$WORK/$2.log"
+    [[ -e $DATA/servertest-paused ]] || fail "the update ended before it was interrupted"
+    [[ $(ps -o pgid= -p "$UPDATER" | tr -d ' ') == "$UPDATER" ]] ||
+        fail "the update has no process group of its own"
+}
+
+a_killed_update_is_undone_by_the_next_command() {
+    step "An update that is killed outright is undone by the next command"
+    local data out status=0
+    add_person before-killed@example.org
+    data=$(data_now)
+    start_update_that_pauses "$PAUSES" killed
+    kill -KILL "$UPDATER" # bunny alone: the database change it started goes on
+    wait "$UPDATER" 2>/dev/null || true
+    pgrep -u bunny -f 'manage.py migrate' >/dev/null ||
+        fail "the database change isn't running any more, so this shows nothing"
+    [[ -e $NOTE ]] || fail "nothing notes that an update was cut off"
+    watch_site
+    out=$(timeout 600 bunny status 2>&1) || status=$?
+    echo "$out"
+    ((status == 0)) || fail "bunny status failed with $status"
+    grep -qF "old version is running again" <<<"$out" || fail "it didn't undo the update"
+    wait_for 30 "the site to answer" answers
+    stop_watching
+    if pgrep -u bunny -f 'manage.py migrate' >/dev/null; then fail "a migration was left running"; fi
+    [[ ! -e $NOTE ]] || fail "the note is still there"
+    expect_gone_back "$data" killed
+}
+
+# As a restart of the machine: everything stops, /run is emptied, and the units are started.
+restart_the_machine() {
+    systemctl stop caddy bunnyarchives bunnyarchives-keys
+    pkill -KILL -u bunny || true
+    rm -rf /run/bunnyarchives-keys /run/bunnyarchives-update
+    systemctl reset-failed bunnyarchives caddy bunnyarchives-recover 2>/dev/null || true
+    systemctl start bunnyarchives caddy
+}
+
+# Nothing of the site's is running, and it stays that way.
+expect_kept_stopped() {
+    sleep 10
+    if systemctl is-active --quiet bunnyarchives; then fail "the site was started"; fi
+    if systemctl is-active --quiet caddy; then fail "the web server was started"; fi
+    if pgrep -u bunny -f uvicorn >/dev/null; then fail "something is running the site"; fi
+}
+
+a_restart_undoes_a_cut_off_update() {
+    step "After a power cut part way, the update is undone before the site can start"
+    local data copy out command status
+    add_person before-power-cut@example.org
+    data=$(data_now)
+    start_update_that_pauses "$HANGS" power-cut # the database is changed, the new version starting
+    kill -KILL -- "-$UPDATER"
+    wait "$UPDATER" 2>/dev/null || true
+    [[ -e $NOTE ]] || fail "nothing notes that an update was cut off"
+    copy=$(sed -n 's/^copy=//p' "$NOTE")
+    [[ -f $copy ]] || fail "the note names no copy"
+
+    step "While it can't be undone, the site is kept stopped"
+    mv -- "$copy" "$WORK/copy-taken-away"
+    if restart_the_machine; then fail "the units started"; fi
+    expect_kept_stopped
+    journalctl --sync
+    out=$(journalctl --no-pager -o cat -u bunnyarchives-recover.service)
+    grep -qF "kept stopped" <<<"$out" || fail "the journal doesn't say why nothing starts"
+    for command in status "manage check" "update $LAST"; do
+        status=0
+        # shellcheck disable=SC2086 # the words of the command
+        out=$(timeout 600 bunny $command 2>&1) || status=$?
+        echo "$out"
+        ((status != 0 && status != 124)) || fail "bunny $command went on"
+        grep -qF "kept stopped" <<<"$out" || fail "bunny $command didn't say the site is kept stopped"
+    done
+    expect_kept_stopped
+    [[ -e $NOTE ]] || fail "the note was thrown away"
+
+    step "Once it is put right, a restart undoes the update"
+    mv -- "$WORK/copy-taken-away" "$copy"
+    watch_site
+    restart_the_machine || fail "the units don't start"
+    wait_for 60 "the old version to answer" answers
+    stop_watching
+    [[ ! -e $NOTE ]] || fail "the note is still there"
+    expect_gone_back "$data" power-cut
+}
+
 an_update_without_the_database() {
     step "An update never makes a database that is missing"
     local data status=0
@@ -1006,7 +1124,7 @@ afterwards() {
     expect_running "$LAST"
     expect_same_data "$data"
     sound
-    for name in second no-copy dies crashes unhealthy hangs pauses cut-off; do
+    for name in second no-copy dies crashes unhealthy hangs pauses cut-off killed power-cut; do
         grep -qF "before-$name@example.org" <<<"$data" || fail "the row before-$name is gone"
     done
     [[ $(copies_before_updates | wc -l) == 3 ]] ||
@@ -1053,6 +1171,8 @@ main() {
     failed_update_goes_back "$HANGS" hangs
     interrupted_update_goes_back "$PAUSES" pauses HUP
     interrupted_update_goes_back "$HANGS" cut-off TERM
+    a_killed_update_is_undone_by_the_next_command
+    a_restart_undoes_a_cut_off_update
     an_update_without_the_database
     afterwards
     echo
