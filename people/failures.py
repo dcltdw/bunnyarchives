@@ -8,8 +8,10 @@ Wrong authenticator codes count towards those five too, and also towards ten in 
 for the account from all addresses together. Only someone who has the password gets as far
 as a code, so a stranger can't use up the ten.
 
-A try dated more than a minute ahead of the clock counts for nothing: the clock was wrong when
-it was made. Without this, it would keep its lock until that date.
+A try dated more than a minute ahead of the clock counts for nothing: usually the clock was
+wrong when it was made, and without this it would keep its lock until that date. It may instead
+be the clock that is wrong now, behind. Then recent locks are freed, and `tidy` may clear their
+tries for good. That is accepted.
 
 Each function takes the email as it was typed and the address as the server has it.
 """
@@ -88,12 +90,17 @@ def forget_old(now: datetime.datetime) -> int:
 
     Their age is taken from the newest try where that is before `now`, so that a clock set
     ahead while this runs doesn't clear tries that a lock is still counting.
+
+    Which are ahead is judged by the clock as it reads here, where that is later than `now`:
+    tidy reads `now` once, then may spend minutes on the change log, and the tries made
+    meanwhile are current ones.
     """
     newest = FailedSignIn.objects.aggregate(Max("at"))["at__max"]
     if newest is None:
         return 0
     old = Q(at__lte=min(now, newest) - WINDOW)
-    return FailedSignIn.objects.filter(old | Q(at__gt=now + AHEAD)).delete()[0]
+    ahead = Q(at__gt=max(now, timezone.now()) + AHEAD)
+    return FailedSignIn.objects.filter(old | ahead).delete()[0]
 
 
 def _codes_of(person_id) -> dict:
