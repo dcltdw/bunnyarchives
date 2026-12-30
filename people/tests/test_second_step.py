@@ -934,8 +934,9 @@ class NothingSecretGetsOutTests(SecondStepTestCase):
         values = str(list(Change.objects.values_list("before", "after")))
         for where in (output.getvalue(), values, str(list(FailedSignIn.objects.values()))):
             self.assertNotIn(secret, where)
-            # Six digits of their own: the IDs and times in here can hold them by chance.
-            self.assertNotRegex(where, rf"(?<![\w.]){code}(?!\w)")
+            # Not as part of a longer run of hex, or after a point: the IDs and times in here
+            # can hold six digits by chance. Any other letter beside them doesn't hide them.
+            self.assertNotRegex(where, rf"(?<![0-9a-f.]){code}(?![0-9a-f])")
 
     @contextmanager
     def reports(self):
