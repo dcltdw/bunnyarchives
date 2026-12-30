@@ -595,9 +595,11 @@ def test_a_practice_server_never_sends(self): ...
 
 - [ ] **Step 3:** Run the tests. Expected: PASS. On the real server, with a made-up person, take away a
   tag, and find its entry in Oregon within a few seconds. Then, with that real entry and a volunteer's
-  sign-in (CloudShell), confirm that a second write under its name (`aws s3api put-object`, with and
-  without `--if-none-match '*'`) and a delete (`aws s3api delete-object`, with and without
-  `--version-id`) are all refused, and that the entry is as it was.
+  sign-in (CloudShell), fetch it (`aws s3api get-object`) and confirm that these are all refused, in
+  this order: a second write under its name of the same content (`aws s3api put-object --body` the
+  fetched file, with and without `--if-none-match '*'`); a delete (`aws s3api delete-object`); and
+  last, a delete with `--version-id`. See that the entry is as it was. Same content and that order,
+  so that a missing refusal would do as little harm as it can.
 
 ---
 
@@ -637,6 +639,10 @@ def test_if_the_removal_list_cannot_be_read_the_site_stays_closed(self): ...
   transaction**, or the next restore would repeat it. Only names missing from the database are fetched.
   `password-changed` empties the password. Nothing here deletes an entry: the storage refuses it
   (dcltdw's decision, see Task 8).
+
+  > **To settle in this task, from review on 2026-12-30; no design change made yet.** An unknown or
+  > refused entry stops a restore, and entries can't be deleted. So `restore.md` and the code need a
+  > way to skip one entry, named by its id, after a person confirms it.
 - [ ] **Step 3: Implement `bunny restore`:** close the site, fetch the newest copy that passes
   `check_copy`, put it in place, migrate, end all sign-ins, repeat the removals, and start. It ends with
   what it did, how old the backup was, and what to do next. `bunny open` refuses while a removal is

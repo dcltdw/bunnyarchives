@@ -247,9 +247,10 @@ sign-in for Pair Domains (<https://www.pairdomains.com/>), where the domain is r
 password manager that the two of you share; and an authenticator app on each of your phones.
 
 As you go, note in the shared password manager: your sign-in page's address, the web address, the
-full ID of the version to install, the two bucket names and the picture's ID. None is secret, and
-you'll want them again. Where a command below has `<ADDRESS>`, `<COMMIT>`, `<BACKUPS>`,
-`<REMOVALS>` or `<AMI>`, type yours, without the `<` and `>`.
+full ID of the version to install, the AWS account's number, the two bucket names and the
+picture's ID. None is secret, and you'll want them again. Where a command below has
+`<ADDRESS>`, `<COMMIT>`, `<BACKUPS>`, `<REMOVALS>` or `<AMI>`, type yours, without the `<` and
+`>`.
 
 **The account must be able to use both Ohio and Oregon, and to have users of its own.** If you
 sign in to it with Google or the like and AWS calls what you have a *project*, it may work in one
@@ -262,7 +263,9 @@ made already, go on to the next part. A new one can take a day before it works, 
 
 You need an email address that no other AWS account uses, and that you'll keep, as it signs in to
 the account and gets it back if the password is lost; a payment card; and a phone that takes text
-messages. Sign out of any other AWS account first.
+messages. Don't use an address on the site's own domain: if something went wrong with the
+domain's records or its registration, your way back into AWS would go with it. Sign out of any
+other AWS account first.
 
 1. Open <https://signin.aws.amazon.com/signup?request_type=register>, which AWS calls *Sign up for
    AWS (advanced)*. **Don't sign up with Google, GitHub, Apple or Amazon**: that makes a different
@@ -281,13 +284,18 @@ messages. Sign out of any other AWS account first.
 Then wait for the email that says the account is active, and look in your spam too. It usually
 takes a few minutes, and sometimes up to 24 hours.
 
+Then sign in at <https://console.aws.amazon.com/> as **Root user**, with the new account's email
+address. At the top right, press the account's name, then **Security credentials**, and note the
+**AWS account ID**, 12 digits, in the shared password manager.
+
 ### Before you start: the account must be on the Paid plan
 
 AWS offers a new account a *Free* plan or a *Paid* one. An account on the **Free plan is closed
 after six months, or sooner if its credits run out**, and 90 days after that everything in it is
 erased, the backups too. Check before anything is made:
 
-1. Sign in at <https://console.aws.amazon.com/> as **Root user**.
+1. Sign in at <https://console.aws.amazon.com/> as **Root user**, with the new account's email
+   address.
 2. On the first page, *Console Home*, look at the **Cost and usage** box. If it speaks of a free
    plan or the days left in one, press **Upgrade plan**, read what it says, and press **Upgrade
    account**.
@@ -297,9 +305,15 @@ erased, the backups too. Check before anything is made:
    aws freetier get-account-plan-state --region us-east-1 --query accountPlanType --output text
    ```
 
-**It should print `PAID`.** If it prints `FREE`, upgrade and ask again. An account opened before
-July 2025 has neither plan; if you get an error instead of a word, check how old the account is,
-and ask whoever writes the program. On the Paid plan you pay for what the credits don't cover.
+**It should print `PAID`.** If it prints `FREE`, upgrade and ask again.
+
+If you had an AWS account before this one, AWS gives the new one no Free plan and no credits,
+and you may get an error instead of a word. If the error says `ResourceNotFoundException`, and
+the **Cost and usage** box says nothing of a free plan, it is an ordinary paying account: go on.
+For any other error, ask whoever writes the program.
+
+On the Paid plan you pay for what credits don't cover. With no credits, that is all of it, from
+step 6 on.
 
 ### 1. Add a second sign-in step to the account
 
@@ -307,7 +321,8 @@ The account's own sign-in, the email address it was opened with, can do anything
 it the *root user*; it has nothing to do with *root* on the site. Its owner keeps its password to
 themselves and doesn't use it day to day.
 
-1. Sign in at <https://console.aws.amazon.com/> as **Root user**.
+1. Sign in at <https://console.aws.amazon.com/> as **Root user**, with the new account's email
+   address.
 2. At the top right, press the account's name, then **Security credentials**.
 3. Under **Multi-factor authentication (MFA)**, press **Assign MFA device**. Give it a name,
    choose **Authenticator app**, and press **Next**.
@@ -318,7 +333,9 @@ You should see the device in the list.
 
 Then do the same at the two places that look after the domain. Whoever gets into Cloudflare can
 send the web address somewhere else, and whoever gets into Pair Domains can move the whole domain
-away.
+away. Whoever's sign-in it is keeps its recovery codes in their own password manager. Put them in
+the shared one only if you both mean to have that sign-in, which also controls whatever else is
+on the domain, such as a website and mail.
 
 **Cloudflare**, on each sign-in that can change the domain, if it has no second step yet. First
 see that Cloudflare has verified that sign-in's email address: without that, a second step can
@@ -330,8 +347,8 @@ lock you out.
    it (you may have to select **Set up** first).
 4. Scan the QR code with an authenticator app, and type the code from the app. When it asks you to
    confirm who you are, give your password, or the code it emails you.
-5. Select **Next** until it shows the *backup codes*, and save them in the shared password manager.
-   If you use **Download**, delete the file once they are saved. Select **Next** to finish.
+5. Select **Next** until it shows the *backup codes*, and save them in that password manager. If
+   you use **Download**, delete the file once they are saved. Select **Next** to finish.
 
 A backup code gets you in if you lose the phone; each works once. Without the phone or a code,
 getting back in takes days, and Cloudflare may not be able to let you in.
@@ -342,7 +359,7 @@ getting back in takes days, and Cloudflare may not be able to let you in.
 2. Choose **Account Settings** from the drop-down menu, then **2FA settings**, then **Turn on
    2FA**.
 3. Scan the QR code with an authenticator app.
-4. Save the recovery information in the shared password manager. If you ever can't sign in,
+4. Save the recovery information in that password manager. If you ever can't sign in,
    having lost the phone, and don't have it either, only Pair can turn the second step off, after
    checking who you are.
 5. Type the code from the app, and press **Complete 2FA Setup**.
@@ -396,6 +413,14 @@ are never shown on the way.
    git clone https://github.com/dcltdw/bunnyarchives.git
    cd bunnyarchives
    git checkout <COMMIT>
+   aws sts get-caller-identity --query Account --output text
+   ```
+
+   It should print the account ID you noted, the same 12 digits. **If it prints another, stop**:
+   you are in another AWS account. Sign out, and sign in to the site's.
+5. Make the keys:
+
+   ```sh
    python3 -m deploy.make_keys
    ```
 
@@ -554,6 +579,10 @@ turn off its termination protection, and, if the server was made, the server's t
 This is only for a server that never worked. Afterwards, under **EC2**, **Volumes**, delete the
 60 GB disk the failed try left, going by the time it was made. The template uses the network AWS
 gives every account (the *default VPC*), so it fails if someone deleted that.
+
+If an event says the account is *pending verification* (`PendingVerification`), AWS hasn't
+finished checking the new account. Delete the failed stack as above, wait a few hours, and try
+again.
 
 ### 7. Point the address at the server
 
