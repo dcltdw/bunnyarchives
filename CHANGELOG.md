@@ -189,6 +189,29 @@ starts a fresh one.
   written in advance in a file named by `BUNNY_SETUP_FILE` (`docs/setup-file.example.toml`). An
   existing development database is closed after `manage.py migrate` until it is set up; the README
   says how.
+- The program refuses to start with `BUNNY_DEBUG` on if `BUNNY_HOSTS` has a public web address.
+  This computer, addresses on your own network, names ending `.local` or `.localhost` and a
+  one-word machine name are still allowed.
+
+- The warning about access now says when someone who would gain root, `TagAdmin` or
+  `MedicalReader` has no authenticator app, as whoever knows that account's password could set
+  one up and get the access. If an app is set up or reset while the warning is on screen, its
+  button saves nothing and the warning is shown again.
+
+- The change log line saying that someone's password was set by another person, a command or the
+  setup wizard is now always kept, with audit logging off too, both for an existing account and
+  for one made with a password. It holds no password or hash. People's changes to their own
+  passwords are cleared like other things.
+
+### Fixed
+
+- A change made on the server now counts even if what it replaces was saved while the server's
+  clock was ahead. Before, once the clock was corrected, such a password couldn't be changed, access
+  given meanwhile couldn't be taken away, and deleting such an account silently did nothing. The
+  change is dated just after what it replaces, so the history can show a date later than the real
+  one. Changes that carry their own time, as a laptop's will, follow the old rules.
+- The README starts the site with `python -m uvicorn`, as a plain `uvicorn` can run another
+  Python's copy, which doesn't have the site's packages.
 
 ### Changed
 

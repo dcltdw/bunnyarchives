@@ -145,10 +145,6 @@ class Record(Guarded):
     always_logged: ClassVar[bool] = False
     # The same for some of what happens to a record: "delete", "restore" or "purge".
     always_logged_ops: ClassVar[frozenset[str]] = frozenset()
-    # For a record that only the program writes, about this machine alone: a change to it is
-    # never late, however what is stored was dated. Without this, a clock set ahead and then
-    # put right would leave it unchangeable until that date came round. See core.save.
-    last_save_wins: ClassVar[bool] = False
 
     objects = LiveManager()
     all_objects = GuardedManager()
@@ -161,6 +157,15 @@ class Record(Guarded):
     def __str__(self):
         # Never a name or an email: this ends up in error messages and logs.
         return f"{self.kind} {self.pk}"
+
+    def always_logs_part(self, op: str, part: str, by: uuid.UUID | None) -> bool:
+        """Whether the change log line for this part is always logged, whatever P12 says.
+
+        That is for a line kept though the rest of the same action need not be: see also
+        always_logged and always_logged_ops. The record holds what the change leaves. `by`
+        is who made it; None: the program.
+        """
+        return False
 
     def event_id_for_log(self) -> uuid.UUID | None:
         """The event this record belongs to. None unless a type says otherwise."""

@@ -14,7 +14,7 @@ from django.utils import timezone
 from django.views.debug import ExceptionReporter
 
 from core.models import Change
-from core.save import SYSTEM, Delete, Refusal, Update, save
+from core.save import SYSTEM, Delete, Update, save
 from core.testing import BunnyTestCase
 from people.models import FailedSignIn, Person
 from people.sign_in import end_sign_ins, set_password
@@ -323,12 +323,13 @@ class HowLongTests(SignInTestCase):
         line = Change.objects.filter(record_id=self.ada.pk, part="sign_in_stamp").last()
         self.assertEqual((line.before, line.after), (None, None))
 
-    def test_ending_them_does_not_pretend_when_a_later_change_is_stored(self):
-        ahead = timezone.now() + datetime.timedelta(seconds=20)
-        save(Update(self.ada, {"sign_in_stamp": "as made later"}), by=SYSTEM, made_at=ahead)
-        with self.assertRaises(Refusal):
-            end_sign_ins(self.ada, by=SYSTEM)
-        self.assertEqual(Person.objects.get(pk=self.ada.pk).sign_in_stamp, "as made later")
+    def test_they_end_over_a_change_dated_days_ahead(self):
+        with at(timezone.now() + datetime.timedelta(days=3)):  # as when the clock was wrong
+            save(Update(self.ada, {"sign_in_stamp": "as made then"}), by=SYSTEM)
+        browser = self.device()
+        end_sign_ins(self.ada, by=SYSTEM)
+        self.assertNotEqual(Person.objects.get(pk=self.ada.pk).sign_in_stamp, "as made then")
+        self.assertIsNone(self.signed_in_as(browser))
 
     def test_changed_password_ends_other_sign_ins(self):
         first, second, hers = self.device(), self.device(), self.device(BEA)

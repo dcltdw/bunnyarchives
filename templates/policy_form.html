@@ -34,7 +34,7 @@
       <p>To add more than two, save and come back.</p>
     {% elif key == "audit-logging" %}
       <p>Every change is written in the change log as it is made. With this off, what is written from then on is deleted the next time the server tidies up, and can't be got back. What was written while it was on is kept as long as before.</p>
-      <p>Some things are always logged, and kept as long as other entries, whatever this says: what is done in root mode, changes to tags, Roles and policies, and accounts being deleted or restored.</p>
+      <p>Some things are always logged, and kept as long as other entries, whatever this says: what is done in root mode, changes to tags, Roles and policies, accounts being deleted or restored, and one person setting another’s password.</p>
       <fieldset>
         <legend>Audit logging</legend>
         <label class="check"><input type="radio" name="value" value="on"{% if value == "on" %} checked{% endif %}> <span>On</span></label>

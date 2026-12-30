@@ -73,6 +73,11 @@ class Person(Record, AbstractBaseUser):
             )
         ]
 
+    def always_logs_part(self, op, part, by):
+        """A password that someone else set, the program included: they may know it."""
+        # A new account with no password was given none.
+        return part == "password" and by != self.pk and (op != "create" or self.password != "")
+
     @sensitive_variables()
     def set_password(self, raw_password):
         """Put a hash of this password on the object, without saving it.

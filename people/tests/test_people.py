@@ -25,7 +25,7 @@ from core.roles import DEFAULT_ROLES, install_default_roles
 from core.save import SYSTEM, Actor, Create, Delete, Refusal, Update, save, versions
 from core.testing import BunnyTestCase, BunnyTransactionTestCase
 from people import second_step, sign_in, temporary
-from people.models import Person
+from people.models import Authenticator, Person
 from people.tests.helpers import RIGHT, every_turn_taken, make_person, meanwhile, ours
 from people.tests.test_second_step import CodeClock
 
@@ -57,8 +57,9 @@ YOUR_OWN = "This is your own account. To change your password, use Change passwo
 DELETED = "That account has been deleted, so there is nothing to change."
 NO_EMAIL = "This account has no email address, so nobody can sign in to it."
 CHANGED_SINCE = "The password has been changed since that page was opened"
-NOT_STORED = "The password was not changed, because a later change is already stored."
 STILL_TEMPORARY = "This account still has a temporary password"
+NO_APP_YET = "has no authenticator app"
+COULD_SET_ONE_UP = "Whoever knows this account’s password could set one up and get this access."
 PASSWORD_CHANGED = (
     "The stored password of someone who would gain this changed after you were shown the "
     "warning"
@@ -243,26 +244,15 @@ class SignInsEndTests(StaffTestCase):
             ],
         )
 
-    def test_it_is_not_reported_as_done_when_a_later_change_is_stored(self):
-        for part, value in (
-            ("password", stored(self.bea)["password"] + "x"),
-            ("sign_in_stamp", "made later"),
-        ):
-            with self.subTest(part):
-                ahead = timezone.now() + datetime.timedelta(seconds=20)
-                save(Update(self.bea, {part: value}), by=SYSTEM, made_at=ahead)
-                before = stored(self.bea)
-                response = self.reset(self.bea)
-                self.assertContains(response, NOT_STORED)
-                self.assertNotRegex(response.content.decode(), SHAPE)
-                self.assertEqual(stored(self.bea), before)
-                with self.assertRaisesMessage(Refusal, NOT_STORED):
-                    temporary.set_temporary_password(self.bea, by=self.by_ada())
-                self.assertEqual(stored(self.bea), before)
-                # The object is left as the database has it.
-                self.assertEqual(self.bea.password, before["password"])
-                self.assertEqual(self.bea.sign_in_stamp, before["sign_in_stamp"])
-
+    def test_it_takes_effect_over_a_change_dated_days_ahead(self):
+        with mock.patch.object(
+            timezone, "now", return_value=timezone.now() + datetime.timedelta(days=3)
+        ):  # as when the clock was wrong
+            save(Update(self.bea, {"sign_in_stamp": "made then"}), by=SYSTEM)
+        response = self.reset(self.bea)
+        password = shown_password(response)
+        self.assertTrue(signs_in(BEA, password))
+        self.assertNotEqual(stored(self.bea)["sign_in_stamp"], "made then")
 
 class PowerfulAccountTests(StaffTestCase):
     """Who may set one for an account that could do more than the one setting it."""
@@ -1066,6 +1056,90 @@ class TemporaryPasswordWarningTests(StaffTestCase):
         role = Role.objects.get(default_key="Medical")
         response = self.admin.post(f"/access/{self.cat.pk}/give/", {"role": str(role.pk)})
         self.assertContains(response, STILL_TEMPORARY)
+
+
+def give_app(person):
+    """An authenticator app, as one that has been set up is stored."""
+    app = Authenticator(person=person, secret="sealed", confirmed_at=timezone.now())
+    save(Create(app), by=SYSTEM)
+
+
+class NoAppWarningTests(StaffTestCase):
+    """With no authenticator app, whoever knows an account's password could set one up, so
+    a TagAdmin is told before giving it a tag that needs a code.
+    """
+
+    def setUp(self):
+        super().setUp()
+        give(self.ada.pk, tag="TagAdmin", by=SYSTEM)
+        self.admin = self.with_code(ADA)
+
+    def warning(self, person, tag):
+        response = self.admin.post(f"/access/{person.pk}/give/", {"tag": tag})
+        self.assertTemplateUsed(response, "change_warning.html")
+        return response
+
+    def press(self, warning, person):
+        token = warning.context["token"]
+        return self.admin.post(f"/access/{person.pk}/give/", {"confirmation": token})
+
+    def has(self, person, tag):
+        return Grant.objects.filter(person_id=person.pk, tag=tag, removed_at=None).exists()
+
+    def test_the_warning_says_so_for_a_tag_that_needs_a_code(self):
+        for tag in ("TagAdmin", "MedicalReader"):
+            with self.subTest(tag):
+                response = self.warning(self.bea, tag)
+                self.assertContains(response, NO_APP_YET)
+                self.assertContains(response, COULD_SET_ONE_UP)
+                self.assertNotContains(response, STILL_TEMPORARY)
+
+    def test_not_for_other_tags_or_an_account_with_an_app(self):
+        self.assertNotContains(self.warning(self.bea, "CheckIn"), NO_APP_YET)
+        give_app(self.bea)
+        response = self.warning(self.bea, "TagAdmin")
+        self.assertNotContains(response, NO_APP_YET)
+        self.assertNotContains(response, COULD_SET_ONE_UP)
+
+    def test_with_a_temporary_password_too_both_are_said_at_once(self):
+        cat, _ = temporary.create_account("Cat", CAT, by=SYSTEM)
+        response = self.warning(cat, "MedicalReader")
+        self.assertContains(response, STILL_TEMPORARY, count=1)
+        self.assertContains(response, NO_APP_YET, count=1)
+        self.assertContains(response, COULD_SET_ONE_UP, count=1)
+        give_app(cat)
+        response = self.warning(cat, "MedicalReader")
+        self.assertContains(response, STILL_TEMPORARY)
+        self.assertNotContains(response, NO_APP_YET)
+
+    def test_it_only_warns(self):
+        warning = self.warning(self.bea, "MedicalReader")
+        self.assertEqual(self.press(warning, self.bea).status_code, 302)
+        self.assertTrue(self.has(self.bea, "MedicalReader"))
+
+    def test_an_app_removed_after_the_warning_brings_a_new_warning(self):
+        give_app(self.bea)
+        warning = self.warning(self.bea, "MedicalReader")
+        second_step.reset(self.bea, by=SYSTEM)
+        again = self.press(warning, self.bea)
+        self.assertContains(again, SOMETHING_CHANGED)
+        self.assertContains(again, COULD_SET_ONE_UP)
+        self.assertFalse(self.has(self.bea, "MedicalReader"))
+
+    def test_an_app_set_up_after_the_warning_brings_a_new_warning(self):
+        warning = self.warning(self.bea, "MedicalReader")
+        give_app(self.bea)
+        again = self.press(warning, self.bea)
+        self.assertContains(again, SOMETHING_CHANGED)
+        self.assertNotContains(again, NO_APP_YET)
+        self.assertFalse(self.has(self.bea, "MedicalReader"))
+        self.assertEqual(self.press(again, self.bea).status_code, 302)
+
+    def test_the_warning_says_so_for_a_role_too(self):
+        install_default_roles(SYSTEM)
+        role = Role.objects.get(default_key="Medical")
+        response = self.admin.post(f"/access/{self.bea.pk}/give/", {"role": str(role.pk)})
+        self.assertContains(response, COULD_SET_ONE_UP)
 
 
 class OneTransactionTests(Staff, BunnyTransactionTestCase):

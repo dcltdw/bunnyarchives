@@ -22,7 +22,7 @@ from core.save import (
     versions,
 )
 from core.testing import BunnyTestCase
-from core.tests.helpers import ada, names_in, requirements_table
+from core.tests.helpers import ada, clock, names_in, requirements_table
 
 
 def make_role(name, *tags):
@@ -120,11 +120,11 @@ class DefaultRoleTests(BunnyTestCase):
         self.assertEqual(set(stored(plot).tags), DEFAULT_ROLES["Plot"])
         self.assertFalse(plot.deleted)
 
-    def test_putting_back_takes_effect_over_a_deletion_dated_a_little_ahead(self):
+    def test_putting_back_takes_effect_over_a_deletion_dated_days_ahead(self):
         install_default_roles(SYSTEM)
         plot = default("Plot")
-        ahead = timezone.now() + datetime.timedelta(seconds=20)
-        save(Delete(plot), by=ada, made_at=ahead)
+        with clock(timezone.now() + datetime.timedelta(days=3)):
+            save(Delete(plot), by=ada)
         put_back_default(plot, ada)
         self.assertFalse(stored(plot).deleted)
 

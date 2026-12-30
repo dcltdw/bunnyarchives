@@ -7,7 +7,6 @@ core.save.save. No exception raised here may quote a value.
 """
 
 import bisect
-import datetime
 import difflib
 import json
 import uuid
@@ -15,7 +14,6 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from django.db import models, transaction
-from django.utils import timezone
 
 from core.models import AwaitingMerge
 from core.records import PartKind, Record, all_kinds
@@ -259,8 +257,4 @@ def settle(awaiting: AwaitingMerge, by: Actor) -> Saved:
 
     Like diff, this does not check who is asking: the caller must.
     """
-    # The edit may be dated a little ahead of this clock (see save), and a settling dated
-    # no later than that could count as late and change nothing.
-    after_it = awaiting.created_at + datetime.timedelta(microseconds=1)
-    made_at = max(timezone.now(), after_it)
-    return save(Update(awaiting, {"settled": True}), by=by, made_at=made_at)
+    return save(Update(awaiting, {"settled": True}), by=by)

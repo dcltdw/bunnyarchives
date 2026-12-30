@@ -7,7 +7,7 @@ import uuid
 from unittest import mock
 
 from core import save as saving
-from core.models import Change, PartVersion
+from core.models import Change, PartVersion, RootLogEntry
 from core.save import (
     SYSTEM,
     Create,
@@ -19,7 +19,8 @@ from core.save import (
     save,
     versions,
 )
-from core.tests.models import Folder, Note, Page
+from core.tests.helpers import clock, root_mode
+from core.tests.models import Folder, Line, Note, Page
 from core.tests.test_delete import BY_PARENT, DELETED, LIVE, FamilyTestCase
 from core.tests.test_save import SaveTestCase, ada, bea
 
@@ -329,3 +330,173 @@ class LatePurgeTests(LateTestCase):
 
     def version_time(self, note, part):
         return PartVersion.objects.get(record_id=note.pk, part=part).made_at
+
+
+# What the clock said while it was wrong, and what the time really was once it was put right.
+WRONG_CLOCK = datetime.datetime(2027, 1, 4, 12, 0, tzinfo=datetime.UTC)
+RIGHT_CLOCK = WRONG_CLOCK - datetime.timedelta(days=3)
+TICK = datetime.timedelta(microseconds=1)
+
+
+class ClockPutRightTests(LateTestCase):
+    """The clock was days ahead when things were saved, and has since been corrected.
+
+    A change made now, on this machine, counts however far ahead what it replaces is dated,
+    and is dated just after that.
+    """
+
+    def note(self, **values):
+        note = Note(**{"title": "A", **values})
+        with clock(WRONG_CLOCK):
+            save(Create(note), by=ada)
+        return note
+
+    def folder_and_page(self):
+        folder, page = Folder(), Page()
+        page.folder = folder
+        with clock(WRONG_CLOCK):
+            save(Create(folder), Create(page), Create(Line(page=page)), by=ada)
+        return folder, page
+
+    def now(self, *ops, by=bea, minutes=0):
+        with clock(RIGHT_CLOCK + datetime.timedelta(minutes=minutes)):
+            done = save(*ops, by=by)
+        self.assertEqual(done.superseded, ())
+        return done
+
+    def assert_dated(self, done, made_at):
+        self.assertEqual({line.made_at for line in done.changes}, {made_at})
+        stored = Change.objects.filter(action_id=done.action_id)
+        self.assertEqual(set(stored.values_list("made_at", flat=True)), {made_at})
+
+    def version_time(self, record, part):
+        found = PartVersion.objects.get(record_kind=record.kind, record_id=record.pk, part=part)
+        return found.made_at
+
+    def test_a_state_and_a_credential_change_count(self):
+        note = self.note()
+        for part, value in (("status", "started"), ("secret", "s3cret")):
+            with self.subTest(part):
+                done = self.now(Update(note, {part: value}))
+                self.assertEqual(getattr(self.stored(note), part), value)
+                self.assertEqual(getattr(note, part), value)
+                self.assert_dated(done, WRONG_CLOCK + TICK)
+                self.assertEqual(self.version_time(note, part), WRONG_CLOCK + TICK)
+                self.assertEqual(versions(note)[part], done.changes[0].id)
+
+    def test_each_change_is_dated_after_the_one_it_replaces(self):
+        note = self.note()
+        for number, status in enumerate(("called", "started", "finished"), start=1):
+            done = self.now(Update(note, {"status": status}))
+            self.assert_dated(done, WRONG_CLOCK + number * TICK)
+        self.assertEqual(self.stored(note).status, "finished")
+
+    def test_when_it_was_received_is_what_the_clock_says(self):
+        note = self.note()
+        done = self.now(Update(note, {"status": "started"}))
+        self.assertEqual({line.received_at for line in done.changes}, {RIGHT_CLOCK})
+
+    def test_however_far_ahead(self):
+        note = Note(title="A")
+        with clock(RIGHT_CLOCK + datetime.timedelta(days=4000)):
+            save(Create(note), by=ada)
+        self.now(Update(note, {"status": "started"}))
+        self.assertEqual(self.stored(note).status, "started")
+
+    def test_written_content_is_dated_after_what_it_replaces_too(self):
+        note = self.note()
+        done = self.now(Update(note, {"title": "B"}, versions(note)))
+        self.assert_dated(done, WRONG_CLOCK + TICK)
+        self.assertEqual(self.version_time(note, "title"), WRONG_CLOCK + TICK)
+
+    def test_what_replaces_nothing_dated_ahead_keeps_the_time(self):
+        note = self.note()
+        with clock(WRONG_CLOCK):
+            save(Update(note, {"status": "called"}), by=ada)
+        other = Note(title="B")
+        self.assert_dated(self.now(Create(other)), RIGHT_CLOCK)
+        done = self.now(Update(other, {"status": "started"}), minutes=1)
+        self.assert_dated(done, RIGHT_CLOCK + datetime.timedelta(minutes=1))
+        # A value that is already what is stored replaces nothing.
+        done = self.now(
+            Update(note, {"status": "called"}), Update(other, {"status": "done"}), minutes=2
+        )
+        self.assert_dated(done, RIGHT_CLOCK + datetime.timedelta(minutes=2))
+
+    def test_everything_in_one_action_has_the_one_time(self):
+        note, other = self.note(), Note(title="B")
+        done = self.now(Create(other), Update(note, {"status": "started"}))
+        self.assert_dated(done, WRONG_CLOCK + TICK)
+        self.assertEqual(Note.objects.get(pk=other.pk).created_at, WRONG_CLOCK + TICK)
+        self.assertEqual(Change.objects.filter(action_id=done.action_id).count(), len(done.changes))
+
+    def test_delete_and_restore_count_and_take_what_is_under_them(self):
+        folder, page = self.folder_and_page()
+        with clock(WRONG_CLOCK):
+            save(Delete(folder), by=ada)
+            save(Restore(folder), by=ada)
+        done = self.now(Delete(folder))
+        self.assertEqual((folder.deleted, self.stored(page).deleted), (True, True))
+        self.assertEqual({line.made_at > WRONG_CLOCK for line in done.changes}, {True})
+        self.now(Restore(folder))
+        self.assertEqual((folder.deleted, self.stored(page).deleted), (False, False))
+
+    def test_what_goes_along_with_a_parent_is_not_dated_before_its_own_last_change(self):
+        folder, page = self.folder_and_page()
+        later = WRONG_CLOCK + datetime.timedelta(hours=1)
+        with clock(later):  # only the page: nothing else is dated as far ahead
+            save(Delete(page), by=ada)
+            save(Restore(page), by=ada)
+        done = self.now(Delete(folder))
+        # The restore, made at the same moment as the delete, was itself dated a tick later.
+        self.assert_dated(done, later + 2 * TICK)
+
+    def test_a_restore_under_a_deleted_parent_is_refused_not_quietly_logged(self):
+        folder, page = self.folder_and_page()
+        with clock(WRONG_CLOCK):
+            save(Delete(page), by=ada)
+            save(Restore(page), by=ada)
+            save(Delete(page), by=ada)
+            save(Delete(folder), by=ada)
+        with clock(RIGHT_CLOCK), self.assertRaisesMessage(Refusal, "still deleted"):
+            save(Restore(page), by=bea)
+
+    def test_a_move_under_a_deleted_parent_is_refused_not_quietly_logged(self):
+        folder, page = self.folder_and_page()
+        gone = Folder()
+        with clock(WRONG_CLOCK):
+            save(Create(gone), by=ada)
+            save(Delete(gone), by=ada)
+        with clock(RIGHT_CLOCK), self.assertRaisesMessage(Refusal, "has been deleted"):
+            save(Update(page, {"folder": gone}), by=bea)
+        self.assertEqual(self.stored(page).folder_id, folder.pk)
+
+    def test_a_purge_is_dated_after_what_it_empties(self):
+        note = self.note(secret="s3cret")
+        done = self.now(Purge(note, ("secret", "status")), by=SYSTEM)
+        self.assert_dated(done, WRONG_CLOCK + TICK)
+        self.assertEqual(self.stored(note).secret, "")
+
+    def test_root_mode_writes_the_same_time_to_both_logs(self):
+        note = self.note()
+        done = self.now(Update(note, {"status": "started"}), by=root_mode)
+        entry = RootLogEntry.objects.get(action_id=done.action_id)
+        self.assertEqual((entry.made_at, entry.at), (WRONG_CLOCK + TICK, RIGHT_CLOCK))
+        # The try that was dated too early left nothing behind.
+        self.assertEqual(RootLogEntry.objects.filter(what="change").count(), 1)
+
+    def test_a_change_that_carries_its_own_time_is_still_late_or_refused(self):
+        note = self.note()
+        with clock(RIGHT_CLOCK):
+            done = save(Update(note, {"status": "started"}), by=bea, made_at=RIGHT_CLOCK)
+            self.assertEqual(len(done.superseded), 1)
+            self.assertEqual(self.stored(note).status, "new")
+            with self.assertRaisesMessage(Refusal, "in the future"):
+                save(Update(note, {"status": "x"}), by=bea, made_at=WRONG_CLOCK + TICK)
+
+    def test_a_late_change_still_loses_to_one_made_since(self):
+        note = self.note()
+        self.now(Update(note, {"status": "started"}))
+        with clock(RIGHT_CLOCK):
+            done = save(Update(note, {"status": "called"}), by=ada, made_at=RIGHT_CLOCK)
+        self.assertEqual((len(done.superseded), self.stored(note).status), (1, "started"))

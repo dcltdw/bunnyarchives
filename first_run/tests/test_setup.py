@@ -8,7 +8,7 @@ from django.db import connection
 from django.test import Client
 from django.utils import timezone
 
-from core import policies
+from core import policies, tidy
 from core.grants import give, take_away
 from core.models import Change, Grant
 from core.policies import change, setup_is_finished
@@ -25,11 +25,13 @@ from first_run.tests.helpers import (
     SITE,
     NewSiteTestCase,
     code_in,
+    reissue,
+    shown_password,
     undone_afterwards,
 )
 from people import second_step
-from people.models import Authenticator
-from people.temporary import set_temporary_password
+from people.models import Authenticator, Person
+from people.temporary import password_seen, set_temporary_password
 from people.tests.helpers import at
 
 
@@ -340,11 +342,28 @@ class ClockPutRightTests(NewSiteTestCase):
                 self.wizard(client)  # but a new one is to be had at once
                 self.assertContains(client.get(SITE), 'value="Stoneharbor"')
 
-    def test_only_the_record_of_setup_is_dealt_with_this_way(self):
+    def test_the_accounts_made_meanwhile_can_be_changed_too(self):
         with self.while_ahead(datetime.timedelta(days=30)):
             ada = self.root_holder(ADA, app=False)
-        with self.assertRaisesMessage(Refusal, "later change"):
-            set_temporary_password(ada, SYSTEM)
+        password = set_temporary_password(ada, SYSTEM)
+        self.assertTrue(Person.objects.get(pk=ada.pk).check_password(password))
+
+
+class SetupPasswordLineTests(NewSiteTestCase):
+    """The wizard sets passwords for other people, and the line for each is always kept."""
+
+    def test_the_root_holders_it_makes(self):
+        change("audit-logging", False, by=SYSTEM)
+        self.wizard()
+        self.add_holder("Ada", ADA)
+        ada = Person.objects.get(email=ADA)
+        again = self.client.post(reissue(ada), {"seen": password_seen(ada)})
+        self.assertIsNotNone(shown_password(again))
+        tidy.run()
+        lines = Change.objects.filter(record_id=ada.pk, part="password")
+        self.assertEqual(
+            list(lines.values_list("actor_id", "always_logged")), [(None, True), (None, True)]
+        )
 
 
 class AtTheSameMomentTests(BunnyTransactionTestCase):

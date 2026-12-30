@@ -35,8 +35,12 @@
   {% for person in people %}
     <section class="item">
       <h3>{{ person.label }}{% if person.you %} (you){% endif %}</h3>
-      {% if person.temporary %}
+      {% if person.temporary and person.no_app %}
+        <p class="error"><strong>This account still has a temporary password</strong>, which whoever set it knows, <strong>and has no authenticator app.</strong> Whoever knows this account’s password could set one up and get this access. Make sure its owner has signed in and chosen their own password before you give them this, and ask them to set up the app as soon as you have saved it.</p>
+      {% elif person.temporary %}
         <p class="error"><strong>This account still has a temporary password</strong>, which whoever set it knows. Make sure its owner has signed in and chosen their own before you give them this.</p>
+      {% elif person.no_app %}
+        <p class="error"><strong>This account has no authenticator app.</strong> Whoever knows this account’s password could set one up and get this access. Make sure that only its owner knows the password, and ask them to set up the app as soon as you have saved this.</p>
       {% endif %}
       {% if person.lost %}
         <div class="loses">

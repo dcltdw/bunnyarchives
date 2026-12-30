@@ -121,8 +121,9 @@ def set_password(
     `check()` is run in the transaction that makes the change, with the database locked, so
     what it finds still holds when the password is written. It may raise Refusal.
 
-    Raises ValueError for an empty or over-long one, Busy, and Refusal if it did not take
-    effect. Whether it is a good enough password is for the caller to check.
+    Raises ValueError for an empty or over-long one, Busy, and Refusal if `verified_hash` or
+    `check` says it mustn't be done, or a rule does. Whether it is a good enough password is
+    for the caller to check.
     """
     hashed = hash_password(raw)  # before the database is locked
     try:
@@ -137,14 +138,9 @@ def set_password(
             values = {"password": hashed, "must_change_password": must_change}
             if must_change:
                 values["sign_in_stamp"] = new_stamp()
-            done = save(Update(person, values), by=by)
-            if done.superseded:
-                raise Refusal(
-                    "The password was not changed, because a later change is already stored. "
-                    "Check the clock of the computer it came from, then try again."
-                )
+            save(Update(person, values), by=by)
     except Refusal:
-        # save had already put what was then undone on the object.
+        # Whoever has the object is left with it as the database has it.
         person.refresh_from_db(fields=["password", "must_change_password", "sign_in_stamp"])
         raise
 
@@ -205,10 +201,5 @@ def sign_in_stands(request, person: Person | None = None) -> bool:
 
 
 def end_sign_ins(person: Person, by: Actor) -> None:
-    """Sign `person` out everywhere. Raises Refusal if that did not take effect."""
-    done = save(Update(person, {"sign_in_stamp": new_stamp()}), by=by)
-    if done.superseded:
-        raise Refusal(
-            "They have not been signed out, because a later change is already stored. Check "
-            "the clock of the computer it came from, then try again."
-        )
+    """Sign `person` out everywhere."""
+    save(Update(person, {"sign_in_stamp": new_stamp()}), by=by)

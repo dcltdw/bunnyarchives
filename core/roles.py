@@ -17,7 +17,6 @@ from core.save import (
     Restore,
     Update,
     after_save,
-    now_or_after,
     save,
     versions,
 )
@@ -183,4 +182,4 @@ def put_back_default(role: Role, by: Actor) -> None:
         }
         ops = [Restore(role)] if stored.deleted else []
         ops.append(Update(role, values, versions(stored)))
-        save(*ops, by=by, made_at=now_or_after(stored, ""))
+        save(*ops, by=by)

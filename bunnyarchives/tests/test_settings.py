@@ -6,6 +6,8 @@ from django.apps import apps
 from django.conf import settings
 from django.test import SimpleTestCase
 
+from bunnyarchives.hosts import is_local
+
 
 class SettingsTests(SimpleTestCase):
     def load(self, code="", **environment):
@@ -71,6 +73,31 @@ class SettingsTests(SimpleTestCase):
             "['example.org', 'www.example.org']",
         )
 
+    def test_no_debugging_on_a_site_with_a_public_address(self):
+        for hosts in ("example.org", ".example.org", "*", "localhost,127.0.0.1,example.org"):
+            with self.subTest(hosts):
+                told = self.refusal(BUNNY_DEBUG="1", BUNNY_HOSTS=hosts)
+                self.assertIn("BUNNY_DEBUG", told)
+                self.assertIn(repr(hosts.split(",")[-1]), told)
+        # Without debugging, any address may be served.
+        self.output("", BUNNY_HOSTS="example.org,*")
+
+    def test_a_port_in_the_hosts_is_said_to_be_the_trouble(self):
+        for host in ("localhost:8000", "192.168.1.23:8000", "[::1]:8000"):
+            with self.subTest(host):
+                told = self.refusal(BUNNY_DEBUG="1", BUNNY_HOSTS=f"localhost,{host}")
+                self.assertIn("Leave the port out", told)
+                self.assertIn(repr(host), told)
+                self.assertNotIn("public web address", told)
+
+    def test_debugging_from_a_phone_on_the_home_network(self):
+        code = "print(settings.DEBUG, settings.ALLOWED_HOSTS)"
+        self.assertEqual(
+            self.output(code, BUNNY_DEBUG="1", BUNNY_HOSTS="localhost,127.0.0.1,192.168.1.23"),
+            "True ['localhost', '127.0.0.1', '192.168.1.23']",
+        )
+        self.output(code, BUNNY_DEBUG="1")  # and with the hosts it has by itself
+
     def test_database_is_in_the_data_folder(self):
         code = "print(settings.DATABASES['default']['NAME'])"
         self.assertEqual(self.output(code), str(settings.BASE_DIR / "data" / "bunnyarchives.sqlite3"))
@@ -109,3 +136,69 @@ class SettingsTests(SimpleTestCase):
                 "base-uri": ["'self'"],
             },
         )
+
+
+class LocalHostTests(SimpleTestCase):
+    """Which entries of BUNNY_HOSTS keep the site to this computer and its own network."""
+
+    def test_this_computer_and_its_own_network(self):
+        for host in (
+            "localhost",
+            "LocalHost",
+            "localhost.",
+            "app.localhost",
+            ".localhost",
+            "stoneharbor.local",
+            ".local",
+            "stoneharbor",
+            "stone-harbor2",
+            "127.0.0.1",
+            "127.1.2.3",
+            "10.0.0.5",
+            "172.16.0.1",
+            "192.168.1.23",
+            "169.254.10.10",
+            "::1",
+            "[::1]",
+            "fe80::1",
+            "[fe80::1]",
+            "fd12:3456::1",
+            "[fd12:3456::1]",
+            "fc00::1",
+            "172.31.255.255",
+        ):
+            with self.subTest(host):
+                self.assertTrue(is_local(host))
+
+    def test_everywhere_else(self):
+        for host in (
+            "*",
+            ".example.org",
+            "*.example.org",
+            "example.org",
+            "www.example.org",
+            "localhost.example.org",
+            "example.local.org",
+            "notlocalhost.org",
+            ".org",
+            ".stoneharbor",
+            "8.8.8.8",
+            "172.32.0.1",
+            "192.169.0.1",
+            "2606:4700::1111",
+            "[2606:4700::1111]",
+            "::ffff:8.8.8.8",
+            "[::1",
+            "192.168.1.23:8000",
+            "",
+            # Python calls these private, but none is a home network's.
+            "[2002:808:808::1]",  # 6to4 of 8.8.8.8
+            "2001:db8::1",
+            "0.0.0.0",
+            "192.0.2.1",
+            "198.18.0.1",
+            "240.0.0.1",
+            "100.64.0.1",
+        ):
+            with self.subTest(host):
+                self.assertFalse(is_local(host))

@@ -9,12 +9,14 @@ import uuid
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Max
 from django.utils import timezone
 
 from core import policies
 from core.models import Change, Grant, PartVersion, Role
 from core.roles import DEFAULT_ROLES
 from core.save import (
+    WHEN_MADE,
     Actor,
     Create,
     Delete,
@@ -22,7 +24,6 @@ from core.save import (
     Restore,
     Update,
     after_save,
-    now_or_after,
     save,
     versions,
 )
@@ -225,7 +226,7 @@ def take_away(grant: Grant, by: Actor) -> None:
     """Take a Role or tag away. The grant is kept, saying who did it and when.
 
     There can be two grants in force for the same thing, such as when an old one is restored
-    after it was given again. They all go, as one action, or the person would still have it.
+    after it was given again. They all go, or none do, or the person would still have it.
     """
     with transaction.atomic():
         stored = Grant.all_objects.get(pk=grant.pk)
@@ -233,14 +234,17 @@ def take_away(grant: Grant, by: Actor) -> None:
             person_id=stored.person_id, role_id=stored.role_id, tag=stored.tag, removed_at=None
         ).exclude(pk=stored.pk)
         grants = list(others.order_by("created_at", "pk"))
-        if stored.removed_at is None:  # even if deleted, so restoring it gives nothing back
-            grants.append(grant)
+        in_force = stored.removed_at is None
+        if in_force:  # even if deleted, so restoring it gives nothing back
+            grants.append(stored)
         if grants:
             _remove(grants, by)
+    if in_force:  # only now that none of it can be undone
+        grant.removed_by, grant.removed_at = stored.removed_by, stored.removed_at
 
 
 def remove_all_staff_access(person_id, by: Actor) -> None:
-    """Take away every Role and tag a person holds, except root, as one action."""
+    """Take away every Role and tag a person holds, except root: all of them, or none."""
     _check_person_id(person_id)
     with transaction.atomic():
         held = Grant.objects.filter(person_id=person_id, removed_at=None).exclude(tag="root")
@@ -248,10 +252,28 @@ def remove_all_staff_access(person_id, by: Actor) -> None:
             _remove(held, by)
 
 
+def _dated_ahead(grant, now):
+    """The date ahead of the clock that a removal of this grant would be dated after, or None."""
+    versions_of_removal = PartVersion.objects.filter(
+        record_kind=grant.kind, record_id=grant.pk, part__in=("removed_by", "removed_at")
+    )
+    last = versions_of_removal.aggregate(Max("made_at"))["made_at__max"]
+    return last if last and last >= now else None
+
+
 def _remove(grants, by):
-    when = max(now_or_after(grant, "removed_at", "removed_by") for grant in grants)
-    removal = {"removed_by": by.person_id, "removed_at": when}
-    save(*(Update(grant, removal) for grant in grants), by=by, made_at=when)
+    """Record these grants as taken away. In a transaction, so that it is all of them or none.
+
+    One save gives everything one date, so a grant that is dated ahead of the clock, as after
+    it has been wrong, is saved apart: its date mustn't be given to a removal that is made now.
+    """
+    removal = {"removed_by": by.person_id, "removed_at": WHEN_MADE}
+    now = timezone.now()
+    together = {}  # a date ahead of the clock, or None -> the grants to save as one action
+    for grant in grants:
+        together.setdefault(_dated_ahead(grant, now), []).append(grant)
+    for group in together.values():
+        save(*(Update(grant, removal) for grant in group), by=by)
 
 
 def _tags_from(grants) -> dict[uuid.UUID, frozenset[str]]:

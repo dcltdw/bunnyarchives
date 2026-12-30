@@ -34,7 +34,7 @@ and these commands typed in a terminal, in this folder.
    ```sh
    python manage.py migrate
    python manage.py start_setup
-   BUNNY_DEBUG=1 uvicorn --no-proxy-headers bunnyarchives.asgi:application
+   BUNNY_DEBUG=1 python -m uvicorn --no-proxy-headers bunnyarchives.asgi:application
    ```
 
    Open <http://127.0.0.1:8000/setup/> and type the code (see **Set up a new site**, below).
@@ -91,10 +91,18 @@ Check each email address as you type it: the wizard can't change it. If one is w
 one (raising the maximum first if you are at it), and once the site is open take root from the wrong
 one, in root mode.
 
-**If the server's clock was wrong** while you were setting up, correct it and run `start_setup`
-again. Accounts are different: one made while the clock was ahead can't have its password changed
-until that time comes round. Add another root holder in its place (raising the maximum first if you
-are at it), or, on a site that isn't open yet, delete the `data` folder and start again.
+**If the server's clock was wrong**, correct it, and if you are still setting up, run `start_setup`
+again for a new code. What was saved while the clock was wrong can still be changed once it is
+right: passwords can be changed, access given meanwhile can be taken away, and accounts can be
+deleted. A change to something that is dated ahead can be recorded just after that date, so the
+history can show a later date than the day it was really made.
+
+Wrong passwords and codes typed while the clock was ahead are the exception. Five can keep that
+email locked from that address, and ten wrong codes can keep the account's codes locked from
+anywhere, until that date. Resetting the account's authenticator app forgets them, even for an
+account with no app: see "To start again" under
+[A code from an authenticator app](#a-code-from-an-authenticator-app). It also signs the person out
+everywhere, and takes their app away if they have one.
 
 **Writing the answers in advance.** Copy [docs/setup-file.example.toml](docs/setup-file.example.toml)
 to somewhere outside this folder, as it will hold people's names and email addresses, edit it, and
@@ -195,8 +203,10 @@ account**.
 
 When a change would give root, `TagAdmin` or `MedicalReader` to someone who still has a temporary
 password, the warning says so: whoever set that password could sign in as them until they have
-chosen their own. If the stored password of someone who would gain one of these tags changes
-while the warning is on screen, pressing its button saves nothing and the next warning names them.
+chosen their own. It also says when such a person has no authenticator app: whoever knows that
+account's password could set one up and get the access. It only warns. If the stored password of
+someone who would gain one of these tags changes while the warning is on screen, pressing its button
+saves nothing and the next warning names them.
 
 ### Root mode
 
@@ -273,7 +283,8 @@ This clears what is past its time, and says how many of each:
 
 - change log lines older than the **Audit retention** policy (3 years unless changed);
 - lines written while **Audit logging enabled** was off, except what is always logged: root mode,
-  tags, Roles and policies, and accounts deleted or restored;
+  tags, Roles and policies, accounts deleted or restored, and one person (or a command or the setup
+  wizard) setting another's password;
 - sign-ins that have run out, and old counts of wrong tries and used codes.
 
 It never touches the root log. **What it clears can't be got back**, so it is wary of the clock:
@@ -301,7 +312,7 @@ These are environment variables, set with `export` like the one above.
 | `BUNNY_KEYS_FILE` | Where the key file is | The database can't be opened |
 | `BUNNY_DATA_DIR` | The folder for the database | `data` in this folder |
 | `BUNNY_HOSTS` | Web addresses the site answers to, separated by commas | Only this computer |
-| `BUNNY_DEBUG` | `1` shows detailed error pages and allows sign-in cookies over plain `http`. **Only while developing** | Off |
+| `BUNNY_DEBUG` | `1` shows detailed error pages and allows sign-in cookies over plain `http`. **Only while developing**: with it on, the site won't start if `BUNNY_HOSTS` has a public web address | Off |
 | `BUNNY_MODE` | How the program runs. Only `site` exists so far | `site` |
 | `BUNNY_SETUP_FILE` | Answers for the setup wizard, written in advance | The wizard's boxes start empty or with the usual values |
 
