@@ -429,10 +429,10 @@ server can delete an entry either, though a server that has been broken into cou
 under new names. A volunteer's sign-in can delete an entry, and could then add another in its
 place, so never delete anything in that bucket.
 
-**If it doesn't**, search for **CloudFormation** in **Oregon**, open `bunnyarchives-storage` and
-its **Events**: the first line that says *CREATE_FAILED* says why, such as a bucket name that is
-taken. Turn termination protection off (**Stack actions**, **Edit termination protection**),
-delete the stack, and run the commands again.
+**If the last command doesn't print `CREATE_COMPLETE`**, search for **CloudFormation** in
+**Oregon**, open `bunnyarchives-storage` and its **Events**: the first line that says
+*CREATE_FAILED* says why, such as a bucket name that is taken. Turn termination protection off
+(**Stack actions**, **Edit termination protection**), delete the stack, and run the commands again.
 
 ### 6. Make the server
 
@@ -462,6 +462,12 @@ It should print `/dev/sda1`. If it prints anything else, stop and ask whoever wr
 name under your domain that nothing uses yet, such as `larp.example.org`, over the bare
 `example.org`: the bare domain's A record may carry a website, and email too if the domain's mail
 record points at it.
+
+**See now that nothing uses the name**: look at the domain's records, and change nothing. On the
+domain's page at Pair Domains, if there is **Edit DNS**, click it and look at the **Current
+Settings** and **Forwarding** tabs. If there is **Use Our DNS** instead, don't click it: look
+where the records are kept now (step 7 says where). If you can't tell, ask whoever writes the
+program.
 
 Then make the server:
 
@@ -517,16 +523,18 @@ The record, wherever it is made:
 
 Add no *AAAA* record. If something is already at your host name (a record of type A, AAAA or
 CNAME, or forwarding), **stop and ask** whoever writes the program, unless you know that nothing
-uses it.
+uses it, email included.
 
 **First look, and change nothing.** Sign in at <https://www.pairdomains.com/login.html>, click
-the domain, and look at its **DNS** section. **Edit DNS** there means that *Custom DNS* is on.
-**Use Our DNS** means that it is off. Then follow the one of these three cases that is yours.
+the domain, and look on its page for one of two buttons. **Edit DNS** means that *Custom DNS* is
+on. **Use Our DNS**, in the **DNS** section, means that it is off. Then follow the one of these
+three cases that is yours.
 
 **It is off, and the domain has a website or email** (if you aren't sure, take it that it has).
 **Stop. Don't click *Use Our DNS*.** Its records are kept by the company that runs the name servers
-shown for the domain: add the one record above there, or ask whoever writes the program. You have
-then finished this step.
+shown for the domain: add the one record above there, or ask whoever writes the program. If the
+name servers shown are Pair's own, or you can't tell whose they are, ask whoever writes the
+program. Once the record is there, you have finished this step.
 
 **It is off, and nothing uses the domain.**
 
@@ -549,9 +557,9 @@ servers back, and click **Change NS**.
 
 1. Open the **Current Settings** tab. Look for a record with your host name, of type **A**,
    **AAAA** or **CNAME**, and on the **Forwarding** tab for an entry for that name. If there is
-   one, stop and ask, unless you know that nothing uses it. If nothing does, write it down, then
-   delete it. **Delete only website forwarding, never email forwarding.** If a record can't be
-   changed because a service needs it, ask.
+   one, stop and ask, unless you know that nothing uses it, email included. If nothing does,
+   write it down, then delete it. **Delete only website forwarding, never email forwarding.** If a
+   record can't be changed because a service needs it, ask.
 2. Under **DNS Settings**, set **Time to Live** to `300`. If it won't take 300, use the smallest
    number it does take. This is the domain's default, so it may change the other records too.
 3. Open the **Add New Record** tab and make the record: type **A**, your host name, and the four
