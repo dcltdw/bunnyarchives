@@ -34,8 +34,9 @@ Parameters:
   Practice:
     Type: String
     Description: >-
-      true for a practice server, which sends no email, takes no payment and can change nothing
-      in storage. false for the site.
+      true for a practice server, false for the site. So far only what AWS lets the server do
+      differs: a practice server may read storage and change nothing. Sending no email and taking
+      no payment there is still to be built.
     AllowedValues: ["true", "false"]
   BackupsBucketName:
     Type: String
@@ -202,7 +203,9 @@ Resources:
             # Before the install, which must know what kind of server it is on.
             install -d -m 755 /etc/bunnyarchives
             printf '%s\n' '# Written at the first start: see "The settings file" in docs/running/server.md.' \
-                'BUNNY_PRACTICE=${PracticeSwitch}' 'BUNNY_REGION=${AWS::Region}' >/etc/bunnyarchives/site.env
+                'BUNNY_PRACTICE=${PracticeSwitch}' 'BUNNY_REGION=${AWS::Region}' \
+                'BUNNY_BACKUPS_BUCKET=${BackupsBucketName}' \
+                'BUNNY_REMOVALS_BUCKET=${RemovalsBucketName}' >/etc/bunnyarchives/site.env
 
             retry 30 20 apt-get -o DPkg::Lock::Timeout=60 update
             retry 30 20 apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends git ca-certificates

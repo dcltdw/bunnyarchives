@@ -465,7 +465,25 @@ class FirstStartTests(unittest.TestCase):
         )
         settings = (done.folder / "site.env-at-install").read_text().splitlines()
         lines = [line for line in settings if not line.startswith("#")]
-        self.assertEqual(lines, ["BUNNY_PRACTICE=0", "BUNNY_REGION=us-east-2"])
+        # The buckets' names, for the backups and the list of removals to come: the stack can't
+        # change the server afterwards. Not BUNNY_BACKUPS or BUNNY_REMOVALS, which will switch
+        # those on.
+        self.assertEqual(
+            lines,
+            [
+                "BUNNY_PRACTICE=0",
+                "BUNNY_REGION=us-east-2",
+                "BUNNY_BACKUPS_BUCKET=made-up-backups",
+                "BUNNY_REMOVALS_BUCKET=made-up-removals",
+            ],
+        )
+        # bunny and install.sh take the file as it is written.
+        checked = subprocess.run(
+            ["bash", "-c", 'source "$1"; SITE_ENV=$2; check_settings', "bash",
+             str(AWS.parent / "bunny"), str(done.folder / "site.env-at-install")],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
 
     def test_a_practice_server_is_told_that_it_is_one_before_the_install(self):
         done = self.run_it(practice="true")
