@@ -239,9 +239,11 @@ whole update.
 
 ## Set up AWS
 
-Once, for a new site. You need the AWS account, the sign-in for Pair Domains
-(<https://www.pairdomains.com/>), where the web address is managed, the password manager that the
-two of you share, and an authenticator app on each of your phones.
+Once, for a new site. You need the AWS account; a sign-in to Cloudflare
+(<https://dash.cloudflare.com/login>) that can change the site's domain, as that is where the
+domain's *DNS records* are kept, the ones that say where its web address and its email lead; the
+sign-in for Pair Domains (<https://www.pairdomains.com/>), where the domain is registered; the
+password manager that the two of you share; and an authenticator app on each of your phones.
 
 As you go, note in the shared password manager: your sign-in page's address, the web address, the
 full ID of the version to install, the two bucket names and the picture's ID. None is secret, and
@@ -287,7 +289,27 @@ themselves and doesn't use it day to day.
 
 You should see the device in the list.
 
-Then do the same at Pair Domains, if it has no second step yet:
+Then do the same at the two places that look after the domain. Whoever gets into Cloudflare can
+send the web address somewhere else, and whoever gets into Pair Domains can move the whole domain
+away.
+
+**Cloudflare**, on each sign-in that can change the domain, if it has no second step yet. First
+see that Cloudflare has verified that sign-in's email address: without that, a second step can
+lock you out.
+
+1. Sign in at <https://dash.cloudflare.com/login>.
+2. Open the **My Profile** dropdown, select **My Profile**, then **Authentication**.
+3. Under **Two-Factor Authentication**, add **Mobile App Authentication**: select **Add** beside
+   it (you may have to select **Set up** first).
+4. Scan the QR code with an authenticator app, and type the code from the app. When it asks you to
+   confirm who you are, give your password, or the code it emails you.
+5. Select **Next** until it shows the *backup codes*, and save them in the shared password manager.
+   If you use **Download**, delete the file once they are saved. Select **Next** to finish.
+
+A backup code gets you in if you lose the phone; each works once. Without the phone or a code,
+getting back in takes days, and Cloudflare may not be able to let you in.
+
+**Pair Domains**, if it has no second step yet:
 
 1. Sign in at <https://www.pairdomains.com/login.html>.
 2. Choose **Account Settings** from the drop-down menu, then **2FA settings**, then **Turn on
@@ -463,11 +485,13 @@ name under your domain that nothing uses yet, such as `larp.example.org`, over t
 `example.org`: the bare domain's A record may carry a website, and email too if the domain's mail
 record points at it.
 
-**See now that nothing uses the name**: look at the domain's records, and change nothing. On the
-domain's page at Pair Domains, if there is **Edit DNS**, click it and look at the **Current
-Settings** and **Forwarding** tabs. If there is **Use Our DNS** instead, don't click it: look
-where the records are kept now (step 7 says where). If you can't tell, ask whoever writes the
-program.
+**See now that nothing uses the name**: look at the domain's records in Cloudflare, and change
+nothing. Sign in at <https://dash.cloudflare.com/login>, then open the **DNS Records** page:
+<https://dash.cloudflare.com/?to=/:account/:zone/dns/records>. If it asks, pick the account and
+the domain. In the list, look in the **Name** column for your *host name*: everything before the
+domain, such as `larp` for `larp.example.org`. (The bare domain may show as `@`, or as the domain
+itself.) If anything is already there, whatever its type, stop and ask whoever writes the
+program. Do the same if you can't find the domain there.
 
 Then make the server:
 
@@ -505,67 +529,32 @@ gives every account (the *default VPC*), so it fails if someone deleted that.
 
 ### 7. Point the address at the server
 
-You add one record, which leads the web address to the four numbers from step 6. The web address
-is managed at Pair Domains.
+You add one record in Cloudflare, which leads the web address to the four numbers from step 6.
+The domain is registered at Pair Domains, but its records are kept at Cloudflare, so Cloudflare is
+where you add it.
 
-> **Don't click *Use Our DNS* yet.** It changes the domain's name servers at once, and **all the
-> current DNS settings for its web and email are overwritten**. A website or email on the domain
-> stops working until its records have been made again.
+> **At Pair Domains, change nothing: don't click *Use Our DNS*, and don't change the name
+> servers.** Either would take the domain away from its records at Cloudflare, and a website or
+> email on the domain could stop working.
 
-The record, wherever it is made:
+1. Open the domain's **DNS Records** page in Cloudflare, as in step 6.
+2. Before you change anything, select **Import and Export**, then **Export** (not import), and keep
+   the file: it shows what was there.
+3. Look once more for your host name in the list. If anything is there, stop and ask.
+4. Select **Add record**, and fill in:
+   - **Type**: **A**
+   - **Name**: your host name, such as `larp` for `larp.example.org`. For the bare domain, `@`.
+   - **IPv4 address**: the four numbers from step 6
+   - **Proxy status**: **DNS only**, with a grey cloud. If it shows **Proxied**, with an orange
+     cloud, switch it off: the server gets its own certificate, so visitors must reach it
+     directly.
+   - **TTL**: **Auto**, which is five minutes for a record that is **DNS only**
+5. Select **Save**.
 
-- Type: **A**
-- Name, or host: your **host name**. For the bare domain, such as `example.org`, it is `@` (or
-  left blank). For a name under it, it is everything before the domain: `larp` for
-  `larp.example.org`.
-- Value, or address: the four numbers from step 6
-- TTL: **300** seconds (5 minutes)
+You should see the new record in the list, marked **DNS only**. If you typed something wrong,
+select **Edit** on that record, put it right, and select **Save**.
 
-Add no *AAAA* record. If something is already at your host name (a record of type A, AAAA or
-CNAME, or forwarding), **stop and ask** whoever writes the program, unless you know that nothing
-uses it, email included.
-
-**First look, and change nothing.** Sign in at <https://www.pairdomains.com/login.html>, click
-the domain, and look on its page for one of two buttons. **Edit DNS** means that *Custom DNS* is
-on. **Use Our DNS**, in the **DNS** section, means that it is off. Then follow the one of these
-three cases that is yours.
-
-**It is off, and the domain has a website or email** (if you aren't sure, take it that it has).
-**Stop. Don't click *Use Our DNS*.** Its records are kept by the company that runs the name servers
-shown for the domain: add the one record above there, or ask whoever writes the program. If the
-name servers shown are Pair's own, or you can't tell whose they are, ask whoever writes the
-program. Once the record is there, you have finished this step.
-
-**It is off, and nothing uses the domain.**
-
-1. Write down the name servers shown for the domain now.
-2. Click **Use Our DNS**, tick **I have read and agree to the Domain Name Registration
-   Agreement**, and click **Turn On**.
-3. Go on to *Add the record*, below.
-
-To undo it: click **Edit DNS**, then **Turn Off Custom DNS**, and confirm. Put the old name
-servers back, and click **Change NS**.
-
-**It is on.**
-
-1. Click **Edit DNS**.
-2. Before you change anything, click **Download DNS Zone**, in the **DNS Settings** section, and
-   keep the file: it is the record of what was there.
-3. Go on to *Add the record*.
-
-**Add the record**, on the Custom DNS page (**Edit DNS**):
-
-1. Open the **Current Settings** tab. Look for a record with your host name, of type **A**,
-   **AAAA** or **CNAME**, and on the **Forwarding** tab for an entry for that name. If there is
-   one, stop and ask, unless you know that nothing uses it, email included. If nothing does,
-   write it down, then delete it. **Delete only website forwarding, never email forwarding.** If a
-   record can't be changed because a service needs it, ask.
-2. Under **DNS Settings**, set **Time to Live** to `300`. If it won't take 300, use the smallest
-   number it does take. This is the domain's default, so it may change the other records too.
-3. Open the **Add New Record** tab and make the record: type **A**, your host name, and the four
-   numbers in the box for the address. Click **Add Record**.
-
-You should see the new line in **Current Settings**.
+Add this one record and no other: no *AAAA* record. Change and delete nothing else on the domain.
 
 ### 8. Check the server
 
@@ -583,9 +572,10 @@ some lines about the first start finishing. `status` should say *active*, *activ
 yes*, and `df` should show a disk of about 58G. Open `https://<ADDRESS>/` in your browser: you
 should see a page headed *Not open yet*.
 
-**If the address doesn't lead anywhere yet**, and you turned *Custom DNS* on or put other name
-servers in place: a change of name servers can take much longer than ten minutes to spread,
-sometimes many hours. Wait, and try again.
+**If the address doesn't lead anywhere yet**: if anybody tried it before the record was there,
+their computer or network may remember for about half an hour that there was nothing. Wait, and
+try again. If it still leads nowhere after an hour, look at the record in Cloudflare again, and ask
+whoever writes the program.
 
 **If the browser warns about the certificate** and the address has been leading to the server for
 a while: `sudo systemctl restart caddy`, and try again after a minute.

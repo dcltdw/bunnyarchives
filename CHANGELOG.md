@@ -24,7 +24,8 @@ starts a fresh one.
   opens only ports 80 and 443, and installs the site at its first start. `deploy/make_keys.py`
   makes the keys and stores them in both regions, and the server fetches them into memory at each
   start, and tries again every five minutes if it couldn't. "Set up AWS" in
-  `docs/running/server.md` says how, with the steps for a web address at Pair Domains.
+  `docs/running/server.md` says how, with the steps for a web address registered at Pair Domains
+  whose DNS records are at Cloudflare.
 - A fourth key, `backup`, in the key file. `python -m bunnyarchives.keys add-missing <path>`
   adds it to an older file.
 - `docs/requirements/incoming-requirements.md`: the running requirements
