@@ -22,7 +22,8 @@ starts a fresh one.
   the list of removals) and `deploy/aws/server.yaml`, each with a stack policy. The server has no
   stored password or key, opens only ports 80 and 443, and installs the site at its first start.
   `deploy/make_keys.py` makes the keys and stores them in both regions, and the server fetches
-  them into memory at each start. "Set up AWS" in `docs/running/server.md` says how.
+  them into memory at each start, and tries again every five minutes if it couldn't. "Set up
+  AWS" in `docs/running/server.md` says how.
 - A fourth key, `backup`, in the key file. `python -m bunnyarchives.keys add-missing <path>`
   adds it to an older file.
 - `docs/requirements/incoming-requirements.md`: the running requirements

@@ -180,7 +180,8 @@ copies) or `/var/lib/bunnyarchives-update`. If that isn't enough, make the disk 
 **To make the disk bigger**, on the AWS website, in Ohio: **EC2**, **Volumes**, tick the server's
 60 GB disk, **Actions**, **Modify volume**, type the new size, **Modify**. Then
 [restart the server](#restart-the-server) at a quiet time: it takes up the new room as it starts,
-and `df -h /` shows it. A disk can't be made smaller again.
+and `df -h /` shows it. A disk can't be made smaller again, and a bigger one costs more each
+month.
 
 ## Restart the server
 
@@ -191,8 +192,9 @@ and never during an event:
 sudo reboot
 ```
 
-The session ends. After a few minutes, open the site. **If it doesn't come back**, sign in again
-and look:
+The session ends. After a few minutes, open the site. If the keys couldn't be fetched as it
+started, the server tries again every five minutes by itself. **If it still doesn't come back**,
+sign in again and look:
 
 ```sh
 sudo bunny status
@@ -221,6 +223,19 @@ instance type**, choose one whose name starts `t4g.` or another with an ARM proc
 To install a new version of the program, use [`bunny update`](#update-the-site), never the
 stack.
 
+**If the server's stack ever has to be updated**, because a new version says so, start from the
+template the stack was made with, not the newest one. The AWS website shows it
+(**CloudFormation**, the stack, the **Template** tab), or in CloudShell:
+
+```sh
+aws cloudformation get-template --region us-east-2 --stack-name bunnyarchives-server \
+    --query TemplateBody --output text > server-now.yaml
+```
+
+Change only what you were told to, and keep every parameter's existing value. Leave the part
+under `Server` exactly as it is, comments included: if anything there changes, AWS refuses the
+whole update.
+
 ## Set up AWS
 
 Once, for a new site. You need the AWS account, the place where the web address's DNS records are
@@ -235,6 +250,26 @@ you'll want them again. Where a command below has `<ADDRESS>`, `<COMMIT>`, `<BAC
 **The account must be able to use both Ohio and Oregon, and to have users of its own.** If you
 sign in to it with Google or the like and AWS calls what you have a *project*, it may work in one
 region only. Ask whoever writes the program before going on.
+
+### Before you start: the account must be on the Paid plan
+
+AWS offers a new account a *Free* plan or a *Paid* one. An account on the **Free plan is closed
+after six months, or sooner if its credits run out**, and 90 days after that everything in it is
+erased, the backups too. Check before anything is made:
+
+1. Sign in at <https://console.aws.amazon.com/> as **Root user**.
+2. On the first page, *Console Home*, look at the **Cost and usage** box. If it speaks of a free
+   plan or the days left in one, press **Upgrade plan**, read what it says, and press **Upgrade
+   account**.
+3. Make sure: press the **CloudShell** button at the top (`>_`), wait for the `$` prompt, and type:
+
+   ```sh
+   aws freetier get-account-plan-state --region us-east-1 --query accountPlanType --output text
+   ```
+
+**It should print `PAID`.** If it prints `FREE`, upgrade and ask again. An account opened before
+July 2025 has neither plan; if you get an error instead of a word, check how old the account is,
+and ask whoever writes the program. On the Paid plan you pay for what the credits don't cover.
 
 ### 1. Add a second sign-in step to the account
 
@@ -265,7 +300,8 @@ Still as the root user:
    an IAM user**. Keep the password it makes, with **Users must create a new password at next
    sign-in** ticked. Press **Next**, add the user to `volunteers`, and create it.
 4. You see the **Console sign-in URL**, the user name and a password. Put the URL in the shared
-   password manager. Hand the password to that person only, in person.
+   password manager. Hand the password to that person only, in person. **Don't press *Download
+   .csv file***: it would leave the password in a file on your computer.
 5. Do steps 3 and 4 for the other volunteer.
 
 Then each of you: sign out, open the sign-in URL, sign in, and choose a password of your own.
@@ -315,11 +351,18 @@ and two more lines saying where. **Do that now.** Search for **Systems Manager**
 whole of it, from `{` to `}`, into a new secure note in the shared password manager, and nowhere
 else. **If these keys are lost, the database and every backup are lost with them.**
 
+Then open the note again and check that it starts with `{`, ends with `}`, and has all four
+names in it: `database`, `django-secret`, `authenticator` and `backup`.
+
 If it says *There are already keys*, delete nothing: they are the ones to keep. If it says
 anything about one region only, see below.
 
-If CloudShell was closed in the meantime, type `cd bunnyarchives` before the commands that
-follow.
+If it says *There are keys in ... now*, run `python3 -m deploy.make_keys` again: it says which
+regions have keys, and changes nothing if either does.
+
+**CloudShell keeps its files separately in each region.** So whenever you come back to it, choose
+**US East (Ohio)** at the top right again before opening it, then type `cd bunnyarchives`. If that
+says there is no such file or folder, run the first three commands above again.
 
 ### If only one region has the keys
 
@@ -334,6 +377,9 @@ Both regions need the same keys. **Never make a second set**: copy the set there
    parameter**.
 4. See that the shared password manager has the same value.
 
+If both regions have keys, open both and see that the values are the same. If they differ, change
+nothing, and ask whoever writes the program.
+
 ### 5. Make the storage
 
 > **Read this first: it can't be undone.** The backups bucket is locked in AWS's *compliance*
@@ -344,7 +390,7 @@ Both regions need the same keys. **Never make a second set**: copy the set there
 
 Choose two bucket names that nobody else in the world has, in small letters, digits and hyphens,
 such as your site's name followed by `-backups` or `-removals` and a few random letters. In
-CloudShell, in the `bunnyarchives` folder:
+CloudShell, in Ohio, in the `bunnyarchives` folder (see the end of step 4):
 
 ```sh
 aws cloudformation create-stack --region us-west-2 \
@@ -372,7 +418,11 @@ delete the stack, and run the commands again.
 
 ### 6. Make the server
 
-First find Ubuntu's newest picture of 26.04 for ARM. In CloudShell:
+**From this step it costs money**: about $33 a month, until the server is deleted. A server that
+is only stopped still costs for its disk and address.
+
+First find Ubuntu's newest picture of 26.04 for ARM. In CloudShell, in Ohio, in the
+`bunnyarchives` folder, as before:
 
 ```sh
 aws ssm get-parameter --region us-east-2 \
