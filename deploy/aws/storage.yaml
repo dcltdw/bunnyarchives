@@ -104,6 +104,9 @@ Resources:
 
   RemovalsPolicy:
     Type: AWS::S3::BucketPolicy
+    # Stays with the bucket if the stack is deleted, or the refusal below would go with it.
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
     Properties:
       Bucket: !Ref Removals
       PolicyDocument:
@@ -119,3 +122,18 @@ Resources:
             Condition:
               Bool:
                 aws:SecureTransport: "false"
+          # An entry can be added, never overwritten, by anybody: AWS takes a write only with the
+          # header "If-None-Match: *", which makes it fail if the name is taken. So a server that
+          # has been broken into can't rewrite what was removed, and a restore can't be misled.
+          - Sid: AddButNeverOverwrite
+            Effect: Deny
+            Principal: "*"
+            Action: s3:PutObject
+            Resource: !Sub "${Removals.Arn}/*"
+            Condition:
+              "Null":
+                s3:if-none-match: "true"
+              # An upload in parts can carry the header only at its last step, which is the one
+              # that makes the object.
+              Bool:
+                s3:ObjectCreationOperation: "true"

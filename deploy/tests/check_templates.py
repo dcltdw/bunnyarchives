@@ -370,13 +370,63 @@ class StorageTests(unittest.TestCase):
         for absent in ("ObjectLockEnabled", "ObjectLockConfiguration", "LifecycleConfiguration"):
             self.assertNotIn(absent, properties)
 
+    def refusals(self, name):
+        return self.found[name]["Properties"]["PolicyDocument"]["Statement"]
+
+    def refused(self, policy, action, key, **context):
+        """Whether the bucket's policy turns the request down, whoever makes it."""
+        bucket = policy.removesuffix("Policy")
+        for statement in self.refusals(policy):
+            self.assertEqual((statement["Effect"], statement["Principal"]), ("Deny", "*"))
+            if not any(fnmatch.fnmatchcase(action, a) for a in as_list(statement["Action"])):
+                continue
+            resources_named = as_list(statement["Resource"])
+            if not any(fnmatch.fnmatchcase(f"<{bucket}.Arn>/{key}", r) for r in resources_named):
+                continue
+            # Every condition must hold, as IAM decides it.
+            holds_all = True
+            for operator, wanted in statement["Condition"].items():
+                for name, value in wanted.items():
+                    given = context.get(name)
+                    if operator == "Null":
+                        holds_all &= (given is None) == (value == "true")
+                    else:
+                        self.assertEqual(operator, "Bool")
+                        holds_all &= given == value
+            if holds_all:
+                return True
+        return False
+
     def test_only_encrypted_connections_are_answered(self):
-        policies = [r for r in self.found.values() if r["Type"] == "AWS::S3::BucketPolicy"]
-        self.assertEqual(len(policies), 2)
-        for policy in policies:
-            (statement,) = policy["Properties"]["PolicyDocument"]["Statement"]
-            self.assertEqual(statement["Effect"], "Deny")
-            self.assertEqual(statement["Condition"], {"Bool": {"aws:SecureTransport": "false"}})
+        for policy in ("BackupsPolicy", "RemovalsPolicy"):
+            for action in ("s3:GetObject", "s3:PutObject"):
+                context = {"aws:SecureTransport": "false", "s3:if-none-match": "*"}
+                self.assertTrue(self.refused(policy, action, "x", **context))
+            self.assertFalse(
+                self.refused(policy, "s3:GetObject", "x", **{"aws:SecureTransport": "true"})
+            )
+
+    # What AWS fills in for a write: whether it makes the object (a whole upload, the last step
+    # of one in parts, a copy) or is an earlier step of one in parts, and the If-None-Match header.
+    MAKES = {"aws:SecureTransport": "true", "s3:ObjectCreationOperation": "true"}
+    PART = {"aws:SecureTransport": "true", "s3:ObjectCreationOperation": "false"}
+
+    def test_a_removals_entry_can_be_added_but_nobody_can_overwrite_it(self):
+        entry = "2026/12/a.json"
+        plain = self.refused("RemovalsPolicy", "s3:PutObject", entry, **self.MAKES)
+        self.assertTrue(plain, "a write that could overwrite was let through")
+        only_if_new = {**self.MAKES, "s3:if-none-match": "*"}
+        self.assertFalse(self.refused("RemovalsPolicy", "s3:PutObject", entry, **only_if_new))
+        # An upload in parts starts without the header, which only its last step can carry.
+        self.assertFalse(self.refused("RemovalsPolicy", "s3:PutObject", entry, **self.PART))
+
+    def test_backups_are_written_as_before(self):
+        self.assertFalse(self.refused("BackupsPolicy", "s3:PutObject", "daily/x", **self.MAKES))
+
+    def test_the_refusal_stays_when_the_stack_is_deleted_as_the_bucket_does(self):
+        policy = self.found["RemovalsPolicy"]
+        self.assertEqual(policy["DeletionPolicy"], "RetainExceptOnCreate")
+        self.assertEqual(policy["UpdateReplacePolicy"], "Retain")
 
     def test_it_can_only_be_made_in_oregon(self):
         (assertion,) = self.template["Rules"]["OnlyInOregon"]["Assertions"]

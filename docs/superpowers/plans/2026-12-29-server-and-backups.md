@@ -575,8 +575,13 @@ def test_a_practice_server_never_sends(self): ...
 ```
 
 - [ ] **Step 2: Implement.** Send on commit, waiting at most 2 seconds to connect and 2 for an answer, with
-  no second try. A timer runs `send_removals` each minute for whatever is left. Sending the same entry
-  twice writes the same file again, which is harmless.
+  no second try. A timer runs `send_removals` each minute for whatever is left.
+
+  > **Changed on 2026-12-30, by the owner's decision. An entry is added, never overwritten.** The
+  > removals bucket's policy (`deploy/aws/storage.yaml`) refuses any write without the header
+  > `If-None-Match: *`, so the sender must send it, with boto3's `IfNoneMatch="*"`. AWS answers
+  > `412 Precondition Failed` when the name is taken: treat that as sent, since a resend is no
+  > longer a silent overwrite. A `409 Conflict` is not sent: leave the row for the next run.
 - [ ] **Step 3:** Run the tests. Expected: PASS. On the real server, take away a tag, and find its entry in
   Oregon within a few seconds.
 
