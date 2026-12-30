@@ -43,6 +43,7 @@ from people.tests.test_people import (
     signs_in,
     stored,
 )
+from people.views import sign_in as sign_in_view
 
 MAKE_SURE = (
     "First make sure it is really them: in person, or by calling a number you already had."
@@ -58,6 +59,11 @@ YOUR_OWN_SIGN_IN = (
 CHANGED_SINCE = "Their password has been changed since that page was opened"
 LINK_TEXT = "Reset their sign-in first"
 ASK = "ask a root holder"
+ASK_ONLY = "<p>To reset their sign-in first, ask a root holder.</p>"
+SWITCH = 'or <a href="/root-mode/">switch to root mode</a> yourself.'
+HOW_TO_SIGN_IN = (
+    "<p>Signing in takes their email address and this password, hyphens included.</p>"
+)
 
 
 def reset_page(person):
@@ -228,11 +234,29 @@ class TogetherTests(ResettingTestCase):
         self.assertEqual(self.state_of(self.bea), before)
 
 
+class MeanwhileTests(ResettingTestCase):
+    def test_a_sign_in_past_the_old_password_when_it_lands_leaves_nobody_signed_in(self):
+        """Someone who has the old password is signing in just as the sign-in is reset."""
+        give(self.bea.pk, tag="MedicalReader", by=SYSTEM)
+        self.enrol(BEA)
+
+        def reset_it():
+            temporary.reset_sign_in(Person.objects.get(pk=self.bea.pk), by=SYSTEM)
+
+        with meanwhile(sign_in_view, "finish_sign_in", reset_it):
+            client = self.device(BEA)
+        self.assertIsNone(self.person_in(client))
+        # So there is no setting up an app of their own.
+        response = client.get("/code/set-up/")
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response["Location"].startswith("/sign-in/"))
+        self.assertFalse(second_step.has_authenticator(self.bea.pk))
+
+
 class WhoMayTests(ResettingTestCase):
     def test_only_root_mode_may(self):
         self.with_app(self.bea)
-        for tag in ("TagAdmin",):
-            give(self.ada.pk, tag=tag, by=SYSTEM)
+        give(self.ada.pk, tag="TagAdmin", by=SYSTEM)
         admin = self.with_code(ADA)  # AccountManager with TagAdmin
         holder = make_person(DAN, name="Dan")  # holds root, and is not in root mode
         for tag in ("Staff", "AccountManager", "root"):
@@ -375,6 +399,7 @@ class PageTests(ResettingTestCase):
         result = self.press(self.bea, eve)
         password = shown_password(result)
         self.assertContains(result, WHAT_NEXT)
+        self.assertContains(result, HOW_TO_SIGN_IN)
         self.assertContains(
             result,
             f'<p class="temporary" translate="no" data-shown-once>{password}</p>',
@@ -536,6 +561,19 @@ class WarningTests(ResettingTestCase):
         admin = self.with_code(ADA)
         response = self.warning_for(admin, role)
         self.assertContains(response, ASK, count=2)
+        self.assertContains(response, ASK_ONLY, count=2)
+        self.assertNotContains(response, SWITCH)
+        self.assertNotContains(response, LINK_TEXT)
+        self.assertNotContains(response, "reset-sign-in")
+
+    def test_a_root_holder_out_of_root_mode_is_told_they_can_switch(self):
+        holder = make_person("eve@example.org", name="Eve")
+        for tag in ("TagAdmin", "root"):
+            give(holder.pk, tag=tag, by=SYSTEM)
+        client = self.with_code("eve@example.org")
+        response = client.post(f"/access/{self.bea.pk}/give/", {"tag": "MedicalReader"})
+        self.assertTemplateUsed(response, "change_warning.html")
+        self.assertContains(response, SWITCH, count=1)
         self.assertNotContains(response, LINK_TEXT)
         self.assertNotContains(response, "reset-sign-in")
 

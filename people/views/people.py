@@ -2,8 +2,9 @@
 resetting someone's sign-in (§15).
 
 The rules about who may get a temporary password, and whose sign-in may be reset, are in
-people.temporary, and hold here as anywhere. A temporary password is sent only in the answer to the form that made it: never in
-an address, a cookie or the session, and no page shows it again.
+people.temporary, and hold here as anywhere. A temporary password is sent only in the answer
+to the form that made it: never in an address, a cookie or the session, and no page shows it
+again.
 """
 
 from django.http import Http404

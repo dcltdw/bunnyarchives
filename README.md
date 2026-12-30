@@ -199,8 +199,9 @@ When a change would give root, `TagAdmin` or `MedicalReader` to someone who stil
 password, the warning says so: whoever set that password could sign in as them until they have
 chosen their own. It also says when such a person has no authenticator app: whoever knows that
 account's password could set one up and get the access. It only warns. In root mode it links to
-**Reset their sign-in**; otherwise it says to ask a root holder. After a reset they choose their own
-password, and are asked to set up an app once they hold a tag that needs one. If the stored password of
+**Reset their sign-in**; otherwise it says to ask a root holder, and tells a root holder that they can
+switch to root mode. After a reset they choose their own password, and are asked to set up an app
+once they hold a tag that needs one. If the stored password of
 someone who would gain one of these tags changes while the warning is on screen, pressing its button
 saves nothing and the next warning names them.
 

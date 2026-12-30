@@ -45,6 +45,8 @@
       {% if person.no_app and not person.you %}
         {% if may_reset %}
           <p><a href="{% url 'reset_sign_in' person.id %}">Reset their sign-in first<span class="unseen">, for {{ person.label }}</span></a></p>
+        {% elif could_switch %}
+          <p>To reset their sign-in first, ask a root holder, or <a href="{% url 'root_mode' %}">switch to root mode</a> yourself.</p>
         {% else %}
           <p>To reset their sign-in first, ask a root holder.</p>
         {% endif %}
