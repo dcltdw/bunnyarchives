@@ -2,6 +2,7 @@
 
 import re
 import sys
+import time
 from unittest import mock
 
 from django.core.signals import got_request_exception
@@ -77,7 +78,9 @@ class SignUpTests(SignUpTestCase):
             self.assertNotIn(secret, log)
 
     def test_known_and_new_emails_get_the_same_answer(self):
-        new, known = self.sign_up(NEW), self.sign_up(ADA)
+        # The Expires header is the time by this clock. Held still, every header can be compared.
+        with mock.patch("time.time", return_value=time.time()):
+            new, known = self.sign_up(NEW), self.sign_up(ADA)
         self.assertEqual((new.status_code, new.content), (known.status_code, known.content))
         self.assertEqual(dict(new.headers), dict(known.headers))
         self.assertEqual((new.cookies.output(), known.cookies.output()), ("", ""))
