@@ -39,8 +39,30 @@ jobs:
           echo "${CADDY_LINUX_ARM64_SHA256}  caddy.tar.gz" | sha256sum --check --strict
           tar -xzf caddy.tar.gz caddy
           echo "$PWD" >> "$GITHUB_PATH"
+      - name: Check the shell scripts
+        run: |
+          set -euo pipefail
+          scripts=()
+          while IFS= read -r -d '' file; do
+            if [[ $file == *.sh ]] || head -n 1 -- "$file" | grep -aEq '^#!.*[/ ](ba)?sh( |$)'; then
+              scripts+=("$file")
+            fi
+          done < <(git ls-files -z)
+          printf '%s\n' "${scripts[@]}"
+          shellcheck -- "${scripts[@]}"
       - run: python manage.py test
         env:
           BUNNY_NEED_TOOLS: "1"  # the tests that need Caddy fail without it, rather than skip
       - run: python manage.py check
       - run: python manage.py makemigrations --check
+
+  # deploy/install.sh and deploy/bunny, on a machine that is thrown away afterwards.
+  server:
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Turn this machine into a server, and test it
+        run: sudo env BUNNY_THROWAWAY=1 bash deploy/tests/test_server.sh

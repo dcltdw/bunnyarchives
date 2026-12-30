@@ -1,0 +1,1065 @@
+#!/usr/bin/env bash
+# Tests deploy/install.sh and deploy/bunny by turning this machine into a server and then
+# breaking things on it. ONLY for a machine that will be thrown away, such as GitHub's:
+#
+#     sudo env BUNNY_THROWAWAY=1 bash deploy/tests/test_server.sh
+#
+# Everything here is made up. The commits it installs are HEAD of this checkout, plus changes of
+# its own, in a repository of its own.
+#
+# What it expects of install.sh and bunny. The tests are about behaviour; these are the names.
+#
+#   bash deploy/install.sh <full commit id> <site address>        as root
+#     Uses the versions.env beside it, which names PYTHON_, CADDY_ and RESTIC_VERSION and their
+#     _SHA256s. A download with the wrong checksum stops it, and the output says "checksum".
+#     Keeps what /etc/bunnyarchives/site.env already says, and adds BUNNY_SITE_ADDRESS,
+#     BUNNY_HOSTS (the address), BUNNY_DATA_DIR=/var/lib/bunnyarchives and
+#     BUNNY_DATABASE_MUST_EXIST=1. It reads from there:
+#       BUNNY_REPOSITORY      where to fetch from. Default: the public repository.
+#       BUNNY_TEST_KEYS_FILE  only for this test: the key file that the keys service copies to
+#                             /run/bunnyarchives-keys/keys.json, which is in memory.
+#       BUNNY_CADDY_TLS       only for this test: the Caddyfile's certificate file.
+#     Run again with the same commit, it changes nothing and restarts nothing. With another, it
+#     does nothing and names "bunny update". On a server whose database is missing, it fails,
+#     and makes none.
+#     Its apt settings must win over files in /etc/apt/apt.conf.d whose names start 21.
+#
+#   bunny update <full commit id> | bunny manage <command> ... | bunny status      as root
+#     In PATH, and restic is too. "status" prints the commit that is running. A command that
+#     fails exits with something other than 0.
+#     update fetches, and takes only a commit on the repository's main: else it says "main".
+#     Once the site has been stopped, a failure puts things back, waits until the old version
+#     answers, and says "The old version is running again". That happens too when bunny gets
+#     SIGHUP or SIGTERM, even with nobody left to read what it prints.
+#     A second update says "already" and does nothing. During an update "bunny manage" refuses,
+#     saying "update", as what it wrote would be lost if the update went back. So does the
+#     tidy service.
+#     manage runs manage.py as the user bunny, with site.env's settings.
+#
+#   /opt/bunnyarchives/releases/<commit>/ is the repository at that commit, with its packages,
+#     and /opt/bunnyarchives/current links to the one in use. The site's process works in it.
+#   /var/lib/bunnyarchives/before-update/*.sqlite3 are the copies, the last three.
+#   Units: bunnyarchives.service, bunnyarchives-keys.service, caddy.service,
+#     bunnyarchives-tidy.service and .timer. The site and Caddy are restarted if they stop.
+#     The site must stop quickly even while a new version hangs as it starts, or the old one
+#     can't be back within a minute. The tidy service asks
+#     "timedatectl show --property=NTPSynchronized --value", and tidies only on "yes".
+set -Eeuo pipefail
+# So that a failure inside $(...) is one too. An old Mac's bash, which only ever sources this,
+# has no such option.
+shopt -s inherit_errexit 2>/dev/null || true
+
+ADDRESS=bunny.example.test # .test is reserved: it is never anybody's
+REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+WORK=/srv/bunny-test
+SRC=$WORK/source     # where the commits are made
+SERVED=$WORK/repo    # the repository the server fetches from
+SITE_ENV=/etc/bunnyarchives/site.env
+DATA=/var/lib/bunnyarchives
+DB=$DATA/bunnyarchives.sqlite3
+OPT=/opt/bunnyarchives
+KEYS=/run/bunnyarchives-keys/keys.json
+UPDATE_SECONDS=900 # far longer than an update takes, so that a stuck one ends the test
+WATCHER=
+FAILURE= # why the test failed, said again at the very end
+
+# ---------------------------------------------------------------- the machinery
+
+guard() {
+    if [[ ${BUNNY_THROWAWAY:-} != 1 ]]; then
+        echo "This turns the machine into a server and breaks things on it on purpose. It is" \
+            "only for a machine that will be thrown away: set BUNNY_THROWAWAY=1." >&2
+        exit 2
+    fi
+    if ((EUID != 0)); then
+        echo "Run it as root: sudo env BUNNY_THROWAWAY=1 bash $0" >&2
+        exit 2
+    fi
+    # Whatever BUNNY_THROWAWAY says, a machine that is a server already is left alone.
+    local there
+    for there in /etc/bunnyarchives "$DATA" "$OPT" "$WORK"; do
+        if [[ -e $there ]]; then
+            echo "$there is already here, so this is not a fresh machine. Nothing was done." >&2
+            exit 2
+        fi
+    done
+}
+
+step() { printf '\n== %s\n' "$*"; }
+pass() { echo "ok: $*"; }
+fail() {
+    FAILURE=$*
+    printf '\nFAIL: %s\n' "$*" >&2
+    exit 1
+}
+
+at_exit() {
+    local status=$?
+    set +e
+    [[ -n $WATCHER ]] && kill "$WATCHER" 2>/dev/null
+    mountpoint -q /usr/bin/timedatectl && umount /usr/bin/timedatectl
+    if ((status)) && [[ -e $OPT ]]; then
+        echo "---------- state of the machine after the failure"
+        ls -l "$OPT" "$OPT/releases" "$DATA" "$DATA/before-update"
+        systemctl --no-pager status bunnyarchives bunnyarchives-keys caddy
+        journalctl --no-pager -n 150 -u bunnyarchives -u bunnyarchives-keys -u caddy \
+            -u bunnyarchives-tidy
+    fi
+    if ((status)) && [[ -n $FAILURE ]]; then printf '\nFAIL: %s\n' "$FAILURE" >&2; fi
+}
+
+# Waits until "$@" succeeds.
+wait_for() {
+    local seconds=$1 what=$2
+    shift 2
+    local end=$((SECONDS + seconds))
+    until "$@"; do
+        ((SECONDS < end)) || fail "waited $seconds seconds for $what"
+        sleep 1
+    done
+}
+
+# The status Caddy answers /up/ with, or 000 for none.
+health() {
+    curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 \
+        --resolve "$ADDRESS:443:127.0.0.1" --cacert "$WORK/cert.pem" "https://$ADDRESS/up/" || true
+}
+answers() { [[ $(health) == 200 ]]; }
+
+# Notes every half second whether the site answers, to measure how long it didn't.
+watch_site() {
+    : >"$WORK/polls"
+    while true; do
+        echo "$(date +%s) $(health)" >>"$WORK/polls"
+        sleep 0.5
+    done &
+    WATCHER=$!
+}
+stop_watching() {
+    sleep 1
+    kill "$WATCHER"
+    wait "$WATCHER" 2>/dev/null || true
+    WATCHER=
+    (($(wc -l <"$WORK/polls") > 1)) || fail "the site was not being watched"
+}
+# The longest time, in seconds, from the site's not answering until it did again.
+longest_outage() {
+    awk '$2 != 200 { if (!down) down = $1; if ($1 - down > worst) worst = $1 - down; next }
+         down { if ($1 - down > worst) worst = $1 - down; down = 0 }
+         END { print worst + 0 }' "$WORK/polls"
+}
+polls_unanswered() { awk '$2 != 200' "$WORK/polls" | wc -l; }
+
+# Runs Python on the server, as bunny runs it: the installed version, its settings and user.
+on_site() { bunny manage shell --verbosity 0 --no-imports --command "$1"; }
+
+# What the code prints after "ANSWER ".
+ask() {
+    local out
+    out=$(on_site "$1") || fail "bunny manage failed, running: $1"
+    sed -n 's/^ANSWER //p' <<<"$out"
+}
+
+expect_answer() {
+    local expected=$1 got
+    got=$(ask "$2")
+    [[ $got == "$expected" ]] || fail "expected '$expected', got '$got', from: $2"
+}
+
+add_person() {
+    # The password comes from the file, so that no command line or log ever has it.
+    on_site "
+from django.contrib.auth.hashers import make_password
+from core.save import SYSTEM, Create, save
+from deploy.tests.browser import RIGHT
+from people.models import Person
+save(Create(Person(email='$1', password=make_password(RIGHT))), by=SYSTEM)
+" || fail "couldn't add $1"
+}
+
+# Every account, the test's own tables and every database change made.
+data_now() {
+    ask "
+from django.db import connection
+from django.db.migrations.recorder import MigrationRecorder
+from people.models import Person
+print('ANSWER',
+      sorted(Person.all_objects.values_list('email', flat=True)),
+      sorted(t for t in connection.introspection.table_names() if t.startswith('servertest')),
+      sorted(f'{m.app}.{m.name}' for m in MigrationRecorder.Migration.objects.all()))
+"
+}
+
+expect_same_data() {
+    local now
+    now=$(data_now)
+    [[ $now == "$1" ]] || fail "the data changed.
+before: $1
+now:    $now"
+}
+
+sound() {
+    expect_answer "[('ok',)] []" "
+from django.db import connection
+cursor = connection.cursor()
+cursor.execute('PRAGMA integrity_check')
+whole = cursor.fetchall()
+cursor.execute('PRAGMA cipher_integrity_check')
+print('ANSWER', whole, cursor.fetchall())
+"
+    # And the file, with its -wal, as a copy of it comes out.
+    bunny manage copy_database "$DATA/servertest-check.sqlite3" >/dev/null ||
+        fail "the database can't be copied"
+    rm -- "$DATA/servertest-check.sqlite3"
+}
+
+site_pid() { systemctl show bunnyarchives --property=MainPID --value; }
+
+expect_running() {
+    local release=$OPT/releases/$1 current pid works_in
+    current=$(readlink -f "$OPT/current")
+    [[ $current == "$release" ]] || fail "current is $current, not $release"
+    systemctl is-active --quiet bunnyarchives || fail "the site's service isn't running"
+    wait_for 30 "the site to answer" answers
+    pid=$(site_pid)
+    works_in=$(readlink "/proc/$pid/cwd")
+    [[ $works_in == "$release" || $works_in == "$release"/* ]] ||
+        fail "the running program is in $works_in, not $release"
+    [[ $(pgrep -c -u bunny -f uvicorn) == 1 ]] || fail "there isn't exactly one uvicorn"
+}
+
+running_commit() { basename "$(readlink -f "$OPT/current")"; }
+
+expect_private_data() {
+    local found file
+    [[ $(stat -c '%U %a' "$DATA") == "bunny 700" ]] || fail "$DATA isn't bunny's alone"
+    found=$(find "$DATA" \( ! -user bunny -o -perm /077 \) -print)
+    [[ -z $found ]] || fail "not bunny's alone: $found"
+    for file in "$DB" "$DATA"/before-update/*.sqlite3; do
+        [[ -e $file ]] || continue
+        if cmp --silent --bytes=15 "$file" <(printf 'SQLite format 3'); then
+            fail "$file is not encrypted"
+        fi
+    done
+}
+
+# No key is anywhere on the disk but in the test's own file, and nothing secret is in the logs.
+expect_no_secrets() {
+    local found
+    found=$(grep -rlF --devices=skip --no-messages -f "$WORK/key-patterns" /etc "$OPT" "$DATA" \
+        /usr/local/etc /usr/local/bin /usr/local/sbin /var/log /var/tmp /tmp /root || true)
+    [[ -z $found ]] || fail "a key is in: $found"
+    journalctl --sync
+    journalctl --no-pager -o cat >"$WORK/journal"
+    [[ -s $WORK/journal ]] || fail "the journal couldn't be read"
+    if grep -qF -f "$WORK/secret-patterns" "$WORK/journal"; then
+        fail "a key or a password is in the journal"
+    fi
+}
+
+# ---------------------------------------------------------------- the made-up things
+
+git_() {
+    git -C "$SRC" -c user.name='Server test' -c user.email=server-test@example.org \
+        -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"
+}
+
+commit() {
+    git_ add --all
+    git_ commit --quiet --message "$1"
+    git_ rev-parse HEAD
+}
+
+# A commit on main with something wrong in it, and then one that takes it out again, so that
+# each is on main and none is left in the next.
+broken() {
+    local name=$1 sha change
+    shift
+    for change in "$@"; do "$change"; done
+    sha=$(commit "broken: $name")
+    git_ revert --no-edit HEAD >/dev/null
+    echo "$sha"
+}
+
+# An app of the test's own, so that its database changes never clash with the program's.
+add_database_change() {
+    mkdir -p "$SRC/servertest/migrations"
+    : >"$SRC/servertest/__init__.py"
+    : >"$SRC/servertest/migrations/__init__.py"
+    cat >"$SRC/servertest/migrations/0001_initial.py" <<'EOF'
+from django.db import migrations
+
+
+class Migration(migrations.Migration):
+    initial = True
+    dependencies = []
+    operations = [migrations.RunSQL("CREATE TABLE servertest_added (id integer PRIMARY KEY)")]
+EOF
+    printf '\nINSTALLED_APPS.append("servertest")\n' >>"$SRC/bunnyarchives/settings.py"
+}
+
+# A change that goes through, and that only putting the copy back can undo.
+change_the_data() {
+    cat >"$SRC/servertest/migrations/0002_newer.py" <<'EOF'
+from django.db import migrations
+
+
+class Migration(migrations.Migration):
+    dependencies = [("servertest", "0001_initial"), ("people", "__first__")]
+    operations = [
+        migrations.RunSQL(
+            [
+                "CREATE TABLE servertest_newer (id integer PRIMARY KEY)",
+                "UPDATE people_person SET email = 'newer-' || email",
+            ]
+        )
+    ]
+EOF
+}
+
+# The next database change ends the process where it stands, as a power cut would, leaving the
+# change before it in the -wal file.
+die_while_migrating() {
+    cat >"$SRC/servertest/migrations/0003_dies.py" <<'EOF'
+import os
+
+from django.db import migrations
+
+
+def die(apps, schema_editor):
+    os._exit(3)
+
+
+class Migration(migrations.Migration):
+    atomic = False
+    dependencies = [("servertest", "0002_newer")]
+    operations = [migrations.RunPython(die)]
+EOF
+}
+
+# The next database change says it has been reached, and then takes for ever.
+pause_while_migrating() {
+    cat >"$SRC/servertest/migrations/0003_pauses.py" <<'EOF'
+import time
+from pathlib import Path
+
+from django.conf import settings
+from django.db import migrations
+
+
+def pause(apps, schema_editor):
+    Path(settings.DATA_DIR, "servertest-paused").touch()
+    time.sleep(1800)
+
+
+class Migration(migrations.Migration):
+    atomic = False
+    dependencies = [("servertest", "0002_newer")]
+    operations = [migrations.RunPython(pause)]
+EOF
+}
+
+fail_the_check() {
+    cat >>"$SRC/operations/apps.py" <<'EOF'
+
+
+from django.core import checks
+
+
+@checks.register()
+def servertest_check(app_configs, **kwargs):
+    return [checks.Error("The server test's check, which fails.", id="servertest.E001")]
+EOF
+}
+
+stop_at_start() {
+    printf '\nraise RuntimeError("The server test: this version does not start.")\n' \
+        >>"$SRC/bunnyarchives/asgi.py"
+}
+
+hang_at_start() {
+    cat >>"$SRC/bunnyarchives/asgi.py" <<'EOF'
+
+import time
+from pathlib import Path
+
+from django.conf import settings
+
+Path(settings.DATA_DIR, "servertest-paused").touch()
+time.sleep(1800)
+EOF
+}
+
+# It starts, but /up/ fails.
+break_the_health_page() {
+    cat >>"$SRC/operations/views.py" <<'EOF'
+
+
+@public_page("it only says whether the site is running", during_setup=True)
+def up(request):
+    raise RuntimeError("The server test: this version cannot say that it is up.")
+EOF
+}
+
+make_commits() {
+    mkdir -p "$SRC"
+    git -c safe.directory="$REPO_ROOT" -C "$REPO_ROOT" archive HEAD | tar -x -C "$SRC"
+    git -c init.defaultBranch=main init --quiet "$SRC"
+    BASE=$(commit base)
+
+    git_ checkout --quiet -b first # the first install may be of a commit not on main
+    echo first >"$SRC/servertest-first.txt"
+    FIRST=$(commit "first, not on main")
+    git_ checkout --quiet main
+    git_ checkout --quiet -b side
+    echo side >"$SRC/servertest-side.txt"
+    SIDE=$(commit "a branch that never reaches main")
+    git_ checkout --quiet main
+
+    echo second >"$SRC/servertest-second.txt"
+    SECOND=$(commit "an ordinary change")
+    add_database_change
+    CHANGE=$(commit "a database change")
+    BAD_CHECK=$(broken "fails its check" fail_the_check)
+    DIES=$(broken "dies while migrating" change_the_data die_while_migrating)
+    CRASHES=$(broken "doesn't start" change_the_data stop_at_start)
+    UNHEALTHY=$(broken "/up/ fails" change_the_data break_the_health_page)
+    HANGS=$(broken "hangs as it starts" change_the_data hang_at_start)
+    PAUSES=$(broken "takes for ever to migrate" change_the_data pause_while_migrating)
+    echo last >"$SRC/servertest-last.txt"
+    LAST=$(commit "the newest")
+
+    git -c init.defaultBranch=main init --quiet --bare "$SERVED"
+    git_ push --quiet "$SERVED" "$BASE:refs/heads/main" "$FIRST:refs/heads/first"
+}
+
+fixtures() {
+    step "Made-up keys, certificate and repository"
+    mkdir -p "$WORK"
+    chmod 755 "$WORK"
+    (cd "$REPO_ROOT" && python3 -m bunnyarchives.keys make "$WORK/keys.json") >/dev/null
+    python3 -c 'import json, sys; print("\n".join(json.load(open(sys.argv[1])).values()))' \
+        "$WORK/keys.json" >"$WORK/key-patterns"
+    (cd "$REPO_ROOT" && python3 -c 'from deploy.tests.browser import RIGHT; print(RIGHT)') |
+        cat "$WORK/key-patterns" - >"$WORK/secret-patterns"
+    chmod 600 "$WORK/key-patterns" "$WORK/secret-patterns"
+
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 \
+        -subj "/CN=$ADDRESS" -addext "subjectAltName=DNS:$ADDRESS" \
+        -addext "keyUsage=critical,digitalSignature,keyCertSign" \
+        -keyout "$WORK/key.pem" -out "$WORK/cert.pem" 2>/dev/null
+    chmod 644 "$WORK/key.pem" "$WORK/cert.pem" # made for this test, and Caddy must read them
+    printf 'tls %s %s\n' "$WORK/cert.pem" "$WORK/key.pem" >"$WORK/tls.conf"
+
+    make_commits
+    chmod -R go+rX "$SERVED"
+    pass "made"
+}
+
+# ---------------------------------------------------------------- installing
+
+prepare_machine() {
+    # GitHub's machines let everyone write in /opt, /usr/local/bin and more, which no server
+    # does, and which would let bunny replace what root runs.
+    chmod o-w /usr /var /var/lib /srv /opt
+    chmod -R o-w /etc /usr/local
+    # Settings the install script has to override.
+    cat >/etc/apt/apt.conf.d/21bunny-test <<'EOF'
+APT::Periodic::Update-Package-Lists "0";
+APT::Periodic::Unattended-Upgrade "0";
+Unattended-Upgrade::Automatic-Reboot "true";
+EOF
+    mkdir -p "$(dirname "$SITE_ENV")"
+    cat >"$SITE_ENV" <<EOF
+BUNNY_REPOSITORY=$SERVED
+BUNNY_TEST_KEYS_FILE=$WORK/keys.json
+BUNNY_CADDY_TLS=$WORK/tls.conf
+EOF
+}
+
+# A download that isn't the pinned file is refused, for each program that is downloaded.
+wrong_checksums_are_refused() {
+    local program bad status zeros
+    zeros=$(printf '%064d' 0)
+    for program in PYTHON CADDY RESTIC; do
+        step "A wrong $program checksum stops the install"
+        bad=$WORK/bad-$program
+        mkdir -p "$bad"
+        git_ archive HEAD | tar -x -C "$bad"
+        grep -Eq "^${program}_[A-Z0-9_]*SHA256=[0-9a-f]{64}$" "$bad/deploy/versions.env" ||
+            fail "deploy/versions.env has no checksum for $program"
+        sed -i -E "s/^(${program}_[A-Z0-9_]*SHA256=).*/\1$zeros/" "$bad/deploy/versions.env"
+        status=0
+        timeout 900 bash "$bad/deploy/install.sh" "$FIRST" "$ADDRESS" >"$WORK/bad.log" 2>&1 ||
+            status=$?
+        cat "$WORK/bad.log"
+        ((status != 0 && status != 124)) || fail "install.sh took a $program it hadn't pinned"
+        grep -qi checksum "$WORK/bad.log" || fail "it didn't say the checksum was wrong"
+        [[ ! -e $OPT/current ]] || fail "it installed a version all the same"
+        if systemctl is-active --quiet bunnyarchives; then fail "it started the site"; fi
+        pass "refused"
+    done
+}
+
+install_it() {
+    step "Install a commit that isn't on main, which only the first time may be"
+    timeout 1800 bash "$REPO_ROOT/deploy/install.sh" "$FIRST" "$ADDRESS" ||
+        fail "install.sh failed"
+    local line
+    for line in "BUNNY_REPOSITORY=$SERVED" "BUNNY_SITE_ADDRESS=$ADDRESS" "BUNNY_HOSTS=$ADDRESS" \
+        "BUNNY_DATA_DIR=$DATA" "BUNNY_DATABASE_MUST_EXIST=1"; do
+        grep -qxF "$line" "$SITE_ENV" || fail "$SITE_ENV lacks: $line"
+    done
+    expect_running "$FIRST"
+    pass "installed"
+}
+
+# ---------------------------------------------------------------- what an installed server is
+
+site_answers_through_caddy() {
+    step "The site answers through Caddy, and signing in works"
+    local body redirect
+    body=$(curl --silent --fail --max-time 10 --resolve "$ADDRESS:443:127.0.0.1" \
+        --cacert "$WORK/cert.pem" "https://$ADDRESS/up/")
+    [[ $body == ok ]] || fail "/up/ said: $body"
+    redirect=$(curl --silent --output /dev/null --write-out '%{http_code} %{redirect_url}' \
+        --resolve "$ADDRESS:80:127.0.0.1" "http://$ADDRESS/up/")
+    [[ $redirect == "308 https://$ADDRESS/up/" ]] || fail "plain http answered: $redirect"
+
+    on_site "from first_run.testing import set_up_site; set_up_site()" || fail "no setup"
+    add_person ada@example.org
+    (cd "$REPO_ROOT" && python3 -m deploy.tests.browser "$ADDRESS" "$WORK/cert.pem" \
+        ada@example.org) || fail "signing in failed"
+
+    local listening
+    listening=$(ss --no-header --listening --tcp --numeric 'sport = :8000' | awk '{ print $4 }')
+    [[ $listening == 127.0.0.1:8000 ]] || fail "uvicorn listens on: $listening"
+    listening=$(ss --no-header --listening --tcp --numeric 'sport = :2019')
+    [[ -z $listening ]] || fail "Caddy's admin port is open"
+    pass "answers"
+}
+
+bunny_commands() {
+    step "bunny manage and bunny status"
+    expect_answer "bunny True False" "
+import os, pwd
+from django.conf import settings
+print('ANSWER', pwd.getpwuid(os.getuid()).pw_name,
+      settings.DATABASES['default']['OPTIONS']['must_exist'], settings.DEBUG)
+"
+    local out
+    out=$(bunny status) || fail "bunny status failed"
+    grep -qF "$(running_commit)" <<<"$out" || fail "bunny status doesn't say what is running: $out"
+    if bunny manage no_such_command >/dev/null 2>&1; then
+        fail "a failing command exited with 0"
+    fi
+    pass "work"
+}
+
+the_program_is_shut_in() {
+    step "The program can't write outside its data folder"
+    local pid folder
+    pid=$(site_pid)
+    [[ $(awk '/^Uid:/ { print $2 }' "/proc/$pid/status") == $(id -u bunny) ]] ||
+        fail "the site doesn't run as bunny"
+    [[ $(awk '/^NoNewPrivs:/ { print $2 }' "/proc/$pid/status") == 1 ]] ||
+        fail "it can gain privileges"
+    [[ $(awk '/^Umask:/ { print $2 }' "/proc/$pid/status") == 0077 ]] ||
+        fail "its files can be read by others"
+    # In the site's own view of the files, where even root is held to what the unit allows.
+    nsenter --target "$pid" --mount -- touch "$DATA/servertest-probe" ||
+        fail "the site can't write in $DATA"
+    rm -- "$DATA/servertest-probe"
+    for folder in /etc /etc/bunnyarchives "$OPT" "$OPT/releases" /usr /usr/local /var/lib /home; do
+        if nsenter --target "$pid" --mount -- touch "$folder/servertest-probe" 2>/dev/null; then
+            fail "the site's service could write in $folder"
+        fi
+    done
+    for folder in /tmp /var/tmp; do
+        nsenter --target "$pid" --mount -- touch "$folder/servertest-private" || true
+        [[ ! -e $folder/servertest-private ]] || fail "the site shares $folder with everyone"
+    done
+
+    local found
+    found=$(runuser -u bunny -- find "$DATA" -maxdepth 0 -writable)
+    [[ $found == "$DATA" ]] || fail "this check can't see what bunny may write"
+    found=$(runuser -u bunny -- find "$OPT" /etc /usr/local /srv ! -type l -writable 2>/dev/null ||
+        true)
+    [[ -z $found ]] || fail "bunny may change: $found"
+    local bunny_at
+    bunny_at=$(readlink -f "$(command -v bunny)")
+    [[ $(stat -c %U "$bunny_at") == root && -z $(find "$bunny_at" -perm /022) ]] ||
+        fail "others than root may change $bunny_at, which root runs"
+    pass "shut in"
+}
+
+nobody_else_reads_the_data_or_keys() {
+    step "No other user can read the data or the keys, and the keys are only in memory"
+    expect_private_data
+    [[ $(findmnt --noheadings --output FSTYPE --target "$KEYS") == tmpfs ]] ||
+        fail "$KEYS is on a disk"
+    [[ $(stat -c '%U' "$KEYS") == bunny && -z $(find "$KEYS" -perm /077) ]] ||
+        fail "$KEYS isn't bunny's alone"
+    cmp --silent "$KEYS" "$WORK/keys.json" || fail "$KEYS isn't the key file it was given"
+    cat "$KEYS" "$DB" >/dev/null || fail "root can't read them, so this shows nothing"
+    local other
+    for other in "$KEYS" "$DB"; do
+        if runuser -u nobody -- head -c 1 "$other" >/dev/null 2>&1; then
+            fail "nobody can read $other"
+        fi
+    done
+    if runuser -u nobody -- ls "$DATA" >/dev/null 2>&1; then fail "nobody can look in $DATA"; fi
+    expect_no_secrets
+    pass "private"
+}
+
+the_pinned_programs() {
+    step "The programs are the pinned versions"
+    local PYTHON_VERSION CADDY_VERSION RESTIC_VERSION python caddy version
+    # shellcheck source=/dev/null
+    source "$REPO_ROOT/deploy/versions.env"
+    python=$(readlink -f "/proc/$(site_pid)/exe")
+    version=$("$python" --version)
+    [[ $version == "Python $PYTHON_VERSION" ]] || fail "the site runs on $version"
+    caddy=$(readlink -f "/proc/$(systemctl show caddy --property=MainPID --value)/exe")
+    version=$("$caddy" version | awk '{ print $1 }')
+    [[ $version == "v$CADDY_VERSION" ]] || fail "Caddy is $version"
+    version=$(restic version | awk '{ print $2 }')
+    [[ $version == "$RESTIC_VERSION" ]] || fail "restic is $version"
+    pass "pinned"
+}
+
+# Whether unit $1 has a process again, and not the one $2.
+restarted() {
+    local now
+    now=$(systemctl show "$1" --property=MainPID --value)
+    [[ $now != 0 && $now != "$2" ]]
+}
+
+it_comes_back_by_itself() {
+    step "The units are started at boot, and restarted if they stop"
+    local unit
+    for unit in bunnyarchives.service bunnyarchives-keys.service bunnyarchives-tidy.timer \
+        caddy.service; do
+        systemctl is-enabled --quiet "$unit" || fail "$unit isn't started at boot"
+    done
+    [[ $(systemctl show caddy --property=MemoryMax --value) =~ ^[0-9]+$ ]] ||
+        fail "Caddy may use all the memory"
+    local before
+    for unit in bunnyarchives caddy; do
+        before=$(systemctl show "$unit" --property=MainPID --value)
+        kill -KILL "$before"
+        wait_for 30 "$unit to be restarted" restarted "$unit" "$before"
+        wait_for 30 "the site to answer again" answers
+    done
+
+    # A restart of the machine empties /run.
+    systemctl stop bunnyarchives caddy bunnyarchives-keys
+    rm -rf /run/bunnyarchives-keys
+    systemctl start bunnyarchives caddy || fail "they don't start again"
+    wait_for 30 "the site to answer" answers
+    [[ -s $KEYS ]] || fail "the keys weren't fetched again"
+    pass "comes back"
+}
+
+security_updates() {
+    step "Security updates install themselves, without restarting the machine"
+    local config
+    config=$(apt-config dump)
+    grep -qxF 'APT::Periodic::Update-Package-Lists "1";' <<<"$config" ||
+        fail "the lists of packages aren't refreshed"
+    grep -qxF 'APT::Periodic::Unattended-Upgrade "1";' <<<"$config" ||
+        fail "updates aren't installed by themselves"
+    grep -qxF 'Unattended-Upgrade::Automatic-Reboot "false";' <<<"$config" ||
+        fail "an update may restart the machine"
+    [[ $(dpkg-query --show --showformat='${db:Status-Status}' unattended-upgrades) == installed ]] ||
+        fail "unattended-upgrades isn't installed"
+    systemctl is-enabled --quiet apt-daily-upgrade.timer || fail "nothing runs the updates"
+    pass "set"
+}
+
+# What timedatectl says about the clock, for as long as this stands in for it.
+pretend_the_clock() {
+    printf '#!/bin/sh\necho %s\n' "$1" >"$WORK/timedatectl"
+    chmod 755 "$WORK/timedatectl"
+    mount --bind "$WORK/timedatectl" /usr/bin/timedatectl
+}
+stop_pretending() { umount /usr/bin/timedatectl; }
+
+journal_cursor() {
+    journalctl --sync
+    journalctl --no-pager --lines=1 --show-cursor | sed -n 's/^-- cursor: //p'
+}
+# How many things tidy has said it cleared since the cursor: none if it didn't run.
+tidied_since() {
+    journalctl --sync
+    journalctl --no-pager -o cat -u bunnyarchives-tidy.service --after-cursor="$1" |
+        grep -c 'cleared:' || true
+}
+
+tidy_needs_a_right_clock() {
+    step "Tidy runs daily, and only when the clock is synchronised"
+    grep -qF 'OnCalendar=*-*-*' <<<"$(systemctl show bunnyarchives-tidy.timer -p TimersCalendar)" ||
+        fail "the timer isn't daily"
+    systemctl is-active --quiet bunnyarchives-tidy.timer || fail "the timer isn't running"
+    local from
+    pretend_the_clock yes
+    from=$(journal_cursor)
+    systemctl start bunnyarchives-tidy.service || fail "tidy failed"
+    (($(tidied_since "$from") > 0)) || fail "tidy didn't run, or says nothing"
+    stop_pretending
+    pretend_the_clock no
+    from=$(journal_cursor)
+    systemctl start bunnyarchives-tidy.service || true
+    (($(tidied_since "$from") == 0)) || fail "tidy ran with a clock that may be wrong"
+    stop_pretending
+    systemctl reset-failed bunnyarchives-tidy.service 2>/dev/null || true
+    pass "waits for the clock"
+}
+
+installing_again() {
+    step "Running install.sh again changes nothing"
+    snapshot() {
+        readlink -f "$OPT/current"
+        cat "$SITE_ENV"
+        systemctl cat bunnyarchives.service bunnyarchives-keys.service caddy.service \
+            bunnyarchives-tidy.service bunnyarchives-tidy.timer
+        systemctl show bunnyarchives caddy --property=MainPID
+        ls "$OPT/releases"
+        sha256sum "$KEYS"
+        data_now
+    }
+    local before after status
+    before=$(snapshot)
+    timeout 1800 bash "$REPO_ROOT/deploy/install.sh" "$FIRST" "$ADDRESS" ||
+        fail "install.sh failed the second time"
+    after=$(snapshot)
+    [[ $after == "$before" ]] || fail "something changed:
+$(diff <(echo "$before") <(echo "$after") || true)"
+    expect_running "$FIRST"
+
+    status=0
+    timeout 900 bash "$REPO_ROOT/deploy/install.sh" "$BASE" "$ADDRESS" >"$WORK/other.log" 2>&1 ||
+        status=$?
+    cat "$WORK/other.log"
+    ((status != 0 && status != 124)) || fail "install.sh changed the version"
+    grep -qF "bunny update" "$WORK/other.log" || fail "it didn't say how to change the version"
+    [[ $(snapshot) == "$before" ]] || fail "something changed"
+
+    # A database that has gone, or a data folder that isn't the one, must never be answered
+    # with a new, empty site.
+    local data
+    data=$(data_now)
+    hide_the_database
+    status=0
+    timeout 900 bash "$REPO_ROOT/deploy/install.sh" "$FIRST" "$ADDRESS" || status=$?
+    ((status != 0 && status != 124)) || fail "install.sh went on without the database"
+    [[ ! -e $DB ]] || fail "a new database was made"
+    bring_back_the_database
+    expect_running "$FIRST"
+    expect_same_data "$data"
+    pass "unchanged"
+}
+
+hide_the_database() {
+    systemctl stop bunnyarchives
+    mkdir -p "$WORK/hidden"
+    mv -- "$DB"* "$WORK/hidden/"
+}
+bring_back_the_database() {
+    systemctl stop bunnyarchives
+    rm -f -- "$DB"*
+    mv -- "$WORK/hidden/"* "$DATA/"
+    systemctl reset-failed bunnyarchives 2>/dev/null || true
+    systemctl start bunnyarchives
+}
+
+# ---------------------------------------------------------------- updating
+
+update_works() {
+    local sha=$1 status=0
+    timeout $UPDATE_SECONDS bunny update "$sha" >"$WORK/update.log" 2>&1 || status=$?
+    cat "$WORK/update.log"
+    ((status == 0)) || fail "bunny update failed with $status"
+}
+
+# The update fails, and what it says matches $2.
+update_fails() {
+    local sha=$1 says=$2 status=0
+    timeout $UPDATE_SECONDS bunny update "$sha" >"$WORK/update.log" 2>&1 || status=$?
+    cat "$WORK/update.log"
+    ((status != 0)) || fail "bunny update should have failed"
+    ((status != 124)) || fail "bunny update never ended"
+    grep -qi -- "$says" "$WORK/update.log" || fail "it didn't say: $says"
+}
+
+copies_before_updates() { ls -A "$DATA/before-update" 2>/dev/null || true; }
+
+ordinary_updates() {
+    step "An ordinary update"
+    git_ push --quiet "$SERVED" main side # new since the install, so update has to fetch
+    chmod -R go+rX "$SERVED"
+    local data kept
+    add_person before-second@example.org
+    data=$(data_now)
+    update_works "$SECOND"
+    [[ $(health) == 200 ]] || fail "bunny update ended before the site answered"
+    expect_running "$SECOND"
+    expect_same_data "$data"
+    sound
+    expect_private_data
+    kept=$(find "$DATA/before-update" -name '*.sqlite3' -print -quit)
+    [[ -n $kept ]] || fail "no copy was kept"
+    expect_answer 1 "
+from cipherdb.base import open_file
+from operations.copy import check_copy
+check_copy('$kept')
+copy = open_file('$kept', 'database')
+sql = 'SELECT count(*) FROM people_person WHERE email = ?'
+print('ANSWER', copy.execute(sql, ['before-second@example.org']).fetchone()[0])
+copy.close()
+"
+    pass "updated"
+
+    step "Updating to the version that is running"
+    update_works "$SECOND"
+    expect_running "$SECOND"
+    expect_same_data "$data"
+
+    step "Only commits on main"
+    watch_site
+    update_fails "$SIDE" main
+    update_fails 0123456789012345678901234567890123456789 .
+    update_fails not-a-commit .
+    stop_watching
+    (($(polls_unanswered) == 0)) || fail "the site was stopped"
+    expect_running "$SECOND"
+    expect_same_data "$data"
+    pass "refused"
+
+    step "An update with a database change"
+    update_works "$CHANGE"
+    expect_running "$CHANGE"
+    expect_answer True "
+from django.db import connection
+print('ANSWER', 'servertest_added' in connection.introspection.table_names())
+"
+    sound
+    pass "changed"
+}
+
+a_version_that_fails_its_check() {
+    step "A version that fails its check never stops the site"
+    local data copies
+    data=$(data_now)
+    copies=$(copies_before_updates)
+    watch_site
+    update_fails "$BAD_CHECK" .
+    stop_watching
+    (($(polls_unanswered) == 0)) || fail "the site was stopped"
+    [[ $(copies_before_updates) == "$copies" ]] || fail "it got as far as copying"
+    expect_running "$CHANGE"
+    expect_same_data "$data"
+    pass "never stopped"
+}
+
+a_copy_that_cannot_be_made() {
+    step "An update whose copy can't be made leaves the old version running"
+    local data
+    add_person before-no-copy@example.org
+    data=$(data_now)
+    mv -- "$DATA/before-update" "$WORK/before-update"
+    runuser -u bunny -- touch "$DATA/before-update" # a file where the folder should be
+    watch_site
+    update_fails "$LAST" .
+    stop_watching
+    (($(longest_outage) <= 60)) || fail "the site was down $(longest_outage) seconds"
+    rm -- "$DATA/before-update"
+    mv -- "$WORK/before-update" "$DATA/before-update"
+    expect_running "$CHANGE"
+    expect_same_data "$data"
+    pass "went back"
+}
+
+# After a failed update: the old version, with its data, sound and private, and able to save.
+expect_gone_back() {
+    local data=$1 name=$2
+    rm -f -- "$DATA/servertest-paused" # the test's own, however it was made
+    (($(longest_outage) <= 60)) || fail "the site was down $(longest_outage) seconds"
+    expect_running "$CHANGE"
+    expect_same_data "$data"
+    sound
+    add_person "after-$name@example.org"
+    expect_private_data
+    pass "went back, after $(longest_outage) seconds of no answer"
+}
+
+failed_update_goes_back() {
+    local sha=$1 name=$2 data
+    step "An update that fails goes back: $name"
+    add_person "before-$name@example.org"
+    data=$(data_now)
+    grep -qF "before-$name@example.org" <<<"$data" || fail "this check can't see the data"
+    rm -f -- "$DATA/servertest-paused"
+    watch_site
+    update_fails "$sha" "old version is running again"
+    [[ $(health) == 200 ]] || fail "bunny update ended before the old version answered"
+    stop_watching
+    expect_gone_back "$data" "$name"
+}
+
+gone() { [[ ! -e /proc/$1 ]] || grep -q '^State:[[:space:]]*Z' "/proc/$1/status" 2>/dev/null; }
+
+reached_or_gone() { [[ -e $DATA/servertest-paused ]] || gone "$1"; }
+
+# While one update is stopped part way, nothing else may touch the data.
+while_updating() {
+    local updater=$1 status from
+    status=0
+    timeout 120 bunny update "$LAST" >"$WORK/second.log" 2>&1 || status=$?
+    cat "$WORK/second.log"
+    ((status != 0 && status != 124)) || fail "a second update ran, or waited"
+    grep -qi already "$WORK/second.log" || fail "it didn't say an update was already running"
+
+    status=0
+    timeout 120 bunny manage check >"$WORK/second.log" 2>&1 || status=$?
+    cat "$WORK/second.log"
+    ((status != 0 && status != 124)) || fail "bunny manage ran, or waited, during an update"
+    grep -qi update "$WORK/second.log" || fail "it didn't say an update was running"
+
+    pretend_the_clock yes
+    from=$(journal_cursor)
+    systemctl start --no-block bunnyarchives-tidy.service || true
+    sleep 20
+    (($(tidied_since "$from") == 0)) || fail "tidy ran during an update"
+    systemctl stop bunnyarchives-tidy.service
+    systemctl reset-failed bunnyarchives-tidy.service 2>/dev/null || true
+    stop_pretending
+
+    if systemctl is-active --quiet bunnyarchives; then fail "something started the site"; fi
+    if gone "$updater"; then fail "the first update ended"; fi
+    pass "nothing else ran"
+}
+
+# The update is cut off part way, as when a remote session drops: its output has nobody left to
+# read it, and it and what it started are sent the signal.
+interrupted_update_goes_back() {
+    local sha=$1 name=$2 signal=$3 data reader updater group status
+    step "An update that gets SIG$signal goes back: $name"
+    add_person "before-$name@example.org"
+    data=$(data_now)
+    rm -f -- "$DATA/servertest-paused"
+    mkfifo "$WORK/session-$name"
+    cat "$WORK/session-$name" >"$WORK/session-$name.log" &
+    reader=$!
+    # In a process group of its own, with the signals as a session has them.
+    python3 -c '
+import os, signal, sys
+for each in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM, signal.SIGPIPE):
+    signal.signal(each, signal.SIG_DFL)
+os.setsid()
+os.execvp(sys.argv[1], sys.argv[1:])
+' bunny update "$sha" >"$WORK/session-$name" 2>&1 &
+    updater=$!
+
+    wait_for $UPDATE_SECONDS "the update to reach the new version" reached_or_gone "$updater"
+    cat "$WORK/session-$name.log"
+    [[ -e $DATA/servertest-paused ]] || fail "the update ended before it was interrupted"
+    group=$(ps -o pgid= -p "$updater" | tr -d ' ')
+    [[ $group == "$updater" ]] || fail "the update has no process group of its own"
+    if [[ $signal == HUP ]]; then while_updating "$updater"; fi
+
+    kill "$reader"
+    wait "$reader" 2>/dev/null || true
+    watch_site
+    kill -"$signal" -- "-$group"
+    wait_for 60 "the old version to answer" answers
+    wait_for 60 "bunny to end" gone "$updater"
+    status=0
+    wait "$updater" || status=$?
+    ((status != 0)) || fail "an interrupted update said it worked"
+    stop_watching
+    if pgrep -u bunny -f 'manage.py migrate' >/dev/null; then fail "a migration was left running"; fi
+    expect_gone_back "$data" "$name"
+}
+
+an_update_without_the_database() {
+    step "An update never makes a database that is missing"
+    local data status=0
+    data=$(data_now)
+    hide_the_database
+    timeout $UPDATE_SECONDS bunny update "$LAST" >"$WORK/update.log" 2>&1 || status=$?
+    cat "$WORK/update.log"
+    ((status != 0 && status != 124)) || fail "it went on without the database"
+    [[ ! -e $DB ]] || fail "a new database was made"
+    bring_back_the_database
+    expect_running "$CHANGE"
+    expect_same_data "$data"
+    pass "made none"
+}
+
+afterwards() {
+    step "After all that, updating still works"
+    local data name
+    data=$(data_now)
+    update_works "$LAST"
+    expect_running "$LAST"
+    expect_same_data "$data"
+    sound
+    for name in second no-copy dies crashes unhealthy hangs pauses cut-off; do
+        grep -qF "before-$name@example.org" <<<"$data" || fail "the row before-$name is gone"
+    done
+    [[ $(copies_before_updates | wc -l) == 3 ]] ||
+        fail "before-update holds, not the last three copies: $(copies_before_updates)"
+    [[ $(copies_before_updates | grep -c '\.sqlite3$') == 3 ]] ||
+        fail "before-update holds something else: $(copies_before_updates)"
+    systemctl is-active --quiet bunnyarchives-tidy.timer || fail "the tidy timer was left stopped"
+    expect_private_data
+    expect_no_secrets
+    pass "all good"
+}
+
+main() {
+    guard
+    trap at_exit EXIT
+    trap 'echo "failed at line $LINENO: $BASH_COMMAND" >&2' ERR
+    cd /
+    fixtures
+
+    local script
+    for script in install.sh bunny; do
+        [[ -f $REPO_ROOT/deploy/$script ]] || fail "deploy/$script doesn't exist"
+    done
+
+    prepare_machine
+    wrong_checksums_are_refused
+    install_it
+    site_answers_through_caddy
+    bunny_commands
+    the_program_is_shut_in
+    nobody_else_reads_the_data_or_keys
+    the_pinned_programs
+    security_updates
+    tidy_needs_a_right_clock
+    installing_again
+    it_comes_back_by_itself
+
+    ordinary_updates
+    a_version_that_fails_its_check
+    a_copy_that_cannot_be_made
+    failed_update_goes_back "$DIES" dies
+    failed_update_goes_back "$CRASHES" crashes
+    failed_update_goes_back "$UNHEALTHY" unhealthy
+    failed_update_goes_back "$HANGS" hangs
+    interrupted_update_goes_back "$PAUSES" pauses HUP
+    interrupted_update_goes_back "$HANGS" cut-off TERM
+    an_update_without_the_database
+    afterwards
+    echo
+    echo "All server tests passed."
+}
+
+# Sourced, as when trying the parts of it on a developer's computer, it does nothing.
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    main "$@"
+fi
