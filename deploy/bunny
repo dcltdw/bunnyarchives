@@ -650,7 +650,7 @@ cmd_update() {
     say "Updated to $new."
     # The web server has been stopped all along, so nobody has used the new version until now.
     bash "$release/deploy/bunny" settle 8>&- 9>&- ||
-        say "Some of what the new version needs couldn't be installed: see above."
+        say "Some of what the new version needs couldn't be installed: see above. To try again: sudo bash $release/deploy/install.sh $new $(setting BUNNY_SITE_ADDRESS)"
     systemctl start caddy.service
 }
 
