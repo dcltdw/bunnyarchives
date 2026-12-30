@@ -243,6 +243,9 @@ def _warning(proposal, changes, why="", then=""):
     temporary = temporary_among(changes)
     without_app = without_app_among(changes)
     repassworded = password_changes(then, changes) if then else frozenset()
+    # An action and a page of the people app's, which core names but doesn't import.
+    may_reset = may(request.viewer, "person.reset_sign_in").allowed
+    could_switch = not may_reset and may(request.viewer, "person.enter_root_mode").allowed
     people = [
         {
             "id": each.person_id,
@@ -266,6 +269,8 @@ def _warning(proposal, changes, why="", then=""):
     )
     context = proposal.shown() | {
         "why": why,
+        "may_reset": may_reset,
+        "could_switch": could_switch,
         "repassworded": [row["label"] for row in people if row["id"] in repassworded],
         "role_now": proposal.role_now(),
         "people": people,

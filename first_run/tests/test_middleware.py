@@ -50,6 +50,7 @@ OPEN_DURING_SETUP = {
     "people_list",
     "add_account",
     "temporary_password",
+    "reset_sign_in",
     "policy_list",
     "edit_policy",
     "server_settings",

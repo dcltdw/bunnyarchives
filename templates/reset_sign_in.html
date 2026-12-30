@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+
+{% block title %}Reset their sign-in – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Reset their sign-in</h1>
+  {% if password %}
+    <p class="saved" role="status">Their sign-in has been reset: any authenticator app they had is removed, and they have been signed out everywhere.</p>
+    <p>For {% include "_who.html" %}</p>
+    <p class="temporary" translate="no" data-shown-once>{{ password }}</p>
+    <p><strong>It is shown only now.</strong> Give it to them, and only to them, before you leave this page.</p>
+    <p>Signing in takes their email address and this password, hyphens included.</p>
+    <p>They sign in with this password and choose their own. If their access needs an authenticator app, they are then asked to set one up. If you are about to give them more access, wait until they have chosen their own password. They are asked for the app once they have the access.</p>
+  {% else %}
+    {% if who %}<p>For {% include "_who.html" %}</p>{% endif %}
+    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    {% if why_not %}
+      <p class="error" role="alert">{{ why_not }}</p>
+    {% else %}
+      <p><strong>First make sure it is really them: in person, or by calling a number you already had.</strong></p>
+      <p>Their present password and any authenticator app stop working, and they are signed out everywhere. A temporary password is shown to you once, on the next page.</p>
+      <form method="post" action="{% url 'reset_sign_in' person_id %}" data-read-first>
+        {% csrf_token %}
+        <input type="hidden" name="seen" value="{{ seen }}">
+        <p><button type="submit">Reset their sign-in</button></p>
+      </form>
+    {% endif %}
+  {% endif %}
+  {% if may_list %}<p><a href="{% url 'people_list' %}">Back to the list of people</a></p>{% endif %}
+{% endblock %}

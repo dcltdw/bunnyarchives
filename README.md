@@ -143,16 +143,17 @@ Then sign in, scan the QR code with the app (or type in the key shown under it),
 the app shows. Codes depend on the time, so both clocks need to be right. Each code works once: if
 you sign in again straight away, wait for the next one.
 
-To start again, as if you had lost the app:
+To start again, as if you had lost the app, reset the sign-in. First make sure it is really them:
+in person, or by calling a number you already had.
 
 ```sh
-python manage.py shell -c "
-from core.save import SYSTEM
-from people.models import Person
-from people.second_step import reset
-reset(Person.objects.get(email='ada@example.org'), by=SYSTEM)
-"
+python manage.py reset_sign_in ada@example.org
 ```
+
+This removes their authenticator app, signs them out everywhere and sets a temporary password, which
+is printed once. Their old password stops working too, so that whoever else knew it can't set up an
+app of their own. In root mode, **People** has **Reset their sign-in**, which does the same on a page,
+for any account but your own.
 
 Ten wrong codes for one account within 15 minutes, from any addresses, stop further codes for a
 while. Only someone who has the account's password gets as far as a code, so if this happens to
@@ -197,7 +198,10 @@ account**.
 When a change would give root, `TagAdmin` or `MedicalReader` to someone who still has a temporary
 password, the warning says so: whoever set that password could sign in as them until they have
 chosen their own. It also says when such a person has no authenticator app: whoever knows that
-account's password could set one up and get the access. It only warns. If the stored password of
+account's password could set one up and get the access. It only warns. In root mode it links to
+**Reset their sign-in**; otherwise it says to ask a root holder, and tells a root holder that they can
+switch to root mode. After a reset they choose their own password, and are asked to set up an app
+once they hold a tag that needs one. If the stored password of
 someone who would gain one of these tags changes while the warning is on screen, pressing its button
 saves nothing and the next warning names them.
 

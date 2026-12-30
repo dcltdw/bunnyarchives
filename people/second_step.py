@@ -376,9 +376,9 @@ def reset(person, by: Actor) -> None:
 
     Raises Refusal unless `by` is in root mode or is the program itself.
 
-    Whoever builds a page that calls this: set a new temporary password in the same step, or
-    warn. Otherwise someone who took the password earlier can, once the app is reset, set up
-    an app of their own and get the tags that need a code.
+    Pages and commands call people.temporary.reset_sign_in, which sets a temporary password
+    in the same step. After this alone, someone who took the password earlier can set up an
+    app of their own and get the tags that need a code.
     """
     if not (by.root_mode or by.person_id is None):
         raise Refusal("Only someone in root mode can reset an authenticator app.")

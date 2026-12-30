@@ -8,7 +8,12 @@ from people.views.access import (
     take_away_access,
 )
 from people.views.password import change_password
-from people.views.people import add_account, people_list, temporary_password
+from people.views.people import (
+    add_account,
+    people_list,
+    reset_sign_in_page,
+    temporary_password,
+)
 from people.views.root_mode import enter as enter_root_mode
 from people.views.root_mode import leave as leave_root_mode
 from people.views.second_step import enter, set_up
@@ -31,6 +36,9 @@ urlpatterns = [
         "people/<uuid:person_id>/temporary-password/",
         temporary_password,
         name="temporary_password",
+    ),
+    path(
+        "people/<uuid:person_id>/reset-sign-in/", reset_sign_in_page, name="reset_sign_in"
     ),
     path("sign-in/", sign_in, name="sign_in"),
     path("sign-out/", sign_out, name="sign_out"),

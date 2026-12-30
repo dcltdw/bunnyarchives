@@ -42,6 +42,15 @@
       {% elif person.no_app %}
         <p class="error"><strong>This account has no authenticator app.</strong> Whoever knows this account’s password could set one up and get this access. Make sure that only its owner knows the password, and ask them to set up the app as soon as you have saved this.</p>
       {% endif %}
+      {% if person.no_app and not person.you %}
+        {% if may_reset %}
+          <p><a href="{% url 'reset_sign_in' person.id %}">Reset their sign-in first<span class="unseen">, for {{ person.label }}</span></a></p>
+        {% elif could_switch %}
+          <p>To reset their sign-in first, ask a root holder, or <a href="{% url 'root_mode' %}">switch to root mode</a> yourself.</p>
+        {% else %}
+          <p>To reset their sign-in first, ask a root holder.</p>
+        {% endif %}
+      {% endif %}
       {% if person.lost %}
         <div class="loses">
           <p><strong>Loses:</strong></p>

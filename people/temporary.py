@@ -1,6 +1,7 @@
-"""Accounts that staff set up for other people, and temporary passwords (§15).
+"""Accounts that staff set up for other people, temporary passwords, and resetting someone's
+sign-in (§15).
 
-Both need AccountManager. The pages ask before doing anything (people/views/people.py),
+The first two need AccountManager. The pages ask before doing anything (people/views/people.py),
 and it is asked again here, in the transaction that makes the change, as it may have been
 taken away while the password was being hashed, when nothing was locked.
 
@@ -16,6 +17,10 @@ not only on the page:
   password to change it;
 * a deleted account gets none, as it would work once the account was restored.
 
+Resetting a sign-in takes away someone's authenticator app and sets a temporary password in
+one step, so that whoever knew the old password can't set up an app of their own. Only root
+mode, or the program itself, may, and not for the account of whoever does it.
+
 The password is returned to be shown once. It is stored only as its hash, and must never be
 put in a message, a log or the session: `sensitive_variables` keeps it out of error reports.
 """
@@ -26,15 +31,15 @@ from collections.abc import Callable
 from django.db import IntegrityError, transaction
 from django.views.decorators.debug import sensitive_variables
 
-from core.access import NeedsTags, Viewer, declare, may
+from core.access import NeedsTags, RootMode, Viewer, declare, may
 from core.grants import tags_held_or_waiting, tags_of
 from core.save import Actor, Create, Refusal, save, versions
 from core.tags import NEEDS_SECOND_STEP
 from people.forms import AccountForm
 from people.hashing import hash_password
 from people.models import Person
-from people.second_step import has_authenticator
-from people.sign_in import set_password
+from people.second_step import has_authenticator, reset
+from people.sign_in import set_password, store_password
 
 declare("person.create", NeedsTags("AccountManager"), "add an account for someone")
 declare(
@@ -42,6 +47,7 @@ declare(
     NeedsTags("AccountManager"),
     "set a temporary password for someone",
 )
+declare("person.reset_sign_in", RootMode(), "reset someone's sign-in")
 
 # Small letters and digits, without i, l, o, 0 and 1, which look like one another.
 _ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
@@ -80,6 +86,15 @@ _WAITING_NO_APP = (
     "someone in root mode can set a temporary password for them."
 )
 _NO_EMAIL = "This account has no email address, so nobody can sign in to it."
+_YOUR_OWN_SIGN_IN = (
+    "This is your own account, so you can't reset its sign-in here. Another root holder can, "
+    "or someone at the server."
+)
+_RESET_SINCE = (
+    "Their password has been changed since that page was opened, so nothing was done this "
+    "time. A temporary password is shown only once: if you pressed the button twice or "
+    "reloaded, and don't have it, reset their sign-in again."
+)
 _CHANGED_SINCE = (
     "The password has been changed since that page was opened, so nothing was done this "
     "time. A temporary password is shown only once: if you pressed the button twice or "
@@ -230,4 +245,47 @@ def set_temporary_password(
 
     password = make_temporary_password()
     set_password(person, password, by=by, must_change=True, check=ask)
+    return password
+
+
+def why_not_reset(person: Person, by: Actor) -> str:
+    """Why `by` may not reset the sign-in of this account, or "" if they may.
+
+    It goes by what is stored about the account now. It doesn't ask whether `by` is in root
+    mode.
+    """
+    stored = Person.all_objects.get(pk=person.pk)
+    if stored.deleted:
+        return _DELETED
+    if stored.pk == by.person_id:
+        return _YOUR_OWN_SIGN_IN
+    if not stored.email:
+        return _NO_EMAIL
+    return ""
+
+
+@sensitive_variables()
+def reset_sign_in(person: Person, by: Actor, *, seen: str | None = None) -> str:
+    """Take away `person`'s authenticator app and give them a temporary password, in one
+    step, ending their sign-ins and forgetting their wrong tries. Returns the password.
+
+    `seen` is what password_seen gave when this was asked for: if the password has been
+    changed since, nothing is done, so sending a form again doesn't reset again. Raises
+    Refusal, saying why, and Busy. If anything fails, nothing is changed.
+    """
+    password = make_temporary_password()
+    hashed = hash_password(password)  # before the database is locked
+    # Takes the write lock as it starts, so what is looked at here still holds at the save,
+    # and nobody can set up an app in between the two changes.
+    with transaction.atomic():
+        _ask_again(by, "person.reset_sign_in")
+        if reason := why_not_reset(person, by):
+            raise Refusal(reason)
+        if seen is not None and seen != password_seen(person):
+            raise Refusal(_RESET_SINCE)
+        # A copy of our own: the caller's object is left alone if this is all undone.
+        account = Person.all_objects.get(pk=person.pk)
+        reset(account, by)
+        store_password(account, hashed, by, must_change=True)
+    person.refresh_from_db(fields=["password", "must_change_password", "sign_in_stamp"])
     return password
