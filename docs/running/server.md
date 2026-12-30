@@ -49,7 +49,9 @@ site. `sudo journalctl -u caddy -n 30` says why, such as another program using p
 
 **If it says the site is open, but with the Caddy from before**, the version brought a newer web
 server which didn't work here, and the one before was put back. The site is fine to use. Tell
-whoever writes the program.
+whoever writes the program. Until a newer version is out, `sudo bunny status` goes on saying that
+something isn't installed. Ignore that: running what it suggests tries the same web server again,
+and closes the site while it does.
 
 **If it says some of what the new version needs couldn't be installed**, the new version is in
 use. Run the command it gives, which starts `sudo bash`, to finish. `sudo bunny status` says
