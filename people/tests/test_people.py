@@ -34,6 +34,8 @@ DAN, NEW = "dan@example.org", "new@example.org"
 PEOPLE, ADD = "/people/", "/people/new/"
 CHOSEN = "a made up passphrase"
 SHAPE = re.compile(r"\b(?:[a-hjkmnp-z2-9]{4}-){3}[a-hjkmnp-z2-9]{4}\b")
+# As a word of its own: the random letters of a page's form tokens can spell it by chance.
+BEAS_NAME = r"\bBea\b"
 
 KNOWN = (
     "There is already an account with that email address, so no new one was made. If you "
@@ -373,7 +375,7 @@ class PowerfulAccountTests(StaffTestCase):
         page = self.open_reset(self.bea)
         self.assertContains(page, DELETED)
         self.assertNotContains(page, BEA)
-        self.assertNotContains(page, "Bea")
+        self.assertNotRegex(page.content.decode(), BEAS_NAME)
         response = self.reset(self.bea, seen=str(versions(self.bea)["password"]))
         self.assertContains(response, DELETED)
         with self.assertRaisesMessage(Refusal, DELETED):
@@ -386,7 +388,7 @@ class PowerfulAccountTests(StaffTestCase):
             response = self.reset(self.bea, seen=seen)
         self.assertContains(response, DELETED)
         self.assertNotContains(response, BEA)
-        self.assertNotContains(response, "Bea")
+        self.assertNotRegex(response.content.decode(), BEAS_NAME)
 
     def test_an_account_with_no_email_gets_none(self):
         cat = make_person("", name="Cat")
@@ -822,7 +824,7 @@ class ListTests(StaffTestCase):
         save(Delete(self.bea), by=SYSTEM)
         response = self.browser.get(PEOPLE)
         self.assertNotContains(response, BEA)
-        self.assertNotContains(response, "Bea")
+        self.assertNotRegex(response.content.decode(), BEAS_NAME)
 
     def test_a_name_is_shown_as_text(self):
         make_person(CAT, name="<b>Cat</b>")
@@ -891,7 +893,7 @@ class PermissionTests(StaffTestCase):
             self.reset(self.bea, client=client),
         ):
             self.assertNotContains(response, BEA)
-            self.assertNotContains(response, "Bea")
+            self.assertNotRegex(response.content.decode(), BEAS_NAME)
             self.assertContains(response, f"account ending {self.bea.pk.hex[-6:]}")
 
     def test_signed_out_people_change_nothing(self):

@@ -80,9 +80,12 @@ class PersonTests(BunnyTestCase):
 
     def test_neither_name_nor_email_shows_in_a_repr_or_message(self):
         person = make_person("ada@example.org", name="Ada")
-        for text in (str(person), repr(person), repr(Create(person)), repr(Delete(person))):
-            self.assertNotIn("ada", text.lower())
-        self.assertIn(f"person {person.pk}", repr(person))
+        # Exactly, so there is room for neither. A search for "ada" would find it in some IDs.
+        shown = f"<Person: person {person.pk}>"
+        self.assertEqual(str(person), f"person {person.pk}")
+        self.assertEqual(repr(person), shown)
+        self.assertEqual(repr(Create(person)), f"Create(record={shown})")
+        self.assertEqual(repr(Delete(person)), f"Delete(record={shown})")
 
     def test_a_deleted_account_is_left_out_of_what_django_uses(self):
         person = make_person("ada@example.org")

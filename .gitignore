@@ -7,9 +7,14 @@ __pycache__/
 /data/
 
 # Key files and database files, wherever they are put. Never commit either one.
-*keys*.json
+*keys*.json*
 *.sqlite3*
 
 # Setup files hold people's names and email addresses. Only the made-up example is committed.
-*setup*.toml
+*setup*.toml*
 !docs/setup-file.example.toml
+
+# Copies that editors and people leave behind, which could be of a key file.
+*.bak
+*~
+*.swp

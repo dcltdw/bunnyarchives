@@ -18,7 +18,7 @@ and these commands typed in a terminal, in this folder.
    ```sh
    python3.15 -m venv .venv
    source .venv/bin/activate
-   python -m pip install --only-binary=:all: -r requirements.txt
+   python -m pip install --require-hashes --only-binary=:all: -r requirements.txt
    ```
 
 2. Make a key file. It holds the secret keys, including the one that locks the database, so
@@ -96,13 +96,6 @@ again for a new code. What was saved while the clock was wrong can still be chan
 right: passwords can be changed, access given meanwhile can be taken away, and accounts can be
 deleted. A change to something that is dated ahead can be recorded just after that date, so the
 history can show a later date than the day it was really made.
-
-Wrong passwords and codes typed while the clock was ahead are the exception. Five can keep that
-email locked from that address, and ten wrong codes can keep the account's codes locked from
-anywhere, until that date. Resetting the account's authenticator app forgets them, even for an
-account with no app: see "To start again" under
-[A code from an authenticator app](#a-code-from-an-authenticator-app). It also signs the person out
-everywhere, and takes their app away if they have one.
 
 **Writing the answers in advance.** Copy [docs/setup-file.example.toml](docs/setup-file.example.toml)
 to somewhere outside this folder, as it will hold people's names and email addresses, edit it, and
@@ -326,5 +319,6 @@ python manage.py check
 python manage.py makemigrations --check
 ```
 
-GitHub runs the same three on every pull request, on a Mac and on the kind of Linux the
-server will use.
+GitHub runs the same three on every pull request, and on `main`, on the kind of Linux the
+server will use. It runs them on a Mac once a week, and whenever someone starts the **mac**
+workflow by hand on the **Actions** tab.

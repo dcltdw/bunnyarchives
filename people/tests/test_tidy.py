@@ -52,6 +52,15 @@ class TidyTests(BunnyTestCase):
         # The clock is put right, and the lock is still there.
         self.assertTrue(failures.is_locked(ADA, "127.0.0.1"))
 
+    def test_tries_made_while_tidy_runs_are_kept(self):
+        """tidy reads the clock once, and may spend minutes on the change log before this."""
+        start = timezone.now()
+        with at(start + datetime.timedelta(seconds=90)):
+            for _ in range(failures.LIMIT):
+                failures.note(ADA, ADDRESS)
+            tidy.run(start)
+            self.assertTrue(failures.is_locked(ADA, ADDRESS))
+
     def test_a_clock_ahead_when_tidy_runs_lets_no_code_be_used_again(self):
         step = second_step._current_step()
         second_step._use_up(self.ada.pk, [step])

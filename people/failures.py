@@ -8,6 +8,11 @@ Wrong authenticator codes count towards those five too, and also towards ten in 
 for the account from all addresses together. Only someone who has the password gets as far
 as a code, so a stranger can't use up the ten.
 
+A try dated more than a minute ahead of the clock counts for nothing: usually the clock was
+wrong when it was made, and without this it would keep its lock until that date. It may instead
+be the clock that is wrong now, behind. Then recent locks are freed, and `tidy` may clear their
+tries for good. That is accepted.
+
 Each function takes the email as it was typed and the address as the server has it.
 """
 
@@ -15,7 +20,7 @@ import datetime
 import ipaddress
 
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import Max, Q
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
@@ -24,6 +29,7 @@ from people.models import FailedSignIn, tidy_email
 LIMIT = 5
 CODE_LIMIT = 10  # wrong codes for one account, whatever the address
 WINDOW = datetime.timedelta(minutes=15)
+AHEAD = datetime.timedelta(minutes=1)  # less than this is a small correction of the clock
 
 
 def _address(text: str) -> str:
@@ -45,9 +51,14 @@ def _counted_as(email: str, ip: str) -> dict:
     return {"email_hash": hashed.hexdigest(), "address": _address(ip)}
 
 
+def _recent(**counted_as):
+    """The tries that count towards a lock now."""
+    now = timezone.now()
+    return FailedSignIn.objects.filter(**counted_as, at__gt=now - WINDOW, at__lte=now + AHEAD)
+
+
 def is_locked(email: str, ip: str) -> bool:
-    since = timezone.now() - WINDOW
-    return FailedSignIn.objects.filter(**_counted_as(email, ip), at__gt=since).count() >= LIMIT
+    return _recent(**_counted_as(email, ip)).count() >= LIMIT
 
 
 def note(email: str, ip: str) -> FailedSignIn:
@@ -74,15 +85,22 @@ def withdraw(counted: FailedSignIn) -> None:
 
 
 def forget_old(now: datetime.datetime) -> int:
-    """Clear the tries too old to count towards any lock. Returns how many.
+    """Clear the tries too old to count towards any lock, and those dated too far ahead.
+    Returns how many.
 
     Their age is taken from the newest try where that is before `now`, so that a clock set
     ahead while this runs doesn't clear tries that a lock is still counting.
+
+    Which are ahead is judged by the clock as it reads here, where that is later than `now`:
+    tidy reads `now` once, then may spend minutes on the change log, and the tries made
+    meanwhile are current ones.
     """
     newest = FailedSignIn.objects.aggregate(Max("at"))["at__max"]
     if newest is None:
         return 0
-    return FailedSignIn.objects.filter(at__lte=min(now, newest) - WINDOW).delete()[0]
+    old = Q(at__lte=min(now, newest) - WINDOW)
+    ahead = Q(at__gt=max(now, timezone.now()) + AHEAD)
+    return FailedSignIn.objects.filter(old | ahead).delete()[0]
 
 
 def _codes_of(person_id) -> dict:
@@ -101,8 +119,7 @@ def count_code_try(email: str, ip: str, person_id) -> list[FailedSignIn] | None:
     """
     account = _codes_of(person_id)
     with transaction.atomic():
-        since = timezone.now() - WINDOW
-        if FailedSignIn.objects.filter(**account, at__gt=since).count() >= CODE_LIMIT:
+        if _recent(**account).count() >= CODE_LIMIT:
             return None
         here = count_try(email, ip)
         if here is None:

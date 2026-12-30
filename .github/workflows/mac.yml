@@ -1,0 +1,33 @@
+name: mac
+
+# The same commands as tests.yml, on a Mac, as laptops will run the program too.
+# Weekly, and by hand from the Actions tab.
+on:
+  schedule:
+    - cron: "17 9 * * 1"  # Mondays, 09:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: macos-15
+    timeout-minutes: 45  # a run takes 15 at most
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.15"
+      - name: Install the pinned packages, ready-made builds only, checksums checked
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r requirements.txt
+      - name: Make a throwaway key file
+        run: |
+          python -m bunnyarchives.keys make "$RUNNER_TEMP/keys.json"
+          echo "BUNNY_KEYS_FILE=$RUNNER_TEMP/keys.json" >> "$GITHUB_ENV"
+      - run: python manage.py test
+      - run: python manage.py check
+      - run: python manage.py makemigrations --check

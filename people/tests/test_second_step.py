@@ -842,8 +842,12 @@ class ResetTests(SecondStepTestCase):
 
     def test_resetting_someone_with_no_app_still_signs_them_out(self):
         client = self.device(BEA)
+        for _ in range(failures.LIMIT):
+            self.client.post("/sign-in/", {"email": BEA, "password": WRONG})
+        self.assertEqual(FailedSignIn.objects.count(), failures.LIMIT)
         second_step.reset(self.bea, by=SYSTEM)
         self.assertIsNone(self.person_in(client))
+        self.assertEqual(FailedSignIn.objects.count(), 0)  # and their wrong tries are forgotten
 
     def test_then_they_set_up_again_with_a_new_secret(self):
         second_step.reset(self.ada, by=SYSTEM)
@@ -929,8 +933,10 @@ class NothingSecretGetsOutTests(SecondStepTestCase):
         second_step.reset(self.ada, by=SYSTEM)
         values = str(list(Change.objects.values_list("before", "after")))
         for where in (output.getvalue(), values, str(list(FailedSignIn.objects.values()))):
-            for private in (secret, code):
-                self.assertNotIn(private, where)
+            self.assertNotIn(secret, where)
+            # Not as part of a longer run of hex, or after a point: the IDs and times in here
+            # can hold six digits by chance. Any other letter beside them doesn't hide them.
+            self.assertNotRegex(where, rf"(?<![0-9a-f.]){code}(?![0-9a-f])")
 
     @contextmanager
     def reports(self):
