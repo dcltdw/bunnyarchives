@@ -202,6 +202,9 @@ starts a fresh one.
   setup wizard is now always kept, with audit logging off too, both for an existing account and
   for one made with a password. It holds no password or hash. People's changes to their own
   passwords are cleared like other things.
+- `docs/superpowers/plans/2026-12-29-server-and-backups.md`: the second build
+  plan. It covers the server, hourly backups, alerts, the removal list and
+  restoring (pieces 9 to 11), and fixes left from the first plan's review.
 
 ### Fixed
 
@@ -215,6 +218,9 @@ starts a fresh one.
 
 ### Changed
 
+- `docs/superpowers/specs/2026-12-27-site-and-laptop-design.md`: backups copy
+  the encrypted file directly, so that hourly ones stay small. The removal
+  list goes by its own records, not by change log lines, which are cleared.
 - `docs/superpowers/specs/2026-12-27-site-and-laptop-design.md`: marked as
   approved.
 - `docs/requirements/incoming-requirements.md`: changes that follow from the

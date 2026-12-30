@@ -456,7 +456,8 @@ Doubling the server's memory brings this to about $65. Stripe's fees are separat
 - **AWS locks every file for 30 days**, in the mode that even the account owner can't undo. Files are
   deleted automatically after that.
 - **They hold** both database files and the server's settings. The wikis' folders are added in step 3.
-- **A backup is a consistent copy**, made with SQLite's own backup feature while the site keeps running.
+- **A backup is a consistent copy** of the encrypted file, made while saving is paused for a moment.
+  SQLite's own backup feature encrypts everything afresh, so every hourly copy would be full size.
 
 ### The removal list
 
@@ -473,7 +474,7 @@ Doubling the server's memory brings this to about $65. Stripe's fees are separat
 
 1. Run the setup script, in Ohio or Oregon.
 2. Restore the latest good backup. **The site stays closed to everyone but root.**
-3. Repeat every entry on the removal list whose change isn't in the restored database. Someone whose
+3. Repeat every entry on the removal list that the restored database has no record of. Someone whose
    password or authenticator changed since the backup has to set it up again.
 4. End all sign-ins.
 5. Fetch payments from Stripe that the restored database doesn't know about.
