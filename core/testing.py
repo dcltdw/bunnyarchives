@@ -67,6 +67,12 @@ class Runner(DiscoverRunner):
         # The tests make databases of their own, here and in processes they start, so a
         # shell with the server's settings must not have new ones refused.
         self.must_exist = os.environ.pop("BUNNY_DATABASE_MUST_EXIST", None)
+        # And with the server's, no test may find real storage to write to.
+        self.storage = {
+            name: os.environ.pop(name)
+            for name in ("BUNNY_BACKUPS", "BUNNY_BACKUPS_BUCKET", "BUNNY_PRACTICE")
+            if name in os.environ
+        }
         self.fast_hashing = override_settings(
             PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"]
         )
@@ -82,6 +88,7 @@ class Runner(DiscoverRunner):
         self.fast_hashing.disable()
         if self.must_exist is not None:
             os.environ["BUNNY_DATABASE_MUST_EXIST"] = self.must_exist
+        os.environ.update(self.storage)
         super().teardown_test_environment(**kwargs)
 
     def setup_databases(self, **kwargs):
