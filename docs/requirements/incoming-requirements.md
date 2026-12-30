@@ -510,7 +510,7 @@ Who can do what as shipped. "Staff" means any holder of `Staff`. A Draft can be 
 ### Audit Trail
 
 - **All-actions logging is a system-wide binary setting, default ON.**
-- **Some actions are always logged, whatever that setting says**: root actions; tag, Role and permission changes; policy changes; bans and un-bans; account deletions and restores; guardian consent for minors (§5); and who published, took down or removed each wiki page (§25).
+- **Some actions are always logged, whatever that setting says**: root actions; tag, Role and permission changes; policy changes; bans and un-bans; account deletions and restores; a password set for someone else; guardian consent for minors (§5); and who published, took down or removed each wiki page (§25).
 - **Retention is configurable (P13): default 3 years, minimum 1 year.** Setting it to forever serves "who made this change" provenance tracing back to campaign start.
 - **Volume is a real concern at long retention — compression is required thinking**, since access all the way back to campaign start is desirable.
 - **An entry records: actor, timestamp, object, before/after values.** Two exceptions:
