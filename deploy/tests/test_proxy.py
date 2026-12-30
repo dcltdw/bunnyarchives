@@ -45,6 +45,10 @@ STRIPS = "strips@example.org"
 COOKIES = "cookies@example.org"
 LOGGED = "logged@example.org"
 
+# A body one byte over the 2 MB the Caddyfile allows, to be sent without saying how long it is.
+# Only one byte over, so that nothing is left to send when it is refused.
+OVER_THE_LIMIT = [b"a" * 100_000] * 20 + [b"a"]
+
 # Run on the servers' own database once it is migrated.
 PREPARE = """
 import sys
@@ -188,9 +192,11 @@ class Site:
             [sys.executable, "manage.py", "migrate", "--verbosity", "0"],
             [sys.executable, "-c", PREPARE, RIGHT, *emails],
         ):
-            subprocess.run(
-                command, cwd=settings.BASE_DIR, env=env, check=True, capture_output=True, text=True
+            done = subprocess.run(
+                command, cwd=settings.BASE_DIR, env=env, capture_output=True, text=True, timeout=300
             )
+            if done.returncode:
+                raise RuntimeError(f"The site's database wasn't made ready.\n{done.stderr}")
 
     def server_environment(self, **values):
         return clean_environment(
@@ -423,7 +429,7 @@ class ProxyTests(SimpleTestCase):
         response = self.browser().request(
             "POST",
             "/sign-in/?size=unannounced",
-            iter([b"a" * 100_000] * 21),
+            iter(OVER_THE_LIMIT),
             {"Content-Type": "application/x-www-form-urlencoded"},
             encode_chunked=True,
         )
@@ -448,7 +454,7 @@ class ProxyTests(SimpleTestCase):
         # An error that Caddy writes down, on a request that carries the sign-in.
         self.assertEqual(
             browser.request(
-                "POST", "/too-big-signed-in/", iter([b"a" * 100_000] * 21), encode_chunked=True
+                "POST", "/too-big-signed-in/", iter(OVER_THE_LIMIT), encode_chunked=True
             ).status,
             413,
         )

@@ -1,6 +1,7 @@
 name: tests
 
-# On the server's own kind of Linux. mac.yml runs the same commands on a Mac, once a week.
+# On the server's own kind of Linux, with the web server the server runs (deploy/versions.env).
+# mac.yml runs the same commands on a Mac, once a week, without it.
 on:
   pull_request:
   push:
@@ -27,6 +28,19 @@ jobs:
         run: |
           python -m bunnyarchives.keys make "$RUNNER_TEMP/keys.json"
           echo "BUNNY_KEYS_FILE=$RUNNER_TEMP/keys.json" >> "$GITHUB_ENV"
+      - name: Install the pinned Caddy, checksum checked
+        run: |
+          set -euo pipefail
+          source deploy/versions.env
+          mkdir "$RUNNER_TEMP/caddy"
+          cd "$RUNNER_TEMP/caddy"
+          curl --fail --silent --show-error --location --proto '=https' --retry 3 --output caddy.tar.gz \
+            "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_arm64.tar.gz"
+          echo "${CADDY_LINUX_ARM64_SHA256}  caddy.tar.gz" | sha256sum --check --strict
+          tar -xzf caddy.tar.gz caddy
+          echo "$PWD" >> "$GITHUB_PATH"
       - run: python manage.py test
+        env:
+          BUNNY_NEED_TOOLS: "1"  # the tests that need Caddy fail without it, rather than skip
       - run: python manage.py check
       - run: python manage.py makemigrations --check
