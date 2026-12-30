@@ -1,0 +1,27 @@
+[Unit]
+Description=bunnyarchives site
+Requires=bunnyarchives-keys.service bunnyarchives-recover.service
+After=bunnyarchives-keys.service bunnyarchives-recover.service network.target
+# Keep trying, however often it stops.
+StartLimitIntervalSec=0
+
+[Service]
+User=bunny
+Group=bunny
+EnvironmentFile=/etc/bunnyarchives/site.env
+Environment=BUNNY_KEYS_FILE=/run/bunnyarchives-keys/keys.json
+ExecStart=/opt/bunnyarchives/current/deploy/start.sh
+Restart=always
+RestartSec=2
+# A version that hangs as it starts doesn't stop when asked. Going back must not wait for it.
+TimeoutStopSec=5
+# The program can write in its data folder and nowhere else, and can't gain privileges.
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ReadWritePaths=/var/lib/bunnyarchives
+
+[Install]
+WantedBy=multi-user.target

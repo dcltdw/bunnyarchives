@@ -1,0 +1,10 @@
+[Unit]
+Description=bunnyarchives daily tidy
+
+[Timer]
+OnCalendar=daily
+# A day missed because the server was off is made up.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

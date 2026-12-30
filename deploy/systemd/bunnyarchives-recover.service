@@ -1,0 +1,13 @@
+# Undoes an update that was cut off, before the site or the web server can start. It runs at
+# every start of either, and does nothing unless there is an update to undo. If it fails, they
+# don't start.
+[Unit]
+Description=bunnyarchives: undo an update that was cut off
+Requires=bunnyarchives-keys.service
+After=bunnyarchives-keys.service local-fs.target
+# It runs at every start of what needs it, however often that is.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/bunny recover --before-start

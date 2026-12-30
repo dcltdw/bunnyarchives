@@ -1,0 +1,35 @@
+# The web server. It can't be reconfigured while it runs (see the Caddyfile): restart it.
+[Unit]
+Description=Caddy web server for bunnyarchives
+Requires=bunnyarchives-recover.service
+After=bunnyarchives-recover.service network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+User=caddy
+Group=caddy
+EnvironmentFile=/etc/bunnyarchives/site.env
+Environment=HOME=/var/lib/caddy XDG_DATA_HOME=/var/lib/caddy XDG_CONFIG_HOME=/var/lib/caddy
+# Not while an update is unfinished (deploy/bunny): what was written then could be lost.
+ExecStartPre=+/usr/local/sbin/bunny may-serve
+ExecStart=/usr/local/bin/caddy run --config /opt/bunnyarchives/current/deploy/Caddyfile --adapter caddyfile
+# Certificates are kept here.
+StateDirectory=caddy
+StateDirectoryMode=0700
+Restart=always
+RestartSec=2
+# It holds forms in memory until they are whole. If they use it all up, it is Caddy that
+# stops and starts again, not the site or the machine that suffers.
+MemoryMax=1G
+LimitNOFILE=65536
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

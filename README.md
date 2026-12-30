@@ -340,7 +340,8 @@ Browsers that have visited are told to use only `https` for that address for 30 
 `BUNNY_DEBUG` is on.
 
 The versions of the programs a server downloads are in `deploy/versions.env`, each with a
-checksum of the exact file.
+checksum of the exact file. [docs/running/server.md](docs/running/server.md) says how a server
+is looked after once it is installed.
 
 ### Checking that it works
 

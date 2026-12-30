@@ -26,20 +26,18 @@ import unittest
 from http.cookies import SimpleCookie
 from pathlib import Path
 from unittest import mock
-from urllib.parse import urlencode
 
 from django.conf import settings
 from django.test import SimpleTestCase
+
+from deploy.tests.browser import RIGHT, SIGNED_IN_ONLY, WRONG, Browser, check_signing_in
 
 CADDYFILE = settings.BASE_DIR / "deploy" / "Caddyfile"
 SERVE = settings.BASE_DIR / "deploy" / "serve.sh"
 VERSIONS = settings.BASE_DIR / "deploy" / "versions.env"
 
-RIGHT = "correct horse battery"
-WRONG = "wrong horse battery"
 NO_MATCH = b"That email and password don&#x27;t match."
 LOCKED = b"Too many wrong tries."
-SIGNED_IN_ONLY = "/awaiting-merge/"
 # One account for each test that counts wrong tries, so no test can lock out another.
 SIGNS_IN = "signs-in@example.org"
 LOCKS = "locks@example.org"
@@ -132,75 +130,6 @@ def interim_answer(sock):
             break
         answer += more
     return answer
-
-
-class Response:
-    def __init__(self, raw):
-        self.status = raw.status
-        self.headers = raw.headers
-        self.body = raw.read()
-
-
-class Browser:
-    """Enough of a browser: it keeps cookies and says where a form was sent from.
-
-    It reaches Caddy at `ip`, but always asks for "localhost", so the visitor's address is the
-    only difference between one on 127.0.0.1 and one on ::1.
-    """
-
-    def __init__(self, site, ip="127.0.0.1"):
-        self.site, self.ip = site, ip
-        self.cookies = {}
-        self.set_cookies = []  # every Set-Cookie line, as it came
-
-    def connection(self, scheme="https", sni="localhost"):
-        port = self.site.https_port if scheme == "https" else self.site.http_port
-        raw = socket.create_connection((self.ip, port), timeout=30)
-        connection = http.client.HTTPConnection("localhost", port, timeout=30)
-        connection.sock = (
-            self.site.context.wrap_socket(raw, server_hostname=sni) if scheme == "https" else raw
-        )
-        return connection
-
-    def request(self, method, path, body=None, headers=None, scheme="https", **options):
-        headers = dict(headers or {})
-        if self.cookies and scheme == "https":
-            headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
-        connection = self.connection(scheme)
-        try:
-            try:
-                connection.request(method, path, body, headers, **options)
-            except (BrokenPipeError, ConnectionResetError):
-                pass  # refused before it was all sent: the answer says why
-            response = Response(connection.getresponse())
-        finally:
-            connection.close()
-        for line in response.headers.get_all("Set-Cookie", []):
-            self.set_cookies.append(line)
-            for name, morsel in SimpleCookie(line).items():
-                if morsel.value and morsel["max-age"] != "0":
-                    self.cookies[name] = morsel.value
-                else:
-                    self.cookies.pop(name, None)
-        return response
-
-    def sign_in(self, email, password=RIGHT, headers=None):
-        """Load the form, then send it."""
-        page = self.request("GET", "/sign-in/", headers=headers)
-        token = re.search(rb'name="csrfmiddlewaretoken" value="(\w+)"', page.body).group(1)
-        body = urlencode(
-            {"csrfmiddlewaretoken": token.decode(), "email": email, "password": password}
-        )
-        return self.request(
-            "POST",
-            "/sign-in/",
-            body,
-            {
-                "Content-Type": "application/x-www-form-urlencoded",
-                "Origin": f"https://localhost:{self.site.https_port}",
-                **(headers or {}),
-            },
-        )
 
 
 class Site:
@@ -364,12 +293,8 @@ class ProxyTests(SimpleTestCase):
         self.assertEqual((response.status, response.body), (200, b"ok"))
 
     def test_signing_in_works_through_the_proxy(self):
-        browser = self.browser()
-        response = browser.request("GET", SIGNED_IN_ONLY)
-        self.assertEqual(response.status, 302)
-        self.assertIn("/sign-in/", response.headers["Location"])
-        self.assert_signed_in(browser.sign_in(SIGNS_IN))
-        self.assertEqual(browser.request("GET", SIGNED_IN_ONLY).status, 200)
+        # The server test runs the same check against a real server.
+        check_signing_in(self.browser(), SIGNS_IN)
 
     def test_the_lock_counts_the_visitor_not_the_proxy(self):
         here = self.browser("127.0.0.1")
