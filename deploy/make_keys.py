@@ -58,6 +58,36 @@ def _regions_with_keys(clients):
     return there
 
 
+def _not_stored(error, region, stored) -> str:
+    """What to say when putting the keys in region failed, after those in stored took them.
+    Nothing is said to be missing or unchanged unless AWS itself turned the keys down."""
+    so_far = f"The keys are stored in {stored[0]}" if stored else ""
+    if why(error) == "ParameterAlreadyExists":
+        # Someone else made them just now, or this run did: the first try was taken, its answer
+        # was lost, and the SDK tried again.
+        return (
+            (f"{so_far}. " if stored else "")
+            + f"There are keys in {region} now (ParameterAlreadyExists). Run this again to see "
+            f"where there are keys, and see that both regions' values are the same: see {BY_HAND}."
+        )
+    if isinstance(error, ClientError):
+        if stored:
+            return (
+                f"{so_far} but not in {region} ({why(error)}). Running this again would refuse. "
+                f"Copy them by hand: see {BY_HAND}."
+            )
+        return f"{region} didn't take the keys ({why(error)}). Nothing was changed."
+    if stored:
+        return (
+            f"{so_far}, and it isn't known whether they reached {region} ({why(error)}). Look "
+            f"there: see {BY_HAND}."
+        )
+    return (
+        f"The keys couldn't be sent to {region} ({why(error)}), and it isn't known whether they "
+        f"arrived. Run this again. If it says {region} has keys, see {BY_HAND}."
+    )
+
+
 def main(arguments, client_for=aws_client) -> int:
     if arguments:
         _complain("Usage: python3 -m deploy.make_keys")
@@ -90,19 +120,7 @@ def main(arguments, client_for=aws_client) -> int:
                 Description=DESCRIPTION,
             )
         except Exception as error:
-            if stored:
-                _complain(
-                    f"The keys are stored in {stored[0]} but not in {region} ({why(error)}). "
-                    f"Running this again would refuse. Copy them by hand: see {BY_HAND}."
-                )
-            elif isinstance(error, ClientError):
-                _complain(f"{region} didn't take the keys ({why(error)}). Nothing was changed.")
-            else:
-                _complain(
-                    f"The keys couldn't be sent to {region} ({why(error)}), and it isn't known "
-                    f"whether they arrived. Run this again. If it says {region} has keys, "
-                    f"see {BY_HAND}."
-                )
+            _complain(_not_stored(error, region, stored))
             return 1
         stored.append(region)
 

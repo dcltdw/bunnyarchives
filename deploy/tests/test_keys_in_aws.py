@@ -17,6 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 import boto3
+import botocore.session
 from botocore.exceptions import EndpointConnectionError, NoCredentialsError
 from botocore.stub import ANY, Stubber
 from django.test import SimpleTestCase
@@ -231,10 +232,41 @@ class MakeKeysTests(AwsTestCase):
     def test_keys_that_appear_meanwhile_are_left_alone(self):
         for region in (OHIO, OREGON):
             self.has_none(self.stub(region))
+        # Also what is answered when the first try was taken, its answer was lost, and the SDK
+        # tried again: so nothing may say that nothing changed, or that a region has no keys.
         self.stubbers[OHIO].add_client_error("put_parameter", "ParameterAlreadyExists")
         self.assertEqual(self.make(), 1)
         self.assertNotIn(OREGON, self.stored)
-        self.assertIn("Nothing was changed", self.complained.getvalue())
+        complaint = self.complained.getvalue()
+        self.assertIn(f"There are keys in {OHIO} now", complaint)
+        self.assertIn("Run this again to see where", complaint)
+        self.assertNotIn("Nothing was changed", complaint)
+        self.assertNotIn(f"not in {OREGON}", complaint)
+
+    def test_keys_already_in_the_second_region_are_not_said_to_be_missing(self):
+        for region in (OHIO, OREGON):
+            self.has_none(self.stub(region))
+        self.takes(self.stubbers[OHIO])
+        self.stubbers[OREGON].add_client_error("put_parameter", "ParameterAlreadyExists")
+        self.assertEqual(self.make(), 1)
+        complaint = self.complained.getvalue()
+        self.assertIn(f"stored in {OHIO}", complaint)
+        self.assertIn(f"There are keys in {OREGON} now", complaint)
+        self.assertIn("the same", complaint)
+        self.assertIn("If only one region has the keys", complaint)
+        self.assertNotIn(f"not in {OREGON}", complaint)
+
+    def test_a_lost_answer_from_the_second_region_is_not_taken_for_a_refusal(self):
+        for region in (OHIO, OREGON):
+            self.has_none(self.stub(region))
+        self.takes(self.stubbers[OHIO])
+        lost = EndpointConnectionError(endpoint_url=NOWHERE)
+        with mock.patch.object(self.clients[OREGON], "put_parameter", side_effect=lost):
+            self.assertEqual(self.make(), 1)
+        complaint = self.complained.getvalue()
+        self.assertIn(f"stored in {OHIO}", complaint)
+        self.assertIn(f"isn't known whether they reached {OREGON}", complaint)
+        self.assertNotIn(f"not in {OREGON}", complaint)
 
     def test_a_second_region_that_fails_says_how_to_finish_and_no_value(self):
         for region in (OHIO, OREGON):
@@ -421,7 +453,19 @@ class FetchKeysTests(FetchKeysTestCase):
         self.assertFalse(self.target.exists())
 
     def test_no_request_can_hang(self):
-        client = fetch_keys.aws_client(OHIO)
+        sessions, real = [], botocore.session.get_session
+
+        def noting(*args, **kwargs):
+            sessions.append(real(*args, **kwargs))
+            return sessions[-1]
+
+        with mock.patch.object(botocore.session, "get_session", noting):
+            client = fetch_keys.aws_client(OHIO)
+        # The server's identity is asked of the machine itself, before the request: more than
+        # once, as it may not be ready, and never for long. Only the SDK's insides can say.
+        chain = sessions[0].get_component("credential_provider")
+        identity = chain.get_provider("iam-role")._role_fetcher
+        self.assertEqual((identity._num_attempts, identity._timeout), (3, 2))
         config = client.meta.config
         self.assertEqual((config.connect_timeout, config.read_timeout), (5, 10))
         self.assertEqual(config.retries["total_max_attempts"], 2)
