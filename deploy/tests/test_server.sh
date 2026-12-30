@@ -111,6 +111,7 @@ at_exit() {
         echo "---------- state of the machine after the failure"
         ls -l "$OPT" "$OPT/releases" "$DATA" "$DATA/before-update"
         systemctl --no-pager status bunnyarchives bunnyarchives-keys bunnyarchives-recover caddy
+        ss --listening --tcp --numeric --processes
         journalctl --no-pager -n 150 -u bunnyarchives -u bunnyarchives-keys -u bunnyarchives-recover -u caddy \
             -u bunnyarchives-tidy
     fi
@@ -467,11 +468,42 @@ fixtures() {
 
 # ---------------------------------------------------------------- installing
 
+# What listens for web visitors. A new server has nothing there.
+web_listeners() {
+    ss --no-header --listening --tcp --numeric --processes '( sport = :80 or sport = :443 )'
+}
+
+# Stops whatever has the web's ports, saying what it was. Never what runs this job.
+free_the_web_ports() {
+    local listening pid unit
+    listening=$(web_listeners)
+    [[ -n $listening ]] || return 0
+    echo "Something is listening on the web's ports already:"
+    echo "$listening"
+    systemctl --no-pager list-sockets || true
+    for pid in $({ grep -o 'pid=[0-9]*' <<<"$listening" || true; } | cut -d= -f2 | sort -u); do
+        unit=$(ps -o unit= -p "$pid" | tr -d ' ')
+        echo "Process $pid, of unit ${unit:-none}: $(ps -o args= -p "$pid")"
+        [[ $unit == *.service && ! $unit =~ (runner|actions|hosted-compute|waagent|walinux|ssh) ]] ||
+            fail "${unit:-a process of no unit} has a web port, and stopping it could end this job"
+        echo "Stopping $unit."
+        systemctl stop "$unit"
+    done
+    listening=$(web_listeners)
+    [[ -z $listening ]] || fail "the web's ports are still taken: $listening"
+}
+
 prepare_machine() {
+    free_the_web_ports
     # GitHub's machines let everyone write in /opt, /usr/local/bin and more, which no server
     # does, and which would let bunny replace what root runs.
     chmod o-w /usr /var /var/lib /srv /opt
     chmod -R o-w /etc /usr/local
+    # They also have rights handed down, by access lists, to whatever is made in some folders.
+    command -v setfacl >/dev/null || apt-get install -y acl
+    getfacl --absolute-names /opt /usr/local
+    setfacl --remove-all --remove-default /usr /usr/local /usr/local/bin /usr/local/sbin /etc \
+        /etc/systemd/system /etc/apt/apt.conf.d /var /var/lib /srv /opt
     # Settings the install script has to override.
     cat >/etc/apt/apt.conf.d/21bunny-test <<'EOF'
 APT::Periodic::Update-Package-Lists "0";
