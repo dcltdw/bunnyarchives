@@ -1,7 +1,8 @@
-"""Accounts set up by staff: the list of people, adding one, and temporary passwords (§15).
+"""Accounts set up by staff: the list of people, adding one, temporary passwords, and
+resetting someone's sign-in (§15).
 
-The rules about who may get a temporary password are in people.temporary, and hold here as
-anywhere. A temporary password is sent only in the answer to the form that made it: never in
+The rules about who may get a temporary password, and whose sign-in may be reset, are in
+people.temporary, and hold here as anywhere. A temporary password is sent only in the answer to the form that made it: never in
 an address, a cookie or the session, and no page shows it again.
 """
 
@@ -20,7 +21,9 @@ from people.models import Person
 from people.temporary import (
     create_account,
     password_seen,
+    reset_sign_in,
     set_temporary_password,
+    why_not_reset,
     why_not_temporary,
 )
 
@@ -29,7 +32,8 @@ declare("person.read", NeedsTags("Staff"), "see who someone is")
 # Contact details are how to reach someone, and any staff may read them. Emergency contacts
 # must also be marked medical=True (core.records.Part), or all staff would see them.
 declare("person.read_contact", NeedsTags("Staff"), "see how to reach someone")
-# Adding an account and setting a temporary password are declared in people.temporary.
+# Adding an account, setting a temporary password and resetting a sign-in are declared in
+# people.temporary.
 
 
 @page("person.list", during_setup=True)
@@ -40,6 +44,7 @@ def people_list(request):
     context = {
         "people": [_who(request.viewer, person) for person in ordered],
         "may_set": may(request.viewer, "person.set_temporary_password").allowed,
+        "may_reset": may(request.viewer, "person.reset_sign_in").allowed,
     }
     return render(request, "people_list.html", context)
 
@@ -103,6 +108,45 @@ def temporary_password(request, person_id):
         "may_list": may(request.viewer, "person.list").allowed,
     }
     return render(request, "temporary_password.html", context, status=status)
+
+
+@sensitive_variables()
+@never_cache
+@page("person.reset_sign_in", during_setup=True)
+def reset_sign_in_page(request, person_id):
+    person = Person.all_objects.filter(pk=person_id).first()
+    if person is None:
+        raise Http404
+    by = request.viewer.actor()
+    # Nothing is said of who a deleted account was.
+    who = None if person.deleted else _who(request.viewer, person)
+    context = {"person_id": person.pk, "may_list": may(request.viewer, "person.list").allowed}
+    error, status = "", 200
+    # A link changes nothing. Someone who had to sign in first arrives this way.
+    if request.method == "POST":
+        try:
+            password = reset_sign_in(person, by, seen=request.POST.get("seen", ""))
+        except Refusal as refusal:
+            error = str(refusal)
+        except Busy as busy:
+            error, status = str(busy), 503
+        else:
+            context |= {"who": who, "password": password}
+            return render(request, "reset_sign_in.html", context)
+        # It may have been deleted while the password was being hashed.
+        person = Person.all_objects.filter(pk=person_id).first()
+        if person is None:
+            raise Http404
+        if person.deleted:
+            who = None
+    why_not = why_not_reset(person, by)
+    context |= {
+        "who": who,
+        "why_not": why_not,
+        "error": "" if why_not else error,
+        "seen": "" if why_not else password_seen(person),
+    }
+    return render(request, "reset_sign_in.html", context, status=status)
 
 
 @sensitive_variables()

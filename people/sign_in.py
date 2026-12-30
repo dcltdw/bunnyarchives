@@ -126,6 +126,24 @@ def set_password(
     for the caller to check.
     """
     hashed = hash_password(raw)  # before the database is locked
+    store_password(person, hashed, by, must_change, verified_hash=verified_hash, check=check)
+
+
+@sensitive_variables()
+def store_password(
+    person: Person,
+    hashed: str,
+    by: Actor,
+    must_change: bool = False,
+    *,
+    verified_hash: str | None = None,
+    check: Callable[[], None] | None = None,
+) -> None:
+    """The second half of set_password: store a hash that hash_password made.
+
+    Call set_password, unless the password has to be stored in one transaction with something
+    else: the hash is then worked out first, so the database isn't locked while it is.
+    """
     try:
         # Takes the database's write lock as it starts, so what is read in here still
         # holds when it is written.
