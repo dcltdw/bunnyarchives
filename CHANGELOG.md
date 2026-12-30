@@ -311,8 +311,9 @@ starts a fresh one.
 - `requirements.txt` carries the checksum of every ready-made build of each package, and installing
   checks them: pip refuses a package that doesn't match. The README's install command has
   `--require-hashes`.
-- Backup and swap copies (`*.bak`, `*~`, `*.swp`) are ignored by git, so a copy of a key file isn't
-  committed by mistake.
+- Backup and swap copies (`*.bak`, `*~`, `*.swp`), and copies of key files and setup files under
+  another ending (such as `.old` or `.orig`), are ignored by git, so they aren't committed by
+  mistake.
 - `docs/requirements/incoming-requirements.md`: a password set for someone else is on §15's list of
   what is always logged, as the program already does.
 
