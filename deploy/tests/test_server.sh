@@ -245,6 +245,22 @@ expect_running() {
 
 running_commit() { basename "$(readlink -f "$OPT/current")"; }
 
+# What systemd reads for the site, when it was last written, and what apt has done lately: for
+# finding out who changed something.
+show_who_changed_the_units() {
+    local path
+    systemctl show bunnyarchives --property=FragmentPath --property=DropInPaths
+    # shellcheck disable=SC2046 # none of these paths has a space
+    for path in $(systemctl show bunnyarchives --property=FragmentPath,DropInPaths --value); do
+        stat -c '%y %n' "$path" || true
+    done
+    what_apt_has_done
+}
+what_apt_has_done() {
+    grep -hE '^(Start-Date|Commandline|Upgrade|Install|End-Date)' /var/log/apt/history.log |
+        cut -c1-200 | tail -n 16 || true
+}
+
 # The units in place are those of version $1, systemd has loaded them, and the running site
 # was started with what they say: BUNNY_SERVERTEST=$2, or nothing.
 expect_units() {
@@ -253,8 +269,10 @@ expect_units() {
         cmp -s "$unit" "/etc/systemd/system/$(basename "$unit")" ||
             fail "$(basename "$unit") isn't that version's"
     done
-    [[ $(systemctl show bunnyarchives --property=NeedDaemonReload --value) == no ]] ||
+    if [[ $(systemctl show bunnyarchives --property=NeedDaemonReload --value) != no ]]; then
+        show_who_changed_the_units
         fail "systemd hasn't loaded the units as they are"
+    fi
     pid=$(site_pid)
     # Only this one variable is read, so that nothing else of the process is printed.
     said=$(tr '\0' '\n' <"/proc/$pid/environ" | sed -n 's/^BUNNY_SERVERTEST=//p')
@@ -877,6 +895,30 @@ bring_back_the_database() {
     systemctl start bunnyarchives
 }
 
+# Nothing apt runs by itself is running, or waiting to.
+no_automatic_update() {
+    local unit state jobs
+    for unit in apt-daily.service apt-daily-upgrade.service; do
+        state=$(systemctl show "$unit" --property=ActiveState --value)
+        [[ $state == inactive || $state == failed ]] || return 1
+    done
+    jobs=$(systemctl list-jobs --no-legend)
+    [[ $jobs != *apt-daily* ]]
+}
+
+# install.sh has turned automatic updates on, and a machine that has had them off catches up at
+# once, in the background: an upgrade changes what systemd reads for every service before it
+# tells systemd to look again. From here the test checks what bunny changes, so nothing else may
+# change the machine meanwhile. That they are on has been checked above.
+stop_automatic_updates() {
+    step "Automatic updates finish, and are held for the rest of the test"
+    systemctl stop apt-daily.timer apt-daily-upgrade.timer
+    wait_for 900 "the automatic updates that are running to finish" no_automatic_update
+    what_apt_has_done
+    systemctl daemon-reload
+    pass "held"
+}
+
 # ---------------------------------------------------------------- updating
 
 update_works() {
@@ -1278,6 +1320,7 @@ main() {
     installing_again
     it_comes_back_by_itself
 
+    stop_automatic_updates
     ordinary_updates
     a_version_that_fails_its_check
     a_copy_that_cannot_be_made
