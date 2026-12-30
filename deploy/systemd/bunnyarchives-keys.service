@@ -8,3 +8,6 @@ StartLimitIntervalSec=0
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/local/sbin/bunny keys
+
+[Install]
+WantedBy=multi-user.target
