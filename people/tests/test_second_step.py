@@ -933,8 +933,9 @@ class NothingSecretGetsOutTests(SecondStepTestCase):
         second_step.reset(self.ada, by=SYSTEM)
         values = str(list(Change.objects.values_list("before", "after")))
         for where in (output.getvalue(), values, str(list(FailedSignIn.objects.values()))):
-            for private in (secret, code):
-                self.assertNotIn(private, where)
+            self.assertNotIn(secret, where)
+            # Six digits of their own: the IDs and times in here can hold them by chance.
+            self.assertNotRegex(where, rf"(?<![\w.]){code}(?!\w)")
 
     @contextmanager
     def reports(self):
