@@ -1018,16 +1018,27 @@ cmd_may_serve() {
         die "An update is not finished, so the web server was not started. Run: sudo bunny recover"
 }
 
-# The key file, put in memory at each start. Fetching it from AWS is still to be built.
+# The key file, put in memory at each start: fetched from AWS by deploy/fetch_keys.py, as the
+# server itself. $1 is the folder of the version whose Python fetches it, which install.sh
+# gives, as no version is current during a first install. Default: the version in use.
 cmd_keys() {
-    local source folder
-    source=$(setting BUNNY_TEST_KEYS_FILE)
-    [[ -n $source ]] || die "This version can't fetch keys yet, and no test key file is named."
+    local source folder release=${1:-} current
+    source=$(setting BUNNY_TEST_KEYS_FILE) # only the tests of the server set it
     folder=$(dirname "$KEYS")
     # root's, so that bunny can't put a link where root writes; bunny reads what is in it.
     install -d -m 750 -o root -g bunny "$folder"
-    install -m 600 -o bunny -g bunny "$source" "$KEYS.new"
-    mv -f -- "$KEYS.new" "$KEYS"
+    if [[ -n $source ]]; then
+        install -m 600 -o bunny -g bunny "$source" "$KEYS.new"
+        mv -f -- "$KEYS.new" "$KEYS"
+        return
+    fi
+    if [[ -z $release ]]; then
+        current=$(current_commit) || die "No version is installed here. Run deploy/install.sh first."
+        release=$(release_dir "$current")
+    fi
+    # With none of root's environment, so that no AWS sign-in left there is used instead.
+    env -i PATH=/usr/bin:/bin HOME=/nonexistent BUNNY_REGION="$(setting BUNNY_REGION)" \
+        "$(release_python "$release")" -I "$release/deploy/fetch_keys.py" "$KEYS" --owner bunny
 }
 
 main() {

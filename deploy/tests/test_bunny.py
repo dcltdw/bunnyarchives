@@ -1078,6 +1078,47 @@ class BunnyTests(BunnyTestCase):
         self.assertEqual(folder, f"-d -m 750 -o root -g bunny {self.folder}/keys-in-memory")
         self.assertIn("-m 600 -o bunny -g bunny", key)
 
+    def stand_in_python(self, then="exit 0"):
+        """A Python that only notes how it was run, so that nothing here can reach AWS."""
+        path = self.folder / "stand-in-python"
+        path.write_text(
+            f"#!/bin/sh\necho \"$*\" >'{self.folder}/ran'\nenv >'{self.folder}/ran-env'\n{then}\n"
+        )
+        path.chmod(0o755)
+        with open(self.folder / "site.env", "a") as file:
+            file.write("BUNNY_REGION=us-east-2\n")
+        return (
+            'release_python() { echo "$1/.venv/bin/python" >>"$T/python-of"; '
+            'echo "$T/stand-in-python"; }\n'
+            'install() { echo "$*" >>"$T/installed"; }\nKEYS=$T/keys-in-memory/keys.json\n'
+        )
+
+    def test_the_keys_are_fetched_with_the_python_of_the_version_in_use(self):
+        stand_ins = self.stand_in_python()
+        done = self.bunny(
+            stand_ins + "main keys", AWS_ACCESS_KEY_ID="made-up", AWS_PROFILE="made-up"
+        )
+        self.assertEqual(done.returncode, 0, done.output)
+        release = self.opt / "releases" / OLD
+        self.assertEqual((self.folder / "python-of").read_text(), f"{release}/.venv/bin/python\n")
+        self.assertEqual(
+            (self.folder / "ran").read_text().strip(),
+            f"-I {release}/deploy/fetch_keys.py {self.folder}/keys-in-memory/keys.json --owner bunny",
+        )
+        # The server signs in as itself: nothing that root's shell had is handed on.
+        given = (self.folder / "ran-env").read_text().splitlines()
+        self.assertIn("BUNNY_REGION=us-east-2", given)
+        self.assertIn("HOME=/nonexistent", given)
+        self.assertEqual([line for line in given if line.startswith("AWS_")], [])
+        self.assertEqual(
+            (self.folder / "installed").read_text(),
+            f"-d -m 750 -o root -g bunny {self.folder}/keys-in-memory\n",
+        )
+
+    def test_keys_that_cannot_be_fetched_are_a_failure(self):
+        done = self.bunny(self.stand_in_python(then="exit 1") + "main keys")
+        self.assertNotEqual(done.returncode, 0, done.output)
+
     def test_the_keys_wait_for_the_network(self):
         unit = (settings.BASE_DIR / "deploy" / "systemd" / "bunnyarchives-keys.service").read_text()
         self.assertIn("After=network-online.target\n", unit)
@@ -1092,7 +1133,7 @@ eval "real_$(declare -f security_updates)"
 security_updates() { :; }
 make_user() { :; }
 make_folders() { mkdir -p "$DATA" "$STATE"; }
-cmd_keys() { :; }
+cmd_keys() { echo "cmd_keys $*" >>"$T/calls"; }
 install_python() { :; }
 fetch_programs() { :; }
 settle() { echo settle >>"$T/calls"; }
@@ -1227,6 +1268,13 @@ class InstallTests(BunnyTestCase):
         self.assertEqual(done.returncode, 0, done.output)
         self.assertEqual(self.current(), OLD)
         self.assertGreater(self.database.stat().st_size, 0)
+
+    def test_a_first_install_fetches_the_keys_with_the_version_it_installs(self):
+        # No version is in use yet, so there is none to take a Python from unless it is told.
+        self.not_installed()
+        done = self.install(NEW)
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertIn(f"cmd_keys {self.opt}/releases/{NEW}", self.calls())
 
     def test_a_database_that_is_there_first_is_copied_and_kept(self):
         self.not_installed()
