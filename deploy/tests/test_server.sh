@@ -62,7 +62,8 @@
 #     caddy.service, bunnyarchives-keys-retry.service and .timer, bunnyarchives-tidy.service and
 #     .timer, bunnyarchives-backup.service and .timer. The site and Caddy are restarted if they
 #     stop. The backup timer runs hourly, and a minute after it is started, and status says when
-#     the last good backup was.
+#     the last good backup was. Until the site is set up nothing is backed up, and a run says
+#     "isn't set up yet" without failing. The backup unit never starts the keys' unit.
 #     The site must stop quickly even while a new version hangs as it starts, or the old one
 #     can't be back within a minute. The tidy service asks
 #     "timedatectl show --property=NTPSynchronized --value", and tidies only on "yes".
@@ -787,8 +788,30 @@ no_backup_is_running() {
     [[ $(systemctl show bunnyarchives-backup.service --property=ActiveState --value) != activating ]]
 }
 
+backups_have_said() { # words
+    local said
+    journalctl --sync
+    said=$(journalctl --no-pager -o cat -u bunnyarchives-backup.service)
+    grep -qF "$1" <<<"$said"
+}
+
+# A server built again starts like this, and an empty database must not become the newest backup.
+nothing_is_backed_up_before_setup() {
+    step "Nothing is backed up before the site is set up, and that is no failure"
+    local out
+    systemctl is-active --quiet bunnyarchives-backup.timer || fail "the timer isn't running"
+    wait_for 240 "the timer's first run" backups_have_said "isn't set up yet"
+    wait_for 60 "it to end" no_backup_is_running
+    out=$(timeout 600 bunny backup 2>&1) || fail "bunny backup failed: $out"
+    echo "$out"
+    grep -qF "isn't set up yet" <<<"$out" || fail "it didn't say why not: $out"
+    systemctl start bunnyarchives-backup.service || fail "the unit failed"
+    [[ -z $(ls -A "$BACKUPS") ]] || fail "a site nobody has set up was backed up"
+    pass "nothing stored"
+}
+
 backups_run_by_themselves() {
-    step "The server is backed up by itself, every hour, from soon after it is set up"
+    step "A set-up server is backed up by itself, every hour, and soon after its timer starts"
     systemctl is-enabled --quiet bunnyarchives-backup.timer || fail "not started at boot"
     systemctl is-active --quiet bunnyarchives-backup.timer || fail "the timer isn't running"
     grep -qF 'OnCalendar=*-*-* *:00:00' \
@@ -839,8 +862,9 @@ backups_by_hand() {
     pass "made and fetched"
 }
 
-# So that the hourly timer can't undo a cut-off update before the step that is about that does.
-# The next update that works starts it again.
+# Held while the test makes backups itself, or cuts updates off, so that the hourly timer can't
+# get in first: the test's own would be told one is "already running", and a cut-off update would
+# be undone before the step about that. An update that works, and install.sh, start it again.
 hold_the_backups() {
     systemctl stop bunnyarchives-backup.timer bunnyarchives-backup.service
 }
@@ -868,11 +892,11 @@ upgrade_from_main() {
 
     # Nothing else is done to the server: the timer is there, and makes one.
     backups_run_by_themselves
+    hold_the_backups
     newest_backup_is_good
     status_says_when_the_last_backup_was
 
     step "Its settings name a bucket and no folder, as a built server's do: where they would go"
-    hold_the_backups # nothing is to be sent anywhere
     sed -i '/^BUNNY_BACKUPS=/d' "$SITE_ENV"
     expect_answer "s3:s3.us-west-2.amazonaws.com/made-up-bunnyarchives-test/daily" "
 from operations.backup import destination
@@ -937,6 +961,17 @@ keys_that_cannot_be_had_are_tried_again() {
     if systemctl start bunnyarchives caddy; then fail "they started with no keys"; fi
     systemctl is-failed --quiet bunnyarchives-keys || fail "the keys' unit didn't fail"
     mv -- "$WORK/keys.json.away" "$WORK/keys.json"
+
+    # The hourly backup must not fetch them, now that they can be: trying again acts only while
+    # their unit has failed, so the site would be left stopped.
+    local before
+    before=$(stored_backups)
+    systemctl start bunnyarchives-backup.service || fail "with no keys, the backup unit failed"
+    systemctl is-failed --quiet bunnyarchives-keys || fail "the backup started the keys' unit"
+    backups_have_said "skipped because of an unmet condition" || fail "it wasn't passed over"
+    [[ ! -e $KEYS ]] || fail "the backup fetched the keys"
+    (($(stored_backups) == before)) || fail "a backup was made with no keys"
+
     # What the timer runs, so as not to wait for it.
     systemctl start bunnyarchives-keys-retry.service || fail "trying again failed"
     wait_for 60 "the site to answer" answers
@@ -1044,6 +1079,7 @@ $(diff <(echo "$before") <(echo "$after") || true)"
     grep -qF "bunny update" "$WORK/other.log" || fail "it didn't say how to change the version"
     [[ $(snapshot) == "$before" ]] || fail "something changed"
 
+    hold_the_backups # running it again started the timer
     # A database that has gone, or a data folder that isn't the one, must never be answered
     # with a new, empty site.
     local data
@@ -1508,8 +1544,11 @@ main() {
     prepare_machine
     wrong_checksums_are_refused
     install_it
-    backups_run_by_themselves # first, so that the timer's first one is over before the rest
-    site_answers_through_caddy
+    nothing_is_backed_up_before_setup
+    site_answers_through_caddy # which sets the site up
+    systemctl restart bunnyarchives-backup.timer # a minute from now, rather than at the hour
+    backups_run_by_themselves
+    hold_the_backups
     bunny_commands
     the_program_is_shut_in
     nobody_else_reads_the_data_or_keys
@@ -1523,7 +1562,7 @@ main() {
 
     stop_automatic_updates
     ordinary_updates
-    hold_the_backups
+    hold_the_backups # for the updates that are cut off
     a_version_that_fails_its_check
     a_copy_that_cannot_be_made
     failed_update_goes_back "$DIES" dies

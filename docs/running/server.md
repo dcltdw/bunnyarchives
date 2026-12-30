@@ -50,6 +50,9 @@ When you have finished, press **Terminate** at the top of that window. It ends y
    Updated to <ID>.
    ```
 
+The update that first brings backups shows neither *Making a backup* nor *Backed up*, as the
+version before it does the updating: they start by themselves a few minutes later.
+
 The new version is fetched and checked while the old one goes on running. The site is then
 closed to everyone, from *Stopping the site* until the end, so pick a quiet time, and never
 during an event.
@@ -110,10 +113,14 @@ worked, still encrypted, is in `/var/lib/bunnyarchives/before-update`.
 ## Backups
 
 The server backs itself up every hour, by itself, so that at most about an hour of work can be
-lost. There is nothing to set up or to switch on. Each backup holds the database, still encrypted,
-the settings file and the web server's settings, and goes to the backups bucket in Oregon, far
-from the server. **The keys are not in it**, and no backup can be opened without them: they are in
-your shared password manager ([Make the keys](#4-make-the-keys)).
+lost. There is nothing to switch on. Backups start once the site has been set up
+([Run the setup wizard](#9-run-the-setup-wizard)): until then there is nothing to lose, and a
+server that has been built again must not store its empty database as the newest backup.
+
+Each backup holds the database, still encrypted, the settings file and the web server's settings,
+and goes to the backups bucket in Oregon, far from the server. **The keys are not in it**, and no
+backup can be opened without them: they are in your shared password manager
+([Make the keys](#4-make-the-keys)).
 
 The first backup of each day (days go by UTC) also fetches the last one of the day before and
 opens it, to see that it really can be had back.
@@ -140,8 +147,9 @@ Last good backup: <date> <time> UTC, 12 minutes ago.
 ```
 
 The time is UTC, which may not be yours. It should be no more than about an hour ago. **If it is
-more than two hours ago, or says *none yet* on a server that has been running for an hour**,
-[find out why](#if-backups-are-failing).
+more than two hours ago, or still says *none yet* an hour after the site was set up**,
+[find out why](#if-backups-are-failing). If it says the time *is in the future by this server's
+clock*, tell whoever writes the program.
 
 ### Back up now
 
@@ -165,6 +173,7 @@ is copied. Instead, it may say:
 | *A backup is already running, so this one was left to it.* | The hourly one is at work. Wait a few minutes, then `sudo bunny status`. |
 | *An update is running. The backup is made when it has finished.* | Leave the window open. After 15 minutes it gives up, and says so. |
 | *This is a practice server, so it makes no backups.* | As it says. |
+| *The site isn't set up yet, so there is nothing to back up.* | Nothing is wrong, and nothing was stored. [Finish setting the site up](#9-run-the-setup-wizard). |
 | *Backups aren't set up here* | This shouldn't happen on the site's server: tell whoever writes the program. |
 | *CommandError:* and then why | This backup was not made, or doesn't count. The earlier ones are still there. |
 
@@ -183,6 +192,8 @@ the version in use, then `sudo bunny update <ID>` with that ID: it switches the 
 
 | The log says | What to do |
 |---|---|
+| *The site isn't set up yet* | Nothing is wrong on a new site: [finish setting it up](#9-run-the-setup-wizard). On a site that was in use, tell whoever writes the program at once. |
+| *skipped because of an unmet condition* | The keys aren't on the server, so the site is stopped too. Run `sudo bunny status`, then `sudo bunny recover`. |
 | *Gave up waiting for restic*, or restic failed because it couldn't reach the storage | AWS or the network may be in trouble. Try `sudo bunny backup` later. |
 | *The newest backup of ... couldn't be fetched and opened* | Today's backups are being stored, but don't count until this works. Tell whoever writes the program the same day. |
 | *No space left on device* | See [If the disk is full](#if-the-disk-is-full). |
@@ -733,8 +744,8 @@ df -h /
 ```
 
 The first should print `<COMMIT> is installed, and the site is at https://<ADDRESS>/`. `status`
-should say *active*, *active*, *Answers: yes* and a time for the *Last good backup*
-(see [Backups](#backups)), and `df` should show a disk of about 58G. Open
+should say *active*, *active*, *Answers: yes* and *Last good backup: none yet* (nothing is backed
+up until the site is set up, in the next step), and `df` should show a disk of about 58G. Open
 `https://<ADDRESS>/` in your browser: you should see a page headed *Not open yet*.
 
 **If the address doesn't lead anywhere yet**: if anybody tried it before the record was there,
@@ -769,3 +780,14 @@ It prints the database folder, `/var/lib/bunnyarchives`, and a code. Open
 the [README](../../README.md#set-up-a-new-site). The code works once, for 24 hours. The page is
 open to the internet now, and five wrong tries by anybody lock the code: if that happens, run the
 command again for a new one.
+
+Once the wizard says *The site is open*, make the first backup rather than wait for the hourly
+one. On the server:
+
+```sh
+sudo bunny backup
+sudo bunny status
+```
+
+The first should say *Backed up.*, and the second should end with the time of the *Last good
+backup* (see [Backups](#backups)).
