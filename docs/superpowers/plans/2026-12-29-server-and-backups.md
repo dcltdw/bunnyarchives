@@ -256,6 +256,13 @@ def test_the_command_prints_the_password_and_nothing_else_secret(self): ...
   "First make sure it is really them: in person, or by calling a number you already had." After it: "They
   sign in with this password, choose their own, and set up an app. If you are about to give them more
   access, wait until they have done that." The warning's link text is "Reset their sign-in first".
+
+  > **Changed on 2026-12-30, by the owner's decision. Don't restore the words above.** The text
+  > after the button is: "They sign in with this password and choose their own. If their access
+  > needs an authenticator app, they are then asked to set one up. If you are about to give them
+  > more access, wait until they have chosen their own password. They are asked for the app once
+  > they have the access." Someone with no tag that needs a code can't set up an app until they are
+  > given one, so there is nothing to wait for.
 - [ ] **Step 4:** Replace the README's `reset` snippet under "To start again" with the new command, and
   mention the page.
 - [ ] **Step 5:** Run the tests. Expected: PASS. Try the page with only a keyboard.
