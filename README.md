@@ -322,8 +322,9 @@ These are environment variables, set with `export` like the one above.
 
 A real server has [Caddy](https://caddyserver.com), a web server, in front of the program. Caddy
 gets the `https` certificate, sends plain `http` visitors to `https`, answers only to the site's
-own address, and refuses anything larger than 2 MB. Setting up a whole server isn't written yet.
-These are the two parts that run on it:
+own address, and refuses anything larger than 2 MB. It takes in the whole of a form before it
+passes it to the program, and gives a visitor 2 minutes to send one, so that slow ones don't shut
+others out. Setting up a whole server isn't written yet. These are the two parts that run on it:
 
 - `deploy/serve.sh` starts the program, on port 8000, reachable only from the server itself. It
   takes each visitor's address, which the lock on signing in counts, from Caddy and nobody else.
@@ -331,8 +332,9 @@ These are the two parts that run on it:
   such as `larp.example.org`, and the program needs the same address in `BUNNY_HOSTS`. Restart
   Caddy after changing the file, as it can't reload it while running.
 
-`/up/` on the site answers `ok` while the program runs and can read its database. Anyone may look,
-on a new site too, so that something can watch the site.
+`/up/` on the site answers `ok` while the program runs and can read its database, so that
+something can watch the site. It needs no sign-in, on a new site too. Someone signed in with a
+temporary password, or who still has a code to enter, is sent to deal with that instead.
 
 Browsers that have visited are told to use only `https` for that address for 30 days, unless
 `BUNNY_DEBUG` is on.

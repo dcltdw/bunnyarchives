@@ -212,9 +212,10 @@ starts a fresh one.
   restoring (pieces 9 to 11), and fixes left from the first plan's review.
 - The site works behind the Caddy web server. `deploy/serve.sh` and `deploy/Caddyfile` run it
   there, so that forms are accepted over `https` and the lock on signing in counts each visitor's
-  own address, not the web server's. Caddy refuses anything over 2 MB, and browsers are told to use
-  only `https` for 30 days.
-- `/up/`, a page anyone may see, says whether the site is running and can read its database.
+  own address, not the web server's. Caddy refuses anything over 2 MB, takes in a whole form before
+  passing it on so that slow ones don't shut others out, and gives a visitor 2 minutes to send one.
+  Browsers are told to use only `https` for 30 days.
+- `/up/`, a page that needs no sign-in, says whether the site is running and can read its database.
 - `BUNNY_DATABASE_MUST_EXIST=1`: the program never makes a new database, so a wrong or emptied
   folder is an error rather than a new, empty site.
 - `deploy/versions.env` pins Caddy to a version and a checksum, and the tests on GitHub run it.
