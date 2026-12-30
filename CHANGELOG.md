@@ -100,9 +100,9 @@ starts a fresh one.
   Five wrong passwords or codes from one address, or ten wrong codes for one
   account from anywhere, stop further tries for 15 minutes. The secret behind the
   codes is encrypted with its own key. An app can be reset or removed only
-  from root mode or by the program, and there is no page for that yet. A reset also
-  forgets the account's wrong tries. An existing development
-  database needs the packages installed again and `manage.py migrate`.
+  from root mode or by the program. A reset also forgets the account's wrong
+  tries. An existing development database needs the packages installed again and
+  `manage.py migrate`.
 - Root mode. A root holder switches it on by giving their password again, and a
   wrong one counts towards the sign-in lock. While it is on, they may do
   anything that has a permission rule, every page carries a banner and a
@@ -201,6 +201,12 @@ starts a fresh one.
   setup wizard is now always kept, with audit logging off too, both for an existing account and
   for one made with a password. It holds no password or hash. People's changes to their own
   passwords are cleared like other things.
+- Resetting someone's sign-in, for someone who has lost their authenticator app, or has none and is
+  about to be given more access. It removes the app, sets a temporary password, signs them out
+  everywhere and forgets their wrong tries, all in one step. It is on **People** in root mode, and
+  as `manage.py reset_sign_in <email>` on the server; the password is shown once. Nobody can reset
+  their own on the page. The warning about access links to it for someone with no authenticator
+  app, or, outside root mode, says to ask a root holder.
 - `docs/superpowers/plans/2026-12-29-server-and-backups.md`: the second build
   plan. It covers the server, hourly backups, alerts, the removal list and
   restoring (pieces 9 to 11), and fixes left from the first plan's review.
