@@ -12,7 +12,7 @@ from core.save import SYSTEM, Actor, Delete, Restore, Update, save, versions
 from core.testing import BunnyTestCase
 from core import tidy
 from people import failures, second_step
-from people.models import Person
+from people.models import FailedSignIn, Person
 from people.sign_in import end_sign_ins
 from people.tests.helpers import RIGHT, at, make_person
 from people.tests.test_access_screens import (
@@ -158,22 +158,42 @@ class ClockPutRightScreenTests(Screens, BunnyTestCase):
         self.assertRedirects(response, "/awaiting-merge/", fetch_redirect_response=False)
         self.assertTrue(AwaitingMerge.objects.get(pk=item.pk).settled)
 
-    def test_locks_from_wrong_tries_made_meanwhile_stay_until_the_app_is_reset(self):
-        """What the README says of them."""
-        dan = make_person(DAN)
-        with ahead():
+    def test_wrong_passwords_typed_while_the_clock_was_ahead_stop_counting(self):
+        make_person(DAN)
+        with ahead(days=365):
             for _ in range(failures.LIMIT):
                 failures.count_try(DAN, IP)
+            self.assertTrue(failures.is_locked(DAN, IP))
+        self.assertFalse(failures.is_locked(DAN, IP))
+        self.assertTrue(signs_in(DAN, RIGHT))
+
+    def test_wrong_codes_typed_while_the_clock_was_ahead_stop_counting(self):
+        dan = make_person(DAN)
+
+        def code_try():
+            return failures.count_code_try(DAN, "192.0.2.1", dan.pk)
+
+        with ahead(days=365):
             for number in range(failures.CODE_LIMIT):  # from addresses of their own
                 failures.count_code_try(DAN, f"192.0.2.{number + 10}", dan.pk)
+            self.assertIsNone(code_try())
+        self.assertIsNotNone(code_try())
 
-        def locked():
-            return (
-                not signs_in(DAN, RIGHT),
-                failures.count_code_try(DAN, "192.0.2.1", dan.pk) is None,
-            )
-
+    def test_tries_of_the_last_few_seconds_still_count(self):
+        """A small correction to the clock frees nobody."""
+        dan = make_person(DAN)
+        with ahead(seconds=2):
+            for _ in range(failures.LIMIT):
+                failures.count_try(DAN, IP)
+            for number in range(failures.CODE_LIMIT):
+                failures.count_code_try(DAN, f"192.0.2.{number + 10}", dan.pk)
         tidy.run()
-        self.assertEqual(locked(), (True, True))
-        second_step.reset(dan, by=SYSTEM)  # though they have no app
-        self.assertEqual(locked(), (False, False))
+        self.assertTrue(failures.is_locked(DAN, IP))
+        self.assertIsNone(failures.count_code_try(DAN, "192.0.2.1", dan.pk))
+
+    def test_tidy_clears_tries_dated_ahead(self):
+        with ahead(days=365):
+            failures.note(DAN, IP)
+        kept = failures.note(DAN, IP)
+        tidy.run()
+        self.assertEqual(list(FailedSignIn.objects.all()), [kept])
