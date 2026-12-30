@@ -13,3 +13,8 @@ __pycache__/
 # Setup files hold people's names and email addresses. Only the made-up example is committed.
 *setup*.toml
 !docs/setup-file.example.toml
+
+# Copies that editors and people leave behind, which could be of a key file.
+*.bak
+*~
+*.swp
