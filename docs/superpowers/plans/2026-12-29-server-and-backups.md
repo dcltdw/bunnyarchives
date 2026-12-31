@@ -640,9 +640,9 @@ def test_if_the_removal_list_cannot_be_read_the_site_stays_closed(self): ...
   `password-changed` empties the password. Nothing here deletes an entry: the storage refuses it
   (dcltdw's decision, see Task 8).
 
-  > **To settle in this task, from review on 2026-12-30; no design change made yet.** An unknown or
-  > refused entry stops a restore, and entries can't be deleted. So `restore.md` and the code need a
-  > way to skip one entry, named by its id, after a person confirms it.
+  An unknown or refused entry stops a restore, and entries can't be deleted. So a person can skip
+  one named entry, by its id, after typing a confirmation (dcltdw's decision, 2026-12-30). Its row is
+  saved as skipped, so that no later restore of that database stops on it.
 - [ ] **Step 3: Implement `bunny restore`:** close the site, fetch the newest copy that passes
   `check_copy`, put it in place, migrate, end all sign-ins, repeat the removals, and start. It ends with
   what it did, how old the backup was, and what to do next. `bunny open` refuses while a removal is

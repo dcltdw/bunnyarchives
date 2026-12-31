@@ -103,7 +103,8 @@ Last good backup: <date> <time> UTC, 12 minutes ago.
 ```
 
 If it says *Something is stopped*, run `sudo bunny recover`: it starts the site and the web
-server.
+server. If it says *A restore isn't finished*, see
+[If it stops part way](restore.md#if-it-stops-part-way).
 
 **You can't go back to an older version** this way once the database has been changed: it says
 that the older version *doesn't know a database change already made here*, and changes nothing.
@@ -175,6 +176,7 @@ is copied. Instead, it may say:
 | *An update is running. The backup is made when it has finished.* | Leave the window open. After 15 minutes it gives up, and says so. |
 | *This is a practice server, so it makes no backups.* | As it says. |
 | *The site isn't set up yet, so there is nothing to back up.* | Nothing is wrong, and nothing was stored. [Finish setting the site up](#9-run-the-setup-wizard). |
+| *The site is closed while a restore is checked, so no backup is made.* | A [restore](restore.md) hasn't been opened yet. Backups begin again after `sudo bunny open`. |
 | *Backups aren't set up here* | This shouldn't happen on the site's server: tell whoever writes the program. |
 | *CommandError:* and then why | This backup was not made, or doesn't count. The earlier ones are still there. |
 
@@ -200,8 +202,8 @@ the version in use, then `sudo bunny update <ID>` with that ID: it switches the 
 | *No space left on device* | See [If the disk is full](#if-the-disk-is-full). |
 | Anything else | Tell whoever writes the program, with the lines from the log. |
 
-**Getting a backup back** has steps of its own, which are still being written. Until then, ask
-whoever writes the program, and don't try it on the server yourself.
+**Getting a backup back** has a page of its own: [Restoring the site](restore.md). Read it first:
+a restore loses whatever was saved after the backup.
 
 ## What each alert means, and what to do
 
@@ -239,7 +241,8 @@ email soon follows.
 
 1. Open the site in your browser. If it works, wait for the second email.
 2. If not, [sign in to the server](#sign-in-to-the-server) and type `sudo bunny status`. If it
-   says *Something is stopped*, run `sudo bunny recover`.
+   says *Something is stopped*, run `sudo bunny recover`. If it says *A restore isn't finished*,
+   see [If it stops part way](restore.md#if-it-stops-part-way).
 3. If it says *Answers: yes* and you still can't open the site, the trouble is in front of it:
    `sudo journalctl -u caddy -n 30` shows what the web server says, and the address's record in
    Cloudflare should still be [as it was made](#7-point-the-address-at-the-server).
