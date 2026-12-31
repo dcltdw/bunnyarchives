@@ -343,6 +343,15 @@ class RepeatingTests(Elsewhere, BunnyTestCase):
         self.repeated(entry)
         self.assertTrue(Role.all_objects.get(pk=role.pk).deleted)
 
+    def test_deleted_in_its_own_right_though_its_parent_took_it_along(self):
+        app = Authenticator(person=self.person, secret="made-up-secret")
+        save(Create(app), by=SYSTEM)
+        save(Delete(self.person), by=SYSTEM)  # as a backup from before the app's removal has it
+        entry = Removal(what="deleted", record_kind="authenticator", record_id=app.pk, names=[])
+        self.repeated(entry)
+        # So it doesn't come back if the person is restored.
+        self.assertIs(Authenticator.all_objects.get(pk=app.pk).deleted_by_parent, False)
+
     def test_purged(self):
         save(Purge(self.person, ("name", "email")), by=SYSTEM)
         entry = self.entry("purged")
@@ -407,6 +416,31 @@ class RepeatingTests(Elsewhere, BunnyTestCase):
         with self.assertRaisesMessage(removals.UnknownKind, "banned"):
             removals.repeat(entry)
 
+    # An entry is kept for ever, so it can name what a later version has renamed. To answer
+    # "not there" for that would be to leave the removal out without a word.
+
+    def test_a_type_of_record_this_version_does_not_have(self):
+        for what in ("deleted", "purged", "taken-away", "tags-dropped", "password-changed"):
+            with self.subTest(what):
+                entry = Removal(
+                    what=what, record_kind="renamed_kind", record_id=uuid.uuid4(), names=[]
+                )
+                with self.assertRaisesMessage(removals.UnknownKind, "renamed_kind"):
+                    removals.repeat(entry)
+
+    def test_a_purge_of_a_part_this_version_does_not_have(self):
+        for record_id in (self.person.pk, uuid.uuid4()):  # here, and not here
+            with self.subTest(here=record_id == self.person.pk):
+                entry = Removal(
+                    what="purged",
+                    record_kind="person",
+                    record_id=record_id,
+                    names=["name", "nickname"],
+                )
+                with self.assertRaisesMessage(removals.UnknownKind, "nickname"):
+                    removals.repeat(entry)
+        self.assertEqual(Person.all_objects.get(pk=self.person.pk).name, NAME)  # untouched
+
 
 class Stand:
     """Storage that does what the test says."""
@@ -425,6 +459,18 @@ class Stand:
 
     def get(self, name):
         return self.kept[name]
+
+
+class TakingAwayTests(Elsewhere, BunnyTestCase):
+    def test_only_the_save_that_takes_a_grant_away_is_noted(self):
+        grant = granted(a_person(), tag="Committer")
+        take_away(grant, by=SYSTEM)
+        Removal.objects.all().delete()
+        # A rule refuses these today. Were it ever to let one through, neither takes it away.
+        with mock.patch("core.save._checks", []):
+            change(grant, removed_at=grant.removed_at - datetime.timedelta(days=1))
+            change(grant, removed_at=None)
+        self.assertEqual(rows(), [])
 
 
 class SendingTests(Elsewhere, BunnyTransactionTestCase):

@@ -77,7 +77,8 @@ def register(
 
     `repeat(entry)` does the removal again, as the program itself, with save. It returns
     False if the record isn't there at all, and True once what was removed is removed,
-    whether or not it already was. A rule may still refuse (core.save.Refusal).
+    whether or not it already was. A rule may still refuse (core.save.Refusal), and an entry
+    that names something this version doesn't have raises UnknownKind.
     """
     _kinds[what] = (find, repeat)
 
@@ -258,10 +259,20 @@ def _by_record(changes, wanted) -> Iterable[list[Change]]:
     return found.values()
 
 
+def _kind(entry):
+    """The type of record an entry is about.
+
+    An entry is kept for ever and the program changes. A type it no longer has is not a
+    record that isn't there: saying that would leave the removal out without a word.
+    """
+    if not (kind := all_kinds().get(entry.record_kind)):
+        raise UnknownKind(f"This version has no type of record called {entry.record_kind}.")
+    return kind
+
+
 def _record(entry):
     """The record an entry is about, deleted or not, or None."""
-    kind = all_kinds().get(entry.record_kind)
-    return kind.all_objects.filter(pk=entry.record_id).first() if kind else None
+    return _kind(entry).all_objects.filter(pk=entry.record_id).first()
 
 
 def _set(record, **values) -> None:
@@ -300,6 +311,10 @@ def _find_purged(changes):
 
 
 def _repeat_purged(entry):
+    if unknown := sorted(set(entry.names) - set(_kind(entry).parts)):
+        raise UnknownKind(
+            f"This version's {entry.record_kind} has no part called {', '.join(unknown)}."
+        )
     if not (record := _record(entry)):
         return False
     save(Purge(record, tuple(entry.names)), by=SYSTEM)

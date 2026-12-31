@@ -350,6 +350,12 @@ class RemovalsFigureTests(BunnyTransactionTestCase):
         self.waiting(30)
         self.assertAlmostEqual(self.figure(), 30, delta=1)
 
+    def test_it_only_looks(self):
+        # It runs beside the site and an update, and has no business changing anything.
+        with mock.patch.object(health, "open_file", wraps=health.open_file) as opened:
+            self.figure()
+        self.assertIs(opened.call_args.kwargs.get("read_only"), True)
+
     def test_it_does_not_wait_for_the_site_or_an_update_to_finish_writing(self):
         self.waiting(30)
         with transaction.atomic():

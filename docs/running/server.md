@@ -302,7 +302,7 @@ none wait: the alert goes off by itself.
 |---|---|
 | *Storage couldn't be reached* | AWS or the network may be in trouble. It is tried again every minute: look again later. If it is still so after a day, tell whoever writes the program. |
 | *Storage answered, and didn't do it* | Tell whoever writes the program, with that line. |
-| *already has a different entry* | Nothing was written over. Tell whoever writes the program, with that line. |
+| *already has a different entry* | **Don't leave this one.** Nothing was written over, but this removal can't get onto the list by itself, so restoring a backup could bring it back. The alert stays on for good and sends no more emails, so it can't tell you if another removal gets stuck. Tell whoever writes the program the same day, with that line. |
 | Anything else | Tell whoever writes the program, with what it says. |
 
 **If the second lists no timer**, `sudo bunny status` shows the version in use: run

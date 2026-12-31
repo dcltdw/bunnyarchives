@@ -18,10 +18,10 @@ starts a fresh one.
   people, tags taken out of a Role, and changed passwords are added to the removals bucket as they
   are saved, as IDs only, where nothing can delete them. One that can't be sent takes effect all
   the same, and is sent by the minute until it gets there; a new alert,
-  `bunnyarchives-removals-waiting`, goes off after 15 minutes. On a server already built it
-  starts by itself with `sudo bunny update`, and alerts already on need their stack updated:
-  `docs/running/server.md` says how. Removals made before this version aren't on the list.
-  Restoring from it comes next.
+  `bunnyarchives-removals-waiting`, emails 25 to 30 minutes after a removal that is still waiting.
+  On a server already built the list starts by itself with `sudo bunny update`, and alerts already
+  on need their stack updated: `docs/running/server.md` says how. Removals made before this version
+  aren't on the list. Restoring from it comes next.
 - Alerts by email. Both volunteers are told when the site doesn't answer for 3 minutes, when the
   last good backup is more than 90 minutes old, when the certificate has less than 14 days left,
   or when less than 15% of the disk is free, and again when it is over. The server measures the

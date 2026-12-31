@@ -238,6 +238,19 @@ before: $1
 now:    $now"
 }
 
+# For after the update from the version before, which may bring database changes of its own:
+# the same accounts and test tables, and every change there was still there.
+expect_data_kept() { # what data_now said before
+    local now
+    now=$(data_now)
+    python3 -I -c 'import ast, sys
+before, now = (ast.literal_eval("(" + said.replace("] [", "], [") + ")") for said in sys.argv[1:])
+sys.exit(not (now[:2] == before[:2] and set(before[2]) <= set(now[2])))' "$1" "$now" ||
+        fail "the data changed.
+before: $1
+now:    $now"
+}
+
 sound() {
     expect_answer "[('ok',)] []" "
 from django.db import connection
@@ -1056,7 +1069,8 @@ upgrade_from_main() {
     chmod -R go+rX "$SERVED"
     update_works "$THIS"
     expect_running "$THIS"
-    expect_same_data "$data"
+    expect_data_kept "$data"
+    data=$(data_now) # with this version's database changes, for the next update to keep
     [[ -n $had_backups ]] || echo "The version before had no backups: they start now."
 
     # Nothing else is done to the server: the timer is there, and makes one.
@@ -1310,7 +1324,10 @@ $(diff <(echo "$before") <(echo "$after") || true)"
 }
 
 hide_the_database() {
-    systemctl stop bunnyarchives
+    # The removals timer too: a send under way as the files are moved closes the database, and
+    # the -wal and -shm files beside it can then go between being listed and being moved.
+    systemctl stop bunnyarchives bunnyarchives-removals.timer
+    wait_for 60 "a send under way to end" no_removals_run
     mkdir -p "$WORK/hidden"
     mv -- "$DB"* "$WORK/hidden/"
 }
@@ -1319,7 +1336,7 @@ bring_back_the_database() {
     rm -f -- "$DB"*
     mv -- "$WORK/hidden/"* "$DATA/"
     systemctl reset-failed bunnyarchives 2>/dev/null || true
-    systemctl start bunnyarchives
+    systemctl start bunnyarchives bunnyarchives-removals.timer
 }
 
 # Nothing apt runs by itself is running, or waiting to.
