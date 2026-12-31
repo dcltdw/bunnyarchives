@@ -78,7 +78,7 @@ there, even what has since been written over or removed.
 - **The copy can't be removed by anyone for 30 days**, not by you, the account's owner or AWS. It
   is paid for like the backups, until AWS removes it by itself.
 - **So it can keep personal data that has been erased from the site for longer than the usual 30
-  days: up to about 60**, when the copy is made about a month after the erasure.
+  days: about 60**, when the copy is made about a month after the erasure.
 
 **If the server may have been broken into**, do
 [these two things first](#if-the-server-may-have-been-broken-into), and restore onto a new one.

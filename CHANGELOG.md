@@ -421,10 +421,10 @@ starts a fresh one.
   mistake.
 - `docs/requirements/incoming-requirements.md`: a password set for someone else is on §15's list of
   what is always logged, as the program already does.
-- `docs/requirements/incoming-requirements.md` and `docs/running/server.md`: they state the one
-  exception to erased personal data leaving the backups within 30 days. A copy of the backups as
-  they were at an earlier time can keep it for up to about 60, and the requirements say that the
-  delete-account screen is to say so (§5, §20).
+- `docs/requirements/incoming-requirements.md`, `docs/running/server.md` and
+  `docs/running/restore.md`: they state an exception to erased personal data leaving the backups
+  after about 30 days. A copy of the backups as they were at an earlier time can keep it for about
+  60, and the requirements say that the delete-account screen is to say so (§5, §20).
 
 ### Removed
 
