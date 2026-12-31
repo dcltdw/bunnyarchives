@@ -255,11 +255,14 @@ tell whoever writes the program that you have them. **Never put one in place of 
 hand**: that would bring back what has been erased.
 
 **Don't delete `set-aside` yet.** Nothing deletes it by itself, and it can hold personal data
-that has since been erased from the site. [Step 8](#8-open-the-site) says when and how to delete
-it. **Now work out its last day**, 30 days after the date at the start of the oldest name
-(`20260301T...` was made on 1 March 2026), and put it in both volunteers' calendars. That day
-holds even if you give up on the restore or move to a new server. Don't start a server you have
-left to delete the folder: ask whoever writes the program to delete that server by then.
+that has since been erased from the site. [Step 8](#delete-the-copies-you-set-aside) says when
+and how to delete it. **Now work out its last day**, 30 days after the date at the start of the
+oldest name (`20260301T...` was made on 1 March 2026), and put it in both volunteers' calendars.
+If it has passed already, ask whoever writes the program today. Keep to that day even if you give
+up on the restore or move to a new server. Step 8 gives the one exception. Don't start a server
+you have left to delete the folder: ask whoever writes the program to delete that server by then.
+
+Now go back to the step that sent you here, and update.
 
 ### Backups after going back
 
@@ -517,7 +520,7 @@ Instead, it may say:
 | *Not one backup could be used* | The keys may be wrong: see [If only one region has the keys](server.md#if-only-one-region-has-the-keys), and ask whoever writes the program. If the keys are right, the backups may be damaged: see [Going back to an earlier time](#going-back-to-an-earlier-time). |
 | *Try again later*, *restic failed*, or *Gave up waiting for restic* | The storage couldn't be read. Nothing was replaced. Try again later. |
 | *The disk has too little room* | See [If the disk is full](server.md#if-the-disk-is-full), then restore again. |
-| *so it was made by a newer version* | If it says *sudo bunny update*: if you are undoing damage, first [set the database copies aside](#set-the-database-copies-aside). Update with the newest version, then restore again (with `--from`, if you used it). An update first backs up what is on the server and starts the hourly backups again, so if you are undoing damage, run `sudo systemctl stop bunnyarchives-backup.timer` straight after it, and check the time of the backup the restore offers. If it says *build a new server*, see [If it stops part way](#if-it-stops-part-way). |
+| *so it was made by a newer version* | If it says *sudo bunny update*: **if you are undoing damage**, first [set the database copies aside](#set-the-database-copies-aside). Then update with the newest version. If you are undoing damage, straight afterwards run `sudo systemctl stop bunnyarchives-backup.timer`, as an update backs up what is on the server and starts the hourly backups again. Then restore again (with `--from`, if you used it). If the backup it offers is from after the damage, press Enter to stop, and [go back to an earlier time](#going-back-to-an-earlier-time). If it says *build a new server*, see [If it stops part way](#if-it-stops-part-way). |
 | *The database couldn't be changed* | The site is kept stopped. Run `sudo bunny restore` once more. If it says the same, see [If it stops part way](#if-it-stops-part-way). |
 | *What was removed hasn't all been repeated* | The same. |
 | *The removal list can't be read just now* | Nothing was replaced. Try again later. If a restore wasn't finished already, the site stays stopped until one is. |
@@ -662,7 +665,8 @@ those made before updates, and those that restores set aside. **Once it is opene
 deletes the ones over 30 days old.** If you think one may still be needed, because something is
 missing or wrong that the restore didn't put right, don't open the site yet: ask whoever writes
 the program. (The copies **you** put in `/var/lib/bunnyarchives/set-aside` aren't among these:
-see the end of this step.)
+see [Delete the copies you set aside](#delete-the-copies-you-set-aside), at the end of this
+step.)
 
 When everything above is right, on the server:
 
@@ -700,6 +704,13 @@ earlier time, you may not: see [Backups after going back](#backups-after-going-b
 nothing to confirm, on a new server too: having restored from the backups, it may
 [add to them](server.md#backups). Then tell people what they need to do again.
 
+**After moving to a new server**, it is the site's server: where other pages say
+`bunnyarchives-server` and Ohio, read the new name and its region. The alerts go on working, as
+they go by the web address. Leave the old server stopped, and ask whoever writes the program
+about deleting it.
+
+### Delete the copies you set aside
+
 **If you [set database copies aside](#set-the-database-copies-aside)**, delete the copies
 **you** put in `/var/lib/bunnyarchives/set-aside` as soon as the restored site is open, right
 and backed up (`sudo bunny status` shows a good backup made since you opened it), and at the
@@ -707,14 +718,11 @@ latest 30 days after the date at the start of the oldest name there. **Only if t
 closed after a restore, or its database is damaged, on that day: don't delete yet. Ask whoever
 writes the program that same day**, and delete as soon as they say it isn't needed.
 
+If you didn't restore, delete them once the trouble is put right, and by the same last day.
+
 ```sh
 sudo rm -rf /var/lib/bunnyarchives/set-aside
 ```
-
-**After moving to a new server**, it is the site's server: where other pages say
-`bunnyarchives-server` and Ohio, read the new name and its region. The alerts go on working, as
-they go by the web address. Leave the old server stopped, and ask whoever writes the program
-about deleting it.
 
 ## Emails to expect
 

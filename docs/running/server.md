@@ -118,8 +118,9 @@ worked, still encrypted, is in `/var/lib/bunnyarchives/before-update`. **Each is
 after it was made**, by the daily tidy, so that what has been purged doesn't stay on the server
 for good. What a copy that was cut off left there goes then too. The tidy deletes none of these
 while the database is damaged, or while the site is closed after a restore: see
-[If the tidy keeps old copies](#if-the-tidy-keeps-old-copies). The next update removes the oldest
-of them: if you may need it, [set them aside](restore.md#set-the-database-copies-aside) first.
+[If the tidy keeps old copies](#if-the-tidy-keeps-old-copies). Once there are three, the next
+update that works removes the oldest: if you may need it,
+[set them aside](restore.md#set-the-database-copies-aside) first.
 
 ## Backups
 
@@ -572,8 +573,8 @@ The tidy checks again each day, so there is nothing to switch back on.
 **Delete nothing else**, and above all nothing in `/var/lib/bunnyarchives` (the database and its
 copies) or `/var/lib/bunnyarchives-update`. The one exception: the copies **you** put in
 `/var/lib/bunnyarchives/set-aside` are deleted when
-[Open the site](restore.md#8-open-the-site) says, and not sooner to make room. If that isn't
-enough, make the disk bigger.
+[Delete the copies you set aside](restore.md#delete-the-copies-you-set-aside) says, and not
+sooner to make room. If that isn't enough, make the disk bigger.
 
 **To make the disk bigger**, on the AWS website, in Ohio: **EC2**, **Volumes**, tick the server's
 60 GB disk, **Actions**, **Modify volume**, type the new size, **Modify**. Then
