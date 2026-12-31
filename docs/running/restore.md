@@ -182,7 +182,18 @@ sudo bunny restore --replace
 ```
 
 `--replace` says that the database that is there may be replaced. On a new server that is the
-empty one. It is not deleted: it is moved into `/var/lib/bunnyarchives/before-restore`.
+empty one. It is moved into a folder of its own in `/var/lib/bunnyarchives/before-restore`, named
+for the time it was set aside.
+
+Those folders are deleted after 30 days, as backups are, by the daily tidy, so that what has been
+purged doesn't stay on the server for good. To keep one longer, give it another name:
+
+```sh
+sudo ls /var/lib/bunnyarchives/before-restore
+sudo mv /var/lib/bunnyarchives/before-restore/<FOLDER> /var/lib/bunnyarchives/before-restore/keep-<FOLDER>
+```
+
+A folder you have renamed stays until you delete it yourself.
 
 If you have to sign in again while it runs, see [If it stops part way](#if-it-stops-part-way).
 

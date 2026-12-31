@@ -10,19 +10,21 @@ made it: a practice server that took them would think it was the real one.
 
 import errno
 import os
+import re
 import shutil
 import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from django.conf import settings
 from django.db import DatabaseError, connection
 from django.db.migrations.loader import MigrationLoader
 
 from cipherdb.base import Database, open_file
-from operations import backup, removals
+from operations import backup, closed, removals
 from operations.copy import BadCopy, check_copy
 
 # How hard it looks: this many of one day's backups, and this many days that have something.
@@ -32,6 +34,15 @@ DAYS_TRIED = 5
 TRIES_TO_READ = 3
 RETRY_PAUSE_SECONDS = 10
 SPARE_BYTES = 256 * 1024 * 1024  # free disk wanted beyond the size of what is fetched
+
+# Folders in the data folder: what restores have replaced, and what one is fetching.
+ASIDE = "before-restore"
+FETCHING = "restoring"
+# How long a database that was set aside is kept: as long as backups are, so that what has been
+# purged doesn't stay on the disk for good.
+KEEP_ASIDE = timedelta(days=30)
+# The names put_in_place gives: when it was set aside, and some letters of its own.
+_SET_ASIDE = re.compile(r"(\d{8}T\d{6}Z)-[a-z0-9_]{8}")
 
 
 class NoBackup(Exception):
@@ -274,6 +285,46 @@ def put_in_place(new: Path, database: Path, aside: Path) -> None:
     _sync(new)
     os.replace(new, database)
     _sync(database.parent)
+
+
+def clear_aside(now: datetime) -> int:
+    """Delete the databases that restores set aside more than KEEP_ASIDE before `now`, and
+    what a cut-off restore had fetched that long ago. Returns how many folders went.
+
+    The daily tidy does this (operations.apps). Only a folder with a name that put_in_place
+    gave goes, and its age is read from the name: a database moved aside keeps the time it was
+    last written, which can be far older. So a folder renamed stays for good. Nothing goes
+    while a restore is unfinished.
+    """
+    if closed.restore_unfinished():
+        return 0
+    data = Path(settings.DATA_DIR)
+    due = []
+    for folder in _folders(data / ASIDE):
+        if not (named := _SET_ASIDE.fullmatch(folder.name)):
+            continue
+        try:
+            when = datetime.strptime(named[1], "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+        except ValueError:
+            continue
+        if now - when > KEEP_ASIDE:
+            due.append(folder)
+    for folder in _folders(data):
+        if folder.name == FETCHING:
+            if now - datetime.fromtimestamp(folder.lstat().st_mtime, UTC) > KEEP_ASIDE:
+                due.append(folder)
+    for folder in due:
+        shutil.rmtree(folder)
+    return len(due)
+
+
+def _folders(folder: Path) -> list[Path]:
+    """The folders in `folder`, not counting links to folders. None if it isn't there."""
+    try:
+        with os.scandir(folder) as entries:
+            return [Path(e.path) for e in entries if e.is_dir(follow_symlinks=False)]
+    except FileNotFoundError:
+        return []
 
 
 def _sync(path):

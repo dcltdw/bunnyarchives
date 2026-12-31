@@ -643,6 +643,8 @@ def test_if_the_removal_list_cannot_be_read_the_site_stays_closed(self): ...
   An unknown or refused entry stops a restore, and entries can't be deleted. So a person can skip
   one named entry, by its id, after typing a confirmation (dcltdw's decision, 2026-12-30). Its row is
   saved as skipped, so that no later restore of that database stops on it.
+  The databases that a restore sets aside are deleted after 30 days, like backups, by the daily
+  tidy: kept for good, they would hold what was purged later (dcltdw's decision, 2026-12-31).
 - [ ] **Step 3: Implement `bunny restore`:** close the site, fetch the newest copy that passes
   `check_copy`, put it in place, migrate, end all sign-ins, repeat the removals, and start. It ends with
   what it did, how old the backup was, and what to do next. `bunny open` refuses while a removal is

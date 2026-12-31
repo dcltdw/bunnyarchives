@@ -18,7 +18,8 @@ starts a fresh one.
   out, and starts the site closed to all but root mode. `sudo bunny open` lets everyone back in.
   A damaged backup is passed over, and said; one that can't be fetched or listed is tried again,
   and an older one is used only after a separate typed word. A restore that is cut off keeps the
-  site stopped until it is run again. What was removed again is also kept in a file for root, and
+  site stopped until it is run again. The databases that restores set aside are deleted after 30
+  days, like backups. What was removed again is also kept in a file for root, and
   `sudo bunny manage who_is <id>` says who an id is, deleted or not. No backup is made while the site is closed. A removal that
   can't be repeated keeps the site closed until it is put right, or skipped by its ID after a
   typed confirmation (`sudo bunny manage repeat_removals --skip <ID>`). A server already built

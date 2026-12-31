@@ -51,9 +51,9 @@ class Command(BaseCommand):
         with _stopped_by_raising():
             was_closed = closed.is_closed()
             closed.close()
-            work = data / "restoring"
+            work = data / restore.FETCHING
             try:
-                self._restore(database, there, work, data / "before-restore")
+                self._restore(database, there, work, data / restore.ASIDE)
             except restore.NeedsUpdate as newer:
                 raise CommandError(f"{newer} {_update_first()} {UNCHANGED}") from None
             except (

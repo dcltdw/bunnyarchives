@@ -722,6 +722,115 @@ class StillToSendTests(RepeatCase):
         self.assertEqual(self.stored(), {})
 
 
+class AsideTidyTests(BunnyTestCase):
+    """The databases that restores set aside go after 30 days, with the daily tidy."""
+
+    NOW = datetime.datetime(2026, 6, 15, 12, tzinfo=datetime.UTC)
+    MONTH = datetime.timedelta(days=30)
+    MINUTE = datetime.timedelta(minutes=1)
+
+    def setUp(self):
+        super().setUp()
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.data = Path(scratch.name)
+        self.enterContext(override_settings(DATA_DIR=self.data))
+        self.aside = self.data / "before-restore"
+
+    def write(self, *parts):
+        path = self.data.joinpath(*parts)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"made up")
+        return path
+
+    def set_aside(self, when, ending="abc_1234"):
+        folder = f"{when:%Y%m%dT%H%M%SZ}-{ending}"
+        for name in ("db.sqlite3", "db.sqlite3-wal", "db.sqlite3-journal"):
+            self.write("before-restore", folder, name)
+        return self.aside / folder
+
+    def everything(self):
+        return sorted(str(path.relative_to(self.data)) for path in self.data.rglob("*"))
+
+    def age(self, path, when):
+        os.utime(path, (when.timestamp(), when.timestamp()))
+
+    def test_one_over_thirty_days_goes_and_one_just_under_stays(self):
+        old = self.set_aside(self.NOW - self.MONTH - self.MINUTE)
+        kept = self.set_aside(self.NOW - self.MONTH + self.MINUTE)
+        self.assertEqual(restore.clear_aside(self.NOW), 1)
+        self.assertFalse(old.exists())
+        self.assertEqual(
+            sorted(path.name for path in kept.iterdir()),
+            ["db.sqlite3", "db.sqlite3-journal", "db.sqlite3-wal"],
+        )
+
+    def test_nothing_else_is_touched(self):
+        long_ago = self.NOW - self.MONTH * 10
+        for parts in (
+            ("db.sqlite3",),
+            ("db.sqlite3-wal",),
+            ("closed",),
+            ("before-update", "20260101T000000.000000000Z-abc.sqlite3"),
+            ("before-restore", "a note.txt"),
+            ("before-restore", "20260101T000000Z-abc_1234.txt"),
+            ("before-restore", "keep-20260101T000000Z-abc_1234", "db.sqlite3"),
+            ("before-restore", "20260101T000000Z-abc_1234-keep", "db.sqlite3"),
+            ("before-restore", "20261399T000000Z-abc_1234", "db.sqlite3"),  # no such date
+        ):
+            self.age(self.write(*parts), long_ago)
+        # A link with the right kind of name: neither it nor what it points at is touched.
+        (self.aside / "20260101T000000Z-linked12").symlink_to(self.data / "before-update")
+        before = self.everything()
+        old = self.set_aside(long_ago)
+        self.assertEqual(restore.clear_aside(self.NOW), 1)
+        self.assertFalse(old.exists())
+        self.assertEqual(self.everything(), before)
+
+    def test_the_age_is_counted_from_when_it_was_set_aside(self):
+        # A move keeps the database's own time, which can be months before.
+        recent = self.set_aside(self.NOW - self.MINUTE)
+        for path in (*recent.iterdir(), recent):
+            self.age(path, self.NOW - self.MONTH * 10)
+        old = self.set_aside(self.NOW - self.MONTH * 2)
+        for path in (*old.iterdir(), old):
+            self.age(path, self.NOW)
+        self.assertEqual(restore.clear_aside(self.NOW), 1)
+        self.assertTrue(recent.exists())
+        self.assertFalse(old.exists())
+
+    def test_nothing_goes_while_a_restore_is_unfinished(self):
+        old = self.set_aside(self.NOW - self.MONTH * 10)
+        closed.begin_restore(self.NOW - self.MONTH * 11)
+        self.age(self.write("restoring", "db.sqlite3").parent, self.NOW - self.MONTH * 10)
+        before = self.everything()
+        self.assertEqual(restore.clear_aside(self.NOW), 0)
+        self.assertEqual(self.everything(), before)
+        closed.end_restore()
+        self.assertEqual(restore.clear_aside(self.NOW), 2)
+        self.assertFalse(old.exists())
+
+    def test_what_a_cut_off_restore_had_fetched_goes_too(self):
+        work = self.write("restoring", "daily", "db.sqlite3").parents[1]
+        self.age(work, self.NOW - self.MONTH + self.MINUTE)
+        self.assertEqual(restore.clear_aside(self.NOW), 0)
+        self.assertTrue(work.exists())
+        self.age(work, self.NOW - self.MONTH - self.MINUTE)
+        self.assertEqual(restore.clear_aside(self.NOW), 1)
+        self.assertFalse(work.exists())
+
+    def test_with_nothing_set_aside(self):
+        self.assertEqual(restore.clear_aside(self.NOW), 0)
+        self.assertEqual(self.everything(), [])
+
+    def test_the_daily_tidy_does_it(self):
+        old = self.set_aside(timezone.now() - self.MONTH * 2)
+        out = StringIO()
+        call_command("tidy", stdout=out)
+        self.assertIn("Old databases that restores set aside cleared: 1", out.getvalue())
+        self.assertFalse(old.exists())
+
+
 class PutInPlaceTests(SimpleTestCase):
     """`restore.put_in_place`, with made-up files: what matters is that nothing is lost."""
 
@@ -775,6 +884,15 @@ class PutInPlaceTests(SimpleTestCase):
         self.assertFalse(os.path.samefile(kept / DATABASE, self.database))
         restore.put_in_place(self.new(), self.database, self.before)
         self.assertEqual((kept / f"{DATABASE}-wal").read_bytes(), b"its latest changes")
+
+    def test_what_it_keeps_goes_after_thirty_days(self):
+        self.a_database()
+        restore.put_in_place(self.new(), self.database, self.before)
+        with override_settings(DATA_DIR=self.folder):
+            self.assertEqual(restore.clear_aside(timezone.now() + datetime.timedelta(days=29)), 0)
+            self.assertEqual(restore.clear_aside(timezone.now() + datetime.timedelta(days=31)), 1)
+        self.assertEqual(list(self.before.iterdir()), [])
+        self.assertEqual(self.database.read_bytes(), b"the restored database")
 
     def test_each_restore_keeps_its_own(self):
         self.a_database()

@@ -34,7 +34,8 @@
 #   /opt/bunnyarchives/programs            Caddy and restic, each under its checksum
 #   /var/lib/bunnyarchives                 the data: the only folder the site can write in
 #   /var/lib/bunnyarchives/backup          the copy that was last backed up (operations/backup.py)
-#   /var/lib/bunnyarchives/before-restore  the databases that restores have replaced
+#   /var/lib/bunnyarchives/before-restore  the databases that restores have replaced, each for 30
+#     days (operations/restore.py)
 #   /var/lib/bunnyarchives-update          the log of the last update, root's only, and
 #     removed-again.txt, what restores have removed again
 #   /etc/bunnyarchives/site.env            the settings. No secrets.
