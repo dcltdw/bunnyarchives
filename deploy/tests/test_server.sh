@@ -11,6 +11,9 @@
 #
 # Everything here is made up. The commits it installs are HEAD of this checkout, plus changes of
 # its own, in a repository of its own. Backups go to a folder (BUNNY_BACKUPS), never to AWS.
+# Health figures are measured and not sent: site.env names no AWS region (BUNNY_REGION), and
+# nothing here may write one there. The test's certificate is one this machine is made to trust,
+# and its address leads to this machine, so that the figure for the certificate is a real one.
 #
 # What it expects of install.sh and bunny. The tests are about behaviour; these are the names.
 #
@@ -60,8 +63,10 @@
 #     that last part fails, the new version stays in use, and it says how to finish.
 #   Units: bunnyarchives.service, bunnyarchives-keys.service, bunnyarchives-recover.service,
 #     caddy.service, bunnyarchives-keys-retry.service and .timer, bunnyarchives-tidy.service and
-#     .timer, bunnyarchives-backup.service and .timer. The site and Caddy are restarted if they
-#     stop. The backup timer runs hourly, and a minute after it is started, and status says when
+#     .timer, bunnyarchives-backup.service and .timer, bunnyarchives-health.service and .timer.
+#     The site and Caddy are restarted if they stop. The health timer runs every 5 minutes, and a
+#     minute after it is started. Its unit never starts the keys' unit, and each run prints its
+#     figures as "Name: number", with one decimal. The backup timer runs hourly, and a minute after it is started, and status says when
 #     the last good backup was. Until the site is set up nothing is backed up, and a run says
 #     "isn't set up yet" without failing. The backup unit never starts the keys' unit.
 #     The site must stop quickly even while a new version hangs as it starts, or the old one
@@ -131,7 +136,8 @@ at_exit() {
         systemctl --no-pager status bunnyarchives bunnyarchives-keys bunnyarchives-recover caddy
         ss --listening --tcp --numeric --processes
         journalctl --no-pager -n 150 -u bunnyarchives -u bunnyarchives-keys -u bunnyarchives-recover -u caddy \
-            -u bunnyarchives-tidy -u bunnyarchives-keys-retry -u bunnyarchives-backup
+            -u bunnyarchives-tidy -u bunnyarchives-keys-retry -u bunnyarchives-backup \
+            -u bunnyarchives-health
     fi
     if ((status)) && [[ -n $FAILURE ]]; then printf '\nFAIL: %s\n' "$FAILURE" >&2; fi
 }
@@ -614,6 +620,11 @@ BUNNY_BACKUPS=$BACKUPS
 EOF
     # Before the install makes the user bunny, which the backups are written by.
     install -d -m 1777 "$BACKUPS"
+    # For the health report, which connects to the site's address and checks the certificate as
+    # a browser would, with the machine's own list of whom to trust.
+    echo "127.0.0.1 $ADDRESS" >>/etc/hosts
+    install -m 644 "$WORK/cert.pem" /usr/local/share/ca-certificates/bunny-test.crt
+    update-ca-certificates
 }
 
 # A download that isn't the pinned file is refused, for each program that is downloaded.
@@ -871,6 +882,76 @@ hold_the_backups() {
     systemctl stop bunnyarchives-backup.timer bunnyarchives-backup.service
 }
 
+# ---------------------------------------------------------------- the health figures
+
+# How many times the unit has reported.
+health_reports() {
+    journalctl --sync
+    journalctl --no-pager -o cat -u bunnyarchives-health.service | grep -c '^BackupAgeMinutes: ' ||
+        true
+}
+health_reported_more_than() { (($(health_reports) > $1)); }
+
+# Starts the unit, and puts what that run said in REPORTED. A run of the timer's own that is
+# under way is joined rather than followed, so it may need asking a second time.
+report_now() {
+    local from
+    for _ in 1 2; do
+        from=$(journal_cursor)
+        systemctl start bunnyarchives-health.service || fail "the health unit failed"
+        journalctl --sync
+        REPORTED=$(journalctl --no-pager -o cat -u bunnyarchives-health.service \
+            --after-cursor="$from")
+        [[ $REPORTED != *BackupAgeMinutes* ]] || break
+    done
+    echo "$REPORTED"
+}
+
+expect_figure() { # name, at least, at most
+    local value
+    value=$(sed -n "s/^$1: //p" <<<"$REPORTED" | tail -n 1) # the timer may have run too
+    [[ $value =~ ^[0-9]+\.[0-9]$ ]] || fail "there is no figure for $1 in: $REPORTED"
+    awk -v v="$value" -v low="$2" -v high="$3" 'BEGIN { exit !(v >= low && v <= high) }' ||
+        fail "$1 is $value, not from $2 to $3"
+}
+
+# What the unit says of a server with a certificate made for 2 days, and nothing sent.
+expect_good_report() { # the oldest the backup may be, and the youngest
+    report_now
+    expect_figure BackupAgeMinutes "$1" "$2"
+    expect_figure CertificateDaysLeft 1 2 # read from Caddy
+    expect_figure DiskFreePercent 1 99
+    grep -qF "isn't a server in AWS" <<<"$REPORTED" || fail "it didn't say nothing was sent"
+    if grep -qxF "Sent." <<<"$REPORTED"; then fail "it sent the figures from here"; fi
+}
+
+health_reports_by_itself() {
+    systemctl is-enabled --quiet bunnyarchives-health.timer || fail "not started at boot"
+    systemctl is-active --quiet bunnyarchives-health.timer || fail "the timer isn't running"
+    wait_for 420 "a report that the timer starts" health_reported_more_than "$1"
+}
+
+health_before_setup() {
+    step "The health figures are reported by themselves, and an unset-up site has a very old backup"
+    health_reports_by_itself 0
+    expect_good_report 525600 525600
+    pass "reported"
+}
+
+health_after_backups() {
+    step "After a backup, its age is what is reported"
+    expect_good_report 0 30
+    expect_private_data
+    HEALTH_HAD=$(health_reports) # nothing but the timer starts it from here to health_repeats
+    pass "reported"
+}
+
+health_repeats() {
+    step "The timer goes on reporting, every 5 minutes"
+    health_reports_by_itself "$HEALTH_HAD"
+    pass "again"
+}
+
 # ---------------------------------------------------------------- a server already built
 
 upgrade_from_main() {
@@ -880,9 +961,11 @@ upgrade_from_main() {
     on_site "from first_run.testing import set_up_site; set_up_site()" || fail "no setup"
     add_person ada@example.org
     stop_automatic_updates
-    local data out before had_backups=1
+    local data out before had_backups=1 had_health=1 reports
     data=$(data_now)
     [[ -e /etc/systemd/system/bunnyarchives-backup.timer ]] || had_backups=
+    [[ -e /etc/systemd/system/bunnyarchives-health.timer ]] || had_health=
+    reports=$(health_reports)
 
     step "Update it to this version, with the bunny it has"
     git_ push --quiet "$SERVED" "$THIS:refs/heads/main"
@@ -897,6 +980,20 @@ upgrade_from_main() {
     hold_the_backups
     newest_backup_is_good
     status_says_when_the_last_backup_was
+
+    step "And its health is reported, with nothing done by hand"
+    [[ -n $had_health ]] || echo "The version before reported no health: it starts now."
+    health_reports_by_itself "$reports"
+    expect_good_report 0 30
+    # With the region that a server's first start writes, it would send. Asked without writing
+    # that to the settings, as the timer would then really try.
+    expect_answer False "from operations.health import sends; print('ANSWER', sends())"
+    expect_answer True "
+import os
+os.environ['BUNNY_REGION'] = 'us-east-2'
+from operations.health import sends
+print('ANSWER', sends())
+"
 
     step "Its settings name a bucket and no folder, as a built server's do: where they would go"
     sed -i '/^BUNNY_BACKUPS=/d' "$SITE_ENV"
@@ -932,7 +1029,8 @@ it_comes_back_by_itself() {
     step "The units are started at boot, and restarted if they stop"
     local unit
     for unit in bunnyarchives.service bunnyarchives-keys.service bunnyarchives-keys-retry.timer \
-        bunnyarchives-tidy.timer bunnyarchives-backup.timer caddy.service; do
+        bunnyarchives-tidy.timer bunnyarchives-backup.timer bunnyarchives-health.timer \
+        caddy.service; do
         systemctl is-enabled --quiet "$unit" || fail "$unit isn't started at boot"
     done
     [[ $(systemctl show caddy --property=MemoryMax --value) =~ ^[0-9]+$ ]] ||
@@ -976,6 +1074,13 @@ keys_that_cannot_be_had_are_tried_again() {
         fail "it wasn't passed over for want of the keys"
     [[ ! -e $KEYS ]] || fail "the backup fetched the keys"
     (($(stored_backups) == before)) || fail "a backup was made with no keys"
+
+    # The health report needs no keys, and goes on: with the web server stopped there is no
+    # certificate to read. It must not fetch them either.
+    report_now
+    expect_figure CertificateDaysLeft 0 0
+    systemctl is-failed --quiet bunnyarchives-keys || fail "the report started the keys' unit"
+    [[ ! -e $KEYS ]] || fail "the report fetched the keys"
 
     # What the timer runs, so as not to wait for it.
     systemctl start bunnyarchives-keys-retry.service || fail "trying again failed"
@@ -1061,7 +1166,8 @@ installing_again() {
         readlink -f "$OPT/current"
         cat "$SITE_ENV"
         systemctl cat bunnyarchives.service bunnyarchives-keys.service caddy.service \
-            bunnyarchives-tidy.service bunnyarchives-tidy.timer
+            bunnyarchives-tidy.service bunnyarchives-tidy.timer \
+            bunnyarchives-health.service bunnyarchives-health.timer
         systemctl show bunnyarchives caddy --property=MainPID
         ls "$OPT/releases"
         sha256sum "$KEYS"
@@ -1550,6 +1656,7 @@ main() {
     wrong_checksums_are_refused
     install_it
     nothing_is_backed_up_before_setup
+    health_before_setup
     site_answers_through_caddy # which sets the site up
     systemctl restart bunnyarchives-backup.timer # a minute from now, rather than at the hour
     backups_run_by_themselves
@@ -1561,7 +1668,9 @@ main() {
     security_updates
     tidy_needs_a_right_clock
     backups_by_hand
+    health_after_backups
     installing_again
+    health_repeats
     it_comes_back_by_itself
     keys_that_cannot_be_had_are_tried_again
 
