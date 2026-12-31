@@ -1591,12 +1591,13 @@ show_what_apt_is_doing() {
     journalctl --no-pager -n 60 -u apt-daily.service -u apt-daily-upgrade.service
 }
 
-# The safety: whatever apt has started is waited for, never stopped. 900 seconds, with all the
-# rest of the test, fits in the job's timeout-minutes.
+# The safety: whatever apt has started is waited for, never stopped, until SECONDS reaches $1.
+# stop_automatic_updates gives its two waits one limit between them, 900 seconds: that much, with
+# all the rest of the test, fits in the job's timeout-minutes, and twice that would not.
 finish_automatic_updates() {
-    local from=$SECONDS
+    local deadline=$1 from=$SECONDS
     until no_automatic_update; do
-        if ((SECONDS - from >= 900)); then
+        if ((SECONDS >= deadline)); then
             show_what_apt_is_doing || true
             fail "waited 900 seconds for the automatic updates that are running to finish"
         fi
@@ -1606,17 +1607,19 @@ finish_automatic_updates() {
 }
 
 # A timer may still come round later in the test. This runs what they run, to show on every run
-# that as_if_updated_today has left it nothing to do.
+# that as_if_updated_today has left it nothing to do. $1 is as for finish_automatic_updates.
 expect_a_run_to_do_nothing() {
-    local from said
+    local deadline=$1 from said
     from=$(journal_cursor)
     systemctl start --no-block "${APT_SERVICES[@]}"
-    finish_automatic_updates
+    finish_automatic_updates "$deadline"
     journalctl --sync
     said=$(journalctl --no-pager -o cat -u apt-daily.service -u apt-daily-upgrade.service \
         --after-cursor="$from")
     echo "$said"
+    # Refreshing the lists, downloading the upgrades (the slow one) and installing them.
     if grep -qF 'download updated metadata (not run)' <<<"$said" &&
+        grep -qF 'unattended-upgrade -d (not run)' <<<"$said" &&
         grep -qF 'unattended-upgrade (not run)' <<<"$said"; then
         echo "A run of apt's daily script now does nothing."
     else
@@ -1624,22 +1627,23 @@ expect_a_run_to_do_nothing() {
     fi
 }
 
-# install.sh has turned automatic updates on, which has been checked above. An upgrade changes
-# what systemd reads for every service before it tells systemd to look again. From here the test
-# checks what bunny changes, so nothing else may change the machine meanwhile.
+# install.sh has turned automatic updates on. An upgrade changes what systemd reads for every
+# service before it tells systemd to look again. From here the test checks what bunny changes, so
+# nothing else may change the machine meanwhile.
 stop_automatic_updates() {
     step "Automatic updates finish, and are held for the rest of the test"
     # NEXT and LAST say when systemd means to run them, and when it did.
     systemctl list-timers --all --no-pager "${APT_TIMERS[@]}" || true
     systemctl stop "${APT_TIMERS[@]}"
-    finish_automatic_updates
+    local deadline=$((SECONDS + 900))
+    finish_automatic_updates "$deadline"
     what_apt_has_done
     if (($(unattended_runs) > UPGRADES_BEFORE)); then
         warn "apt upgraded by itself during the test: see as_if_updated_today"
     else
         echo "apt has upgraded nothing by itself."
     fi
-    expect_a_run_to_do_nothing
+    expect_a_run_to_do_nothing "$deadline"
     systemctl daemon-reload
     pass "held"
 }
