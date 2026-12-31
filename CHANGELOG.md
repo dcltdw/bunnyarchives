@@ -294,6 +294,13 @@ starts a fresh one.
 
 ### Fixed
 
+- The daily tidy no longer deletes old copies of the database while the database in use is
+  damaged, when they may be the only good data left. Before deleting any, it checks the database;
+  if the check fails or can't be run, every copy is kept, and `sudo bunny tidy` and the log of the
+  daily one say what was kept and who to tell. Every copy is kept too while the site is closed
+  after a restore: once it is opened with `sudo bunny open`, the next tidy deletes those past
+  their 30 days. `bunny`'s usage message now lists `tidy`, and the
+  guide says that `tidy` is the one command not run through `bunny manage`.
 - A change made on the server now counts even if what it replaces was saved while the server's
   clock was ahead. Before, once the clock was corrected, such a password couldn't be changed, access
   given meanwhile couldn't be taken away, and deleting such an account silently did nothing. The

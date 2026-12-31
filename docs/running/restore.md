@@ -370,7 +370,10 @@ empty one. It is moved into a folder of its own in `/var/lib/bunnyarchives/befor
 for the time it was set aside.
 
 Those folders are deleted after 30 days, as backups are, by the daily tidy, so that what has been
-purged doesn't stay on the server for good. To keep one longer, give it another name:
+purged doesn't stay on the server for good. (Not while the site is still closed after the
+restore, nor while the database is damaged: see
+[If the tidy keeps old copies](server.md#if-the-tidy-keeps-old-copies).) To keep one longer, give
+it another name:
 
 ```sh
 sudo ls /var/lib/bunnyarchives/before-restore
@@ -589,6 +592,10 @@ holds root on the closed site, and can sign in and use it.
 | *shares its id with another entry* | Two entries claim to be the same removal, which the program never writes: **one may be forged.** Ask the other volunteer and whoever writes the program. Skipping the wrong one of the two lets `sudo bunny open` do the other. |
 | Anything else | Ask whoever writes the program. |
 
+Updating while the site is closed still trims the copies of the database from before updates, as
+any update to another version that works does: it keeps only the one it has just made and the two
+newest before it, and removes what a copy that was cut off had left.
+
 **Skipping one** means it is never done: what it was to remove stays on the site. Do it only when
 you are sure, or have been told to, for one entry at a time. On the server, with the ID or name
 that follows the word *entry*:
@@ -605,6 +612,12 @@ from the list, which should never happen. Those can't be repeated. Tell whoever 
 program.
 
 ## 8. Open the site
+
+Until you open the site, the daily tidy keeps every old copy of the database on the server:
+those made before updates, and those that restores set aside. **Once it is opened, the next tidy
+deletes the ones over 30 days old.** If you think one may still be needed, because something is
+missing or wrong that the restore didn't put right, don't open the site yet: ask whoever writes
+the program.
 
 When everything above is right, on the server:
 

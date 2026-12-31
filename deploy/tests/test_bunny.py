@@ -709,6 +709,22 @@ class BunnyTests(BunnyTestCase):
         self.assertEqual(done.returncode, 0, done.output)
         self.assertFalse(left.exists(), done.output)
 
+    def test_the_tidy_keeps_the_copies_while_the_database_is_damaged(self):
+        copy = self.old_copy()
+        data = bytearray(self.database.read_bytes())
+        data[-4096:] = bytes([0xA5]) * 4096  # its last page, overwritten
+        self.database.write_bytes(data)
+        done = self.bunny("main tidy")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertTrue(copy.exists(), done.output)
+        self.assertIn("Nothing was deleted", done.output)
+        self.assertIn("tell whoever writes the program", done.output)
+
+    def test_the_usage_message_names_the_tidy(self):
+        done = self.bunny("main no-such-command")
+        self.assertEqual(done.returncode, 2, done.output)
+        self.assertIn("| tidy", done.output)
+
     def test_nothing_else_runs_during_an_update(self):
         holding = "take_update_lock && take_data_lock -x 0 || exit 9\n"
 
@@ -1635,6 +1651,27 @@ class RestoreTests(BunnyTestCase):
         done = self.bunny("main open")
         self.assertEqual(done.returncode, 0, done.output)
         self.assertFalse(self.closed.exists())
+
+    def test_the_tidy_keeps_every_old_copy_until_the_restored_site_is_opened(self):
+        self.a_backup_and_then_a_removal()
+        self.assert_restored(self.restore())
+        copies = [
+            self.data / "before-update" / "20260101T000000.000000001Z-aaaaaaaaaaaa.sqlite3",
+            self.data / "before-restore" / "20260101T000000Z-abc_1234" / "bunnyarchives.sqlite3",
+        ]
+        for copy in copies:
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            copy.write_bytes(b"made up")
+        done = self.bunny("main tidy")  # as the timer runs it
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertEqual([copy.exists() for copy in copies], [True, True], done.output)
+        last = "\n".join(done.output.strip().splitlines()[-6:])
+        self.assertEqual(last.count("closed after a restore"), 2, done.output)
+        done = self.bunny("main open")
+        self.assertEqual(done.returncode, 0, done.output)
+        done = self.bunny("main tidy")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertEqual([copy.exists() for copy in copies], [False, False], done.output)
 
     def test_a_database_is_only_replaced_when_told_to(self):
         self.a_backup_and_then_a_removal()

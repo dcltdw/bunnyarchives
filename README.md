@@ -295,6 +295,10 @@ This clears what is past its time, and says how many of each:
 - on a server, the databases that restores have set aside, 30 days after that was done, and what
   a restore that was cut off had fetched that long ago.
 
+It deletes no copy of the database, and none set aside, while the site is closed after a restore,
+or unless the database in use passes its health check: they may be needed then, so they are all
+kept and the command says so.
+
 It never touches the root log. **What it clears can't be got back**, so it is wary of the clock:
 
 - age is counted back from today, or from the last thing written down if that is earlier, so a
