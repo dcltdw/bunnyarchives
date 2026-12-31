@@ -59,6 +59,8 @@
 #     restore puts the newest backup back and repeats what was removed since it was made. It
 #     replaces a database only with --replace, asks for the word "restore" first, and starts the
 #     site closed: every page but signing in refuses, and nothing is backed up until "bunny open".
+#     What it removed again is kept in /var/lib/bunnyarchives-update/removed-again.txt, for
+#     root. "open" says nothing is open while the site doesn't answer.
 #     While /var/lib/bunnyarchives/restore-unfinished is there, as when a restore was cut off,
 #     the site and Caddy stay stopped, commands say "sudo bunny restore", which finishes it, and
 #     the backup and removals units do nothing without failing.
@@ -1107,6 +1109,9 @@ save(Update(role, {'tags': ['LetterReader']}, versions(role)), by=SYSTEM)
 
     restore_works --replace
     grep -qF "Repeated 1 removal" "$WORK/restore.log" || fail "it didn't say what it repeated"
+    local kept=/var/lib/bunnyarchives-update/removed-again.txt
+    [[ $(stat -c '%U %a' "$kept") == "root 600" ]] || fail "$kept isn't root's alone"
+    grep -qF "Repeated 1 removal" "$kept" || fail "what was removed again isn't kept in $kept"
     expect_answer "['LetterReader'] 0" "
 from core.models import Role
 from people.models import Person
@@ -1127,8 +1132,9 @@ print('ANSWER', Role.objects.get(name='servertest-restore').tags,
     restart_the_machine || fail "the units don't start on a closed site"
     wait_for 60 "the site to answer" answers
     expect_closed
-    # As a restore that was cut off after it replaced the database leaves it.
-    runuser -u bunny -- sh -c "echo 2026-01-01T00:00:00+00:00 >$DATA/restore-unfinished"
+    # As a restore that was cut off after it replaced the database leaves it, with a note
+    # that says nothing sensible: that it is there is what counts.
+    runuser -u bunny -- sh -c "echo garbage >$DATA/restore-unfinished"
     if restart_the_machine; then fail "the units started on a half restored database"; fi
     if systemctl is-active --quiet bunnyarchives; then fail "the site was started"; fi
     if systemctl is-active --quiet caddy; then fail "the web server was started"; fi

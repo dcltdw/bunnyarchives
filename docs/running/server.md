@@ -246,8 +246,11 @@ email soon follows.
 3. If it says *Answers: yes* and you still can't open the site, the trouble is in front of it:
    `sudo journalctl -u caddy -n 30` shows what the web server says, and the address's record in
    Cloudflare should still be [as it was made](#7-point-the-address-at-the-server).
-4. If you can't sign in to the server either: on the AWS website, in Ohio, **EC2**,
-   **Instances**. If it is stopped, tick it, **Instance state**, **Start instance**. If it is
+4. If you can't sign in to the server either: **first ask the other volunteer whether the site is
+   being [restored](restore.md) or moved.** A server that has been replaced must stay stopped, as
+   does any whose name says `OLD-DO-NOT-START`: started, it would store backups of old data. If
+   not: on the AWS website, in Ohio, **EC2**, **Instances**. If it is stopped, tick it,
+   **Instance state**, **Start instance**. If it is
    running, **Instance state**, **Reboot instance**. **Never *Terminate instance*.**
 
 If it still doesn't answer, tell whoever writes the program.

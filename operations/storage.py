@@ -17,6 +17,9 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 REGION = "us-west-2"  # where the storage stack puts the removals bucket
+# An entry is a few hundred bytes. No more than this is read of one, and a byte to show
+# that there was more: whoever holds the server can add to the list.
+MOST_BYTES = 64 * 1024
 # A page is waiting while this is asked, so there is no second try: the timer makes one.
 SECONDS_TO_CONNECT = 2
 SECONDS_TO_ANSWER = 2
@@ -109,7 +112,8 @@ class FolderStorage:
     def get(self, name):
         self._there()
         try:
-            return (self.folder / name).read_bytes()
+            with open(self.folder / name, "rb") as file:
+                return file.read(MOST_BYTES + 1)
         except FileNotFoundError:
             raise
         except OSError as error:
@@ -157,7 +161,7 @@ class S3Storage:
     def get(self, name):
         try:
             found = self._client().get_object(Bucket=self.bucket, Key=self.prefix + name)
-            return found["Body"].read()
+            return found["Body"].read(MOST_BYTES + 1)
         except ClientError as error:
             if error.response["Error"].get("Code") == "NoSuchKey":
                 raise FileNotFoundError(f"There is no entry called {name}.") from None

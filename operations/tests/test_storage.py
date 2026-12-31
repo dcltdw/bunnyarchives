@@ -146,6 +146,13 @@ class S3Tests(S3TestCase):
         self.refuses(stubber, "get_object", 403, "AccessDenied")
         self.assertRaises(storage.Refused, s3.get, NAME)
 
+    def test_no_more_is_read_than_shows_an_entry_is_too_large(self):
+        s3, stubber = self.stubbed()
+        data = b"x" * 1_000_000
+        body = StreamingBody(io.BytesIO(data), len(data))
+        stubber.add_response("get_object", {"Body": body}, {"Bucket": BUCKET, "Key": NAME})
+        self.assertEqual(len(s3.get(NAME)), storage.MOST_BYTES + 1)
+
     def test_listing_every_page(self):
         s3, stubber = self.stubbed("some")
         asked = {"Bucket": BUCKET, "Prefix": "some/"}

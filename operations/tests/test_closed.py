@@ -74,6 +74,24 @@ class DataFolder:
 class NoteTests(DataFolder, BunnyTestCase):
     """The files in the data folder, which a restored database can't change."""
 
+    def test_a_note_that_cannot_be_read_still_means_unfinished(self):
+        # As a disk that filled, a person with an editor, or "echo" leave one.
+        for content, when in (
+            (b"", None),
+            (b"garbage\n", None),
+            (b"\xff\xfe\x00", None),
+            (b"2026-03-01T12:00:00\n", None),  # no time zone
+            (b"2026-03-01T12:00:00+00:00\n", WHEN),
+        ):
+            with self.subTest(content=content):
+                (self.data / "restore-unfinished").write_bytes(content)
+                self.assertIs(closed.restore_unfinished(), True)
+                self.assertEqual(closed.backup_time(), when)
+                with self.assertRaises(closed.Unfinished):
+                    closed.open_site()
+                self.assertEqual(closed.end_restore(), when)
+                self.assertIs(closed.restore_unfinished(), False)
+
     def test_closing_and_opening(self):
         self.assertIs(closed.is_closed(), False)
         closed.close()
@@ -88,12 +106,13 @@ class NoteTests(DataFolder, BunnyTestCase):
     def test_an_unfinished_restore_keeps_it_closed(self):
         closed.begin_restore(WHEN)
         self.assertIs(closed.is_closed(), True)
-        self.assertEqual(closed.restore_unfinished(), WHEN)
+        self.assertIs(closed.restore_unfinished(), True)
+        self.assertEqual(closed.backup_time(), WHEN)
         with self.assertRaises(closed.Unfinished):
             closed.open_site()
         self.assertIs(closed.is_closed(), True)
         self.assertEqual(closed.end_restore(), WHEN)
-        self.assertIsNone(closed.restore_unfinished())
+        self.assertIs(closed.restore_unfinished(), False)
         self.assertIs(closed.is_closed(), True)  # until someone opens it
         closed.open_site()
         self.assertIs(closed.is_closed(), False)

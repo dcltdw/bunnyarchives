@@ -8,13 +8,14 @@ import datetime
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 import uuid
-from io import StringIO
+from io import BytesIO, StringIO, TextIOWrapper
 from pathlib import Path
 from unittest import mock
 
@@ -34,6 +35,7 @@ from core.save import SYSTEM, Create, Delete, Purge, Restore, save
 from core.testing import BunnyTestCase
 from operations import backup, closed, removals, restore, storage
 from operations.copy import check_copy, copy_database
+from operations.management.commands import restore_backup
 from operations.models import Removal
 from operations.tests.test_backup import DATABASE, BackupTestCase, at
 from operations.tests.test_removals import (
@@ -335,7 +337,7 @@ class CommandTests(RepeatCase):
         with self.assertRaises(CommandError) as stopped:
             self.command("repeat_removals")
         self.assertEqual(stopped.exception.returncode, 3)
-        self.assertIsNone(closed.restore_unfinished())  # the database is restored
+        self.assertIs(closed.restore_unfinished(), False)  # the database is restored
         self.assert_cannot_be_opened()
         self.assertIn(ada.pk, root_holder_ids())
         # Once someone else has root, opening does it first.
@@ -375,7 +377,7 @@ class CommandTests(RepeatCase):
         said = self.command("repeat_removals")
         self.assertIn("1 removal", said)
         self.assertIn(str(role.pk), said)
-        self.assertIsNone(closed.restore_unfinished())
+        self.assertIs(closed.restore_unfinished(), False)
         self.assertIs(closed.is_closed(), True)
         self.command("open_site")
         self.assertIs(closed.is_closed(), False)
@@ -393,7 +395,7 @@ class CommandTests(RepeatCase):
                 with self.assertRaises(CommandError) as stopped:
                     self.command("repeat_removals")
                 self.assertNotEqual(stopped.exception.returncode, 3)
-                self.assertEqual(closed.restore_unfinished(), WHEN)
+                self.assertEqual(closed.backup_time(), WHEN)
                 self.assert_cannot_be_opened()
 
     def test_opening_reads_the_list_again(self):
@@ -418,7 +420,9 @@ class CommandTests(RepeatCase):
         said = self.command("repeat_removals", "--skip", entry, typed=f"skip {entry[:8]}")
         self.assertIn("banned", said)  # what is being skipped, said before asking
         row = Removal.objects.get()
-        self.assertEqual((str(row.id), row.what), (entry, "skipped"))
+        self.assertEqual(row.what, "skipped")
+        (name,) = row.names
+        self.assertIn(entry, name)
         self.assertIsNotNone(row.sent_at)
         found = removals.repeat_missing()
         self.assertEqual(len(found.refused), 1)  # the other one, which was not named
@@ -452,6 +456,250 @@ class CommandTests(RepeatCase):
         with self.assertRaises(CommandError):
             self.command("repeat_removals", "--skip", entry, typed=f"skip {entry[:8]}")
         self.assertFalse(Removal.objects.exists())
+
+
+class BadEntryTests(RepeatCase):
+    """Nothing can be deleted from the list, so no one entry may stop a restore for ever."""
+
+    def put(self, data, entry_id=None, month="2026/01"):
+        entry_id = entry_id or str(uuid.uuid4())
+        self.store.put(f"{month}/{entry_id}.json", data)
+        return entry_id
+
+    def entry(self, entry_id=None, **values):
+        entry_id = entry_id or str(uuid.uuid4())
+        entry = {
+            "version": 1,
+            "id": entry_id,
+            "what": "deleted",
+            "record_kind": "role",
+            "record_id": str(uuid.uuid4()),
+            "person_id": None,
+            "names": [],
+            "change_id": str(uuid.uuid4()),
+            "made_at": "2026-01-01T00:00:00+00:00",
+        }
+        entry.update(values)
+        return self.put(json.dumps(entry).encode(), entry_id)
+
+    def printed(self, *arguments, typed=None):
+        """As a terminal gets it: what can't be written out as UTF-8 fails here too."""
+        out = TextIOWrapper(BytesIO(), encoding="utf-8")
+        failed = None
+        with mock.patch("builtins.input", return_value=typed):
+            try:
+                call_command(*arguments, stdout=out)
+            except CommandError as error:
+                failed = error
+        out.flush()
+        return out.buffer.getvalue().decode(), failed
+
+    def assert_listed_and_can_be_skipped(self, entry_id):
+        self.restoring()
+        said, failed = self.printed("repeat_removals")
+        self.assertIsNotNone(failed)
+        self.assertIs(closed.restore_unfinished(), False)  # the restore finished
+        self.assertIn(entry_id, said)
+        self.assert_nothing_odd(said)
+        said, failed = self.printed(
+            "repeat_removals", "--skip", entry_id, typed=f"skip {entry_id[:8]}"
+        )
+        self.assertIsNone(failed)
+        self.assert_nothing_odd(said)
+        self.command("open_site")
+        self.assertIs(closed.is_closed(), False)
+
+    def assert_nothing_odd(self, said):
+        odd = sorted({repr(each) for each in said if not (each.isprintable() or each == "\n")})
+        self.assertEqual(odd, [])
+
+    def test_a_time_that_is_out_of_range(self):
+        self.assert_listed_and_can_be_skipped(self.entry(made_at="0001-01-01T00:00:00+14:00"))
+
+    def test_one_nested_too_deeply(self):
+        self.assert_listed_and_can_be_skipped(self.put(b"[" * 200_000))
+
+    def test_a_lone_surrogate(self):
+        self.assert_listed_and_can_be_skipped(self.entry(what="\ud800"))
+
+    def test_characters_that_would_disguise_what_is_shown(self):
+        for values in (
+            {"what": "deleted\x1b[2K\r\x1b[1Aall fine"},
+            {"record_kind": "role\u202eeton"},
+            {"what": "purged", "names": ["name\r\nentry 1: nothing to see"]},
+            {"what": "deleted (nothing to worry about)"},
+        ):
+            with self.subTest(values=values):
+                self.assert_listed_and_can_be_skipped(self.entry(**values))
+
+    def test_one_far_larger_than_any_entry_is_not_read_whole(self):
+        entry_id = str(uuid.uuid4())
+        self.put(b" " * 5_000_000, entry_id)
+        self.assertLessEqual(
+            len(self.store.get(f"2026/01/{entry_id}.json")), storage.MOST_BYTES + 1
+        )
+        (said,) = removals.repeat_missing().refused
+        self.assertIn("larger", said)
+        self.assert_listed_and_can_be_skipped(entry_id)
+
+    def test_any_failure_in_reading_one_entry_is_that_entrys_alone(self):
+        role = a_role()
+        self.since_the_backup(lambda: save(Delete(role), by=SYSTEM))
+        bad = self.entry()
+        real = storage.FolderStorage.get
+
+        def get(store, name):
+            if bad in name:
+                raise RuntimeError("made up\x1b")
+            return real(store, name)
+
+        with mock.patch.object(storage.FolderStorage, "get", get):
+            found = removals.repeat_missing()
+        self.assertEqual(found.done, 1)
+        (said,) = found.refused
+        self.assertIn(bad, said)
+        self.assert_nothing_odd(said)
+
+
+class SameIdTests(RepeatCase):
+    """Whoever holds the server can add to the list, so one entry mustn't stand in for
+    another by taking its id.
+    """
+
+    def a_forged_one(self, real_id, month="2025-01"):
+        """Under another month's name, about something that was never there."""
+        row = Removal(
+            id=uuid.UUID(real_id),
+            what="deleted",
+            record_kind="role",
+            record_id=uuid.uuid4(),
+            change_id=uuid.uuid4(),
+            made_at=datetime.datetime.fromisoformat(f"{month}-01T00:00:00+00:00"),
+            names=[],
+        )
+        name = removals.entry_name(row)
+        self.store.put(name, removals.entry_data(row))
+        return name
+
+    def a_tag_taken_away(self):
+        grant = granted(a_person(), tag="Committer")
+        (real,) = self.since_the_backup(
+            lambda: take_away(Grant.objects.get(pk=grant.pk), by=SYSTEM)
+        )
+        return grant, real["id"]
+
+    def held(self, grant):
+        return Grant.all_objects.get(pk=grant.pk).removed_at is None
+
+    def skip(self, name, entry_id):
+        return self.command("repeat_removals", "--skip", name, typed=f"skip {entry_id[:8]}")
+
+    def assert_cannot_be_opened(self):
+        with self.assertRaises(CommandError):
+            self.command("open_site")
+        self.assertIs(closed.is_closed(), True)
+
+    def test_a_forged_entry_cannot_stand_in_for_a_real_one(self):
+        grant, real_id = self.a_tag_taken_away()
+        forged = self.a_forged_one(real_id)
+        self.restoring()
+        with self.assertRaises(CommandError):
+            self.command("repeat_removals")
+        # Neither is done, so the site can't be opened with the tag back unseen.
+        self.assert_cannot_be_opened()
+        found = removals.repeat_missing()
+        self.assertEqual((found.done, found.absent, len(found.refused)), (0, 0, 2))
+        self.assertIn(forged, " ".join(found.refused))  # each by its name, to tell them apart
+        self.assertIn("shares its id", found.refused[0])
+        with self.assertRaises(CommandError):
+            self.skip(real_id, real_id)  # the id alone doesn't say which
+        self.skip(forged, real_id)
+        said = self.command("open_site")  # which does the real one, now it is alone
+        self.assertIn("Repeated 1 removal", said)
+        self.assertFalse(self.held(grant))
+        self.assertIs(closed.is_closed(), False)
+
+    def test_one_that_takes_the_id_of_a_removal_the_backup_has_is_refused(self):
+        role = a_role()
+        save(Delete(role), by=SYSTEM)
+        removals.send_waiting()
+        row = Removal.objects.get()
+        forged = self.a_forged_one(str(row.id))
+        self.restoring()
+        with self.assertRaises(CommandError):
+            self.command("repeat_removals")
+        (said,) = removals.repeat_missing().refused
+        self.assertIn(forged, said)
+        self.assertEqual(Removal.objects.get().what, "deleted")  # untouched
+        self.skip(forged, str(row.id))
+        self.command("open_site")
+        self.assertIs(closed.is_closed(), False)
+
+    def test_skipping_the_real_one_leaves_the_other_to_be_done(self):
+        grant, real_id = self.a_tag_taken_away()
+        self.a_forged_one(real_id)
+        (real_name,) = [name for name in self.store.names() if not name.startswith("2025/")]
+        self.restoring()
+        with self.assertRaises(CommandError):
+            self.command("repeat_removals")
+        self.skip(real_name, real_id)
+        self.command("open_site")
+        self.assertTrue(self.held(grant))  # as was chosen
+        self.assertEqual(removals.repeat_missing().refused, ())
+
+
+class MissingFromTheListTests(RepeatCase):
+    def test_some_of_what_was_sent_being_gone_is_said(self):
+        for name in ("Made Up One", "Made Up Two"):
+            save(Delete(a_role(name)), by=SYSTEM)
+        removals.send_waiting()
+        sorted(self.folder.glob("**/20*/*/*.json"))[0].unlink()
+        self.assertEqual(removals.repeat_missing().lost, 1)
+        self.restoring()
+        said = self.command("repeat_removals")
+        self.assertIn("1 removal that this database says is on the list isn't there", said)
+
+
+class GarbageNoteTests(RepeatCase):
+    def test_the_commands_that_clear_it_work_with_a_note_that_cannot_be_read(self):
+        closed.close()
+        (self.folder / "data" / "restore-unfinished").write_bytes(b"garbage\n")
+        with self.assertRaisesMessage(CommandError, "isn't finished"):
+            self.command("open_site")
+        said = self.command("repeat_removals")
+        self.assertIn("as it was when that backup was made", said)
+        self.assertIs(closed.restore_unfinished(), False)
+        self.command("open_site")
+        self.assertIs(closed.is_closed(), False)
+
+
+class WhoIsTests(BunnyTestCase):
+    def who(self, person_id):
+        said = StringIO()
+        call_command("who_is", str(person_id), stdout=said)
+        return said.getvalue()
+
+    def test_it_says_who_an_id_is_deleted_or_not(self):
+        person = make_person("gone@example.org", name="Made Up Gone")
+        self.assertIn("Made Up Gone", self.who(person.pk))
+        self.assertNotIn("deleted", self.who(person.pk))
+        save(Delete(person), by=SYSTEM)
+        said = self.who(person.pk)
+        for expected in ("Made Up Gone", "gone@example.org", "deleted"):
+            self.assertIn(expected, said)
+
+    def test_what_has_been_purged_is_said_to_be_gone(self):
+        person = make_person("purged@example.org", name="Made Up Purged")
+        save(Purge(person, ("name", "email")), by=SYSTEM)
+        said = self.who(person.pk)
+        self.assertIn("removed", said)
+        self.assertNotIn("Made Up Purged", said)
+
+    def test_a_role_and_an_id_that_is_nobody(self):
+        self.assertIn("a Role", self.who(a_role("Made Up Writers").pk))
+        self.assertIn("Nothing here has that id", self.who(uuid.uuid4()))
+        with self.assertRaises(CommandError):
+            self.who("not-an-id")
 
 
 class StillToSendTests(RepeatCase):
@@ -511,6 +759,23 @@ class PutInPlaceTests(SimpleTestCase):
         self.assert_done()
         self.assertEqual(self.database.stat().st_mode & 0o777, 0o600)
 
+    def test_with_a_wal_the_kept_one_is_a_copy_of_its_own(self):
+        # Cut off before the new one takes its place, the old file is in use without its
+        # -wal: the one kept beside the -wal must be another file, which nothing then changes.
+        self.a_database()
+
+        def cut(*args, **kwargs):
+            raise KeyboardInterrupt
+
+        with mock.patch.object(os, "replace", cut), self.assertRaises(KeyboardInterrupt):
+            restore.put_in_place(self.new(), self.database, self.before)
+        (kept,) = self.before.iterdir()
+        self.assertEqual((kept / DATABASE).read_bytes(), b"the old database")
+        self.assertEqual((kept / f"{DATABASE}-wal").read_bytes(), b"its latest changes")
+        self.assertFalse(os.path.samefile(kept / DATABASE, self.database))
+        restore.put_in_place(self.new(), self.database, self.before)
+        self.assertEqual((kept / f"{DATABASE}-wal").read_bytes(), b"its latest changes")
+
     def test_each_restore_keeps_its_own(self):
         self.a_database()
         restore.put_in_place(self.new(), self.database, self.before)
@@ -551,10 +816,17 @@ class PutInPlaceTests(SimpleTestCase):
 class FindTests(BackupTestCase):
     """Which backup is put back, with the real restic."""
 
-    def find(self):
+    def setUp(self):
+        super().setUp()
+        # No waiting between tries.
+        self.enterContext(mock.patch.object(restore, "RETRY_PAUSE_SECONDS", 0, create=True))
+
+    def find(self, go_older=None):
         work = self.folder / "work"
         shutil.rmtree(work, ignore_errors=True)
         work.mkdir()
+        if go_older:
+            return restore.find_backup(work, go_older)
         return restore.find_backup(work)
 
     def a_damaged_backup(self, day):
@@ -604,15 +876,92 @@ class FindTests(BackupTestCase):
         self.assertEqual(found.snapshot.made_at, at(2))
         self.assertIn("2026-03-03 12:00 UTC is damaged", found.skipped[0])
 
-    def test_a_day_that_cannot_be_read_is_passed_over_and_said(self):
+    def failing(self, command, day="", times=None, said="dial tcp: i/o timeout"):
+        """restic failing at one of its commands, for one day if given, `times` times."""
+        real, failed = backup._run, []
+
+        def run(repository, *arguments, **kwargs):
+            if arguments[0] == command and day in repository:
+                if times is None or len(failed) < times:
+                    failed.append(repository)
+                    return subprocess.CompletedProcess([], 1, "", said)
+            return real(repository, *arguments, **kwargs)
+
+        self.enterContext(mock.patch.object(backup, "_run", run))
+        return failed
+
+    def two_days(self):
         backup.back_up(at(2))
         backup.back_up(at(3))
+
+    def asked(self, answer):
+        questions = []
+
+        def go_older(question):
+            questions.append(question)
+            return answer
+
+        return questions, go_older
+
+    def test_one_failed_fetch_is_tried_again(self):
+        self.two_days()
+        self.failing("restore", times=1)
+        questions, go_older = self.asked(True)
+        found = self.find(go_older)
+        self.assertEqual((found.snapshot.made_at, found.skipped, questions), (at(3), (), []))
+
+    def test_one_that_cannot_be_fetched_is_not_passed_over_unasked(self):
+        self.two_days()
+        self.failing("restore", "2026-03-03")
+        with self.assertRaisesMessage(restore.Unreadable, "Try again later"):
+            self.find()
+        questions, go_older = self.asked(True)
+        found = self.find(go_older)
+        self.assertEqual(found.snapshot.made_at, at(2))
+        (question,) = questions
+        self.assertIn("2026-03-03 12:00 UTC", question)
+        self.assertIn("lost", question)
+        self.assertIn("2026-03-03 12:00 UTC", found.skipped[0])
+
+    def test_a_day_that_cannot_be_read_is_not_passed_over_unasked(self):
+        self.two_days()
         config = self.storage / "2026-03-03" / "config"
         config.chmod(0o600)
         config.write_bytes(b"not restic's")
-        found = self.find()
+        with self.assertRaisesMessage(restore.Unreadable, "2026-03-03"):
+            self.find()
+        questions, go_older = self.asked(True)
+        found = self.find(go_older)
         self.assertEqual(found.snapshot.made_at, at(2))
-        self.assertIn("2026-03-03", found.skipped[0])
+        (question,) = questions
+        self.assertIn("2026-03-03", question)
+        self.assertIn("lost", question)
+
+    def test_storage_that_does_not_answer_at_first_is_tried_again(self):
+        self.two_days()
+        self.failing("cat", "reach-check", times=1)
+        self.assertEqual(self.find().snapshot.made_at, at(3))
+        self.failing("cat", "reach-check")
+        with self.assertRaisesMessage(restore.Unreadable, "Try again later"):
+            self.find()
+
+    def test_a_full_disk_is_said_and_nothing_older_is_offered(self):
+        self.two_days()
+        questions, go_older = self.asked(True)
+        usage = shutil.disk_usage(self.folder)
+        with mock.patch("shutil.disk_usage", return_value=usage._replace(free=1000)):
+            with self.assertRaisesMessage(restore.NoRoom, "disk"):
+                self.find(go_older)
+        self.failing("restore", said="write /x: no space left on device")
+        with self.assertRaisesMessage(restore.NoRoom, "disk"):
+            self.find(go_older)
+        self.assertEqual(questions, [])
+
+    def test_the_older_one_is_gone_on_to_only_when_the_word_is_typed(self):
+        command = restore_backup.Command(stdout=StringIO())
+        for typed, goes in (("older", True), ("restore", False), ("", False), ("yes", False)):
+            with self.subTest(typed=typed), mock.patch("builtins.input", return_value=typed):
+                self.assertIs(command._go_older("Made up."), goes)
 
     def test_a_practice_server_reads_the_backups_and_writes_nothing(self):
         backup.back_up(at(2))
@@ -642,7 +991,7 @@ class FindTests(BackupTestCase):
         with self.assertRaisesMessage(restore.NoBackup, "2026-03-03"):
             self.find()
 
-    def test_one_made_by_a_newer_version_asks_for_an_update(self):
+    def test_one_made_by_a_newer_version_is_said_to_be(self):
         backup.back_up(at(1))
         self.sql(
             "INSERT INTO django_migrations (app, name, applied) "
@@ -650,7 +999,7 @@ class FindTests(BackupTestCase):
         )
         self.addCleanup(self.sql, "DELETE FROM django_migrations WHERE name = '9999_made_up'")
         backup.back_up(at(2))
-        with self.assertRaisesMessage(restore.NeedsUpdate, "sudo bunny update"):
+        with self.assertRaisesMessage(restore.NeedsUpdate, "made by a newer version"):
             self.find()
 
     def test_what_cannot_be_opened_is_described_as_that(self):
@@ -682,22 +1031,24 @@ class WholeRestoreTests(SimpleTestCase):
         (self.folder / "list").mkdir()
         self.database = self.data / DATABASE
 
+    def environment(self):
+        # Given straight to a process, and never to an assertion, so that no failure shows it.
+        return {
+            **{
+                name: value
+                for name, value in os.environ.items()
+                if not name.startswith(("AWS_", "BOTO_", "BUNNY_")) or name == "BUNNY_KEYS_FILE"
+            },
+            "BUNNY_DATA_DIR": str(self.data),
+            "BUNNY_BACKUPS": str(self.storage),
+            "BUNNY_REMOVALS": f"folder:{self.folder / 'list'}",
+        }
+
     def manage(self, *arguments, expect=0, typed=""):
-        # Built here and given straight to the process, so that no failure can show it.
         done = subprocess.run(
             [sys.executable, "manage.py", *arguments],
             cwd=settings.BASE_DIR,
-            env={
-                **{
-                    name: value
-                    for name, value in os.environ.items()
-                    if not name.startswith(("AWS_", "BOTO_", "BUNNY_"))
-                    or name == "BUNNY_KEYS_FILE"
-                },
-                "BUNNY_DATA_DIR": str(self.data),
-                "BUNNY_BACKUPS": str(self.storage),
-                "BUNNY_REMOVALS": f"folder:{self.folder / 'list'}",
-            },
+            env=self.environment(),
             input=typed,
             capture_output=True,
             text=True,
@@ -738,6 +1089,55 @@ class WholeRestoreTests(SimpleTestCase):
                 env=os.environ.copy() | {"TZ": "UTC"},
                 timeout=300,
             )
+
+    def a_site_with_a_backup(self):
+        self.manage("migrate", "-v", "0")
+        self.python("from first_run.testing import set_up_site; set_up_site()")
+        self.manage("backup")
+
+    def test_a_dropped_connection_at_the_question_leaves_the_site_open(self):
+        self.a_site_with_a_backup()
+        for signum in (signal.SIGHUP, signal.SIGTERM):
+            with self.subTest(signum=signum):
+                running = subprocess.Popen(
+                    [sys.executable, "-u", "manage.py", "restore_backup", "--replace"],
+                    cwd=settings.BASE_DIR,
+                    env=self.environment(),
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                )
+                self.addCleanup(running.kill)
+                said = b""
+                while b'Type "restore"' not in said:
+                    more = os.read(running.stdout.fileno(), 4096)
+                    self.assertTrue(more, said)
+                    said += more
+                self.assertTrue((self.data / "closed").exists())
+                running.send_signal(signum)
+                said += running.communicate(timeout=60)[0]
+                self.assertNotEqual(running.returncode, 0)
+                self.assertFalse((self.data / "closed").exists(), said)
+                self.assertFalse((self.data / "restoring").exists(), said)
+
+    def test_what_a_newer_backup_needs_is_said_as_it_can_be_done(self):
+        self.manage("migrate", "-v", "0")
+        self.python("from first_run.testing import set_up_site; set_up_site()")
+        newer = (
+            "from django.db import connection\n"
+            "with connection.cursor() as cursor:\n"
+            '    cursor.execute("INSERT INTO django_migrations (app, name, applied) '
+            "VALUES ('core', '9999_made_up', '2026-03-01')\")\n"
+        )
+        self.python(newer)
+        self.manage("backup")
+        said = self.manage("restore_backup", "--replace", expect=1)
+        self.assertIn("sudo bunny update", said)
+        # Once a restore has been cut off, bunny won't update this server.
+        (self.data / "restore-unfinished").write_text("garbage")
+        said = self.manage("restore_backup", expect=1)
+        self.assertIn("build a new server", said)
+        self.assertNotIn("sudo bunny update", said)
 
     def test_an_existing_database_is_never_overwritten(self):
         self.manage("migrate", "-v", "0")

@@ -35,7 +35,8 @@
 #   /var/lib/bunnyarchives                 the data: the only folder the site can write in
 #   /var/lib/bunnyarchives/backup          the copy that was last backed up (operations/backup.py)
 #   /var/lib/bunnyarchives/before-restore  the databases that restores have replaced
-#   /var/lib/bunnyarchives-update          the log of the last update, root's only
+#   /var/lib/bunnyarchives-update          the log of the last update, root's only, and
+#     removed-again.txt, what restores have removed again
 #   /etc/bunnyarchives/site.env            the settings. No secrets.
 set -euo pipefail
 # So that a failure inside $(...) is one too. An old Mac's bash has no such option.
@@ -65,6 +66,7 @@ ROOM_BYTES=$((1024 * 1024 * 1024))
 RESERVE_BYTES=$((256 * 1024 * 1024))
 REFUSED='' # set when an update turns something down
 RESTORED='' # set once a restore has nothing left to do but start the site
+WAS_DATABASE='' # which file the database was when a restore began
 SICK=''    # set when what was recovered doesn't answer
 
 # ------------------------------------------------------------------- saying
@@ -973,18 +975,45 @@ keep_only_what_is_needed() { # the old commit, the new one, the copy just made
 
 # ------------------------------------------------------------------- restoring
 
+# Which file the database is: a restore puts another in its place.
+# shellcheck disable=SC2012 # only the number before the name is read
+database_file() { ls -di "$(database)" 2>/dev/null | awk '{ print $1 }' || true; }
+
+# Runs command $2 of the version in folder $1, which removes things again, and shows what it
+# printed. It is kept too, in a file for root alone, so that a dropped connection doesn't lose
+# it.
+keep_what_was_removed() {
+    local file=$STATE/removed-again.txt from status=0
+    install -d -m 700 "$STATE"
+    (umask 077 && : >>"$file")
+    echo "== $(date -u '+%Y-%m-%d %H:%M UTC'), $2" >>"$file"
+    from=$(wc -c <"$file")
+    manage_in "$1" "$2" >>"$file" 2>&1 || status=$?
+    tail -c +"$((from + 1))" "$file" 2>/dev/null || true
+    [[ $'\n'$(tail -c +"$((from + 1))" "$file" 2>/dev/null) != *$'\nRepeated '* ]] ||
+        say "This is also kept in $file"
+    return "$status"
+}
+
 # However a restore ends. Before the database is replaced, the site is as it was and is
-# started again. After that, the restore's note keeps it stopped.
+# started again. After that, the restore's note keeps it stopped, until there is nothing left
+# to repeat.
 restore_ended() {
     local status=$?
     trap '' HUP INT TERM PIPE
     set +e
+    # It may have come in the middle of a step whose output went to a file.
+    exec 1>&6 2>&7
     rm -f -- "$RUN/restoring"
     [[ -z $RESTORED ]] || return
     if [[ -e $(restore_note) ]]; then
         say "The restore isn't finished, and the site is kept stopped. Run: sudo bunny restore"
     else
-        say "Nothing was replaced. Starting the site again."
+        if [[ $(database_file) == "$WAS_DATABASE" ]]; then
+            say "Nothing was replaced. Starting the site again."
+        else
+            say "The backup is in place and what was removed is removed again, though the restore didn't end as it should. Starting the site, closed to all but root mode. Check it, then: sudo bunny open"
+        fi
         { start_site && wait_for_site; } || say "The site doesn't answer. Run: sudo bunny status"
         open_web_server '' || say "$NO_WEB_SERVER"
     fi
@@ -1022,6 +1051,8 @@ cmd_restore() {
     systemctl start bunnyarchives-keys.service || die "The keys couldn't be fetched, so nothing was done."
 
     RESTORED=''
+    WAS_DATABASE=$(database_file)
+    exec 6>&1 7>&2
     trap 'exit 129' HUP
     trap 'exit 130' INT
     trap 'exit 143' TERM
@@ -1037,7 +1068,7 @@ cmd_restore() {
     manage_in "$release" migrate --no-input >"$STATE/restore.log" 2>&1 ||
         die "The database couldn't be changed: see sudo tail $STATE/restore.log"
     say "Repeating what was removed since the backup."
-    manage_in "$release" repeat_removals || status=$?
+    keep_what_was_removed "$release" repeat_removals || status=$?
     # 3: some couldn't be repeated. The site stays closed until they have been.
     ((status == 0 || status == 3)) || die "What was removed hasn't all been repeated: see above."
     [[ ! -e $(restore_note) && -e $(closed_note) ]] ||
@@ -1063,16 +1094,17 @@ cmd_open() {
     take_data_lock -s 0 || die "$(busy_with) is running, so nothing was done."
     [[ ! -e $(marker) ]] || die "An update was cut off. Run: sudo bunny recover"
     [[ ! -e $(restore_note) ]] || die "$RESTORE_UNFINISHED"
-    local release
-    release=$(release_dir "$(current_commit)")
-    cd "$release"
-    # In place of this shell, which keeps the lock for as long as the command runs.
-    be_bunny "$(release_python "$release")" manage.py open_site
+    # Not said to be open while nobody could reach it.
+    { wait_for_site && web_server_answers; } ||
+        die "The site doesn't answer, so nothing was changed. Run: sudo bunny recover, then sudo bunny open"
+    keep_what_was_removed "$(release_dir "$(current_commit)")" open_site
 }
 
 # ------------------------------------------------------------------- the other commands
 
 cmd_manage() {
+    [[ ${1:-} != restore_backup ]] ||
+        die "Use: sudo bunny restore, which stops the site first. Nothing was done."
     recover_if_cut_off
     check_settings
     take_data_lock -s 0 ||

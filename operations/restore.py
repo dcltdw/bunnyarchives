@@ -8,9 +8,12 @@ Only the database is put back. The settings and the Caddyfile in a backup are th
 made it: a practice server that took them would think it was the real one.
 """
 
+import errno
 import os
 import shutil
 import tempfile
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,6 +28,10 @@ from operations.copy import BadCopy, check_copy
 # How hard it looks: this many of one day's backups, and this many days that have something.
 TRIES_A_DAY = 6
 DAYS_TRIED = 5
+# Asked this often, with a pause between, before a backup is said to be out of reach.
+TRIES_TO_READ = 3
+RETRY_PAUSE_SECONDS = 10
+SPARE_BYTES = 256 * 1024 * 1024  # free disk wanted beyond the size of what is fetched
 
 
 class NoBackup(Exception):
@@ -33,6 +40,16 @@ class NoBackup(Exception):
 
 class NeedsUpdate(Exception):
     """The backup was made by a newer version of the program than this."""
+
+
+class Unreadable(Exception):
+    """A newer backup is, or may be, there and couldn't be had, and nobody has said to go
+    on to an older one.
+    """
+
+
+class NoRoom(Exception):
+    """The disk is too full to fetch a backup."""
 
 
 @dataclass(frozen=True)
@@ -77,45 +94,70 @@ def describe(path: Path) -> Contents:
     return Contents(accounts, changed)
 
 
-def find_backup(work: Path) -> Found:
+def find_backup(work: Path, go_older: Callable[[str], bool] = lambda question: False) -> Found:
     """Fetch the newest backup that is whole into a folder under `work`, which must be empty.
 
-    One that can't be fetched or opened, and a day whose set can't be read, is passed over and
-    said. Raises NoBackup, NeedsUpdate, or backup.BackupFailed if the storage can't be read.
+    A backup that is fetched and found damaged is passed over, and said. One that can't be
+    fetched, and a day that can't be listed, is tried again, and then passed over only if
+    `go_older`, told what would be lost, says so: it may only be out of reach just now.
+
+    Raises NoBackup, NeedsUpdate, Unreadable or NoRoom.
     """
-    backup.check_reading()
+    try:
+        _tried(backup.check_reading)
+    except backup.BackupFailed as failed:
+        raise Unreadable(
+            f"The storage couldn't be read, after {TRIES_TO_READ} tries. {failed} Try again later."
+        ) from None
     skipped, days = [], 0
     for day in backup.recent_days():
         try:
-            copies = backup.copies_of(day)
+            copies = _tried(lambda day=day: backup.copies_of(day))
         except backup.BackupFailed as failed:
-            skipped.append(f"{day}: what is stored for that day couldn't be read. {failed}")
-            copies = []
-        else:
-            if not copies:
-                continue
+            what = f"What is stored for {day} couldn't be read, after {TRIES_TO_READ} tries."
+            _pass_over(
+                go_older,
+                f"{what} {failed}",
+                f"If an older backup is used, everything saved on {day} is lost, and "
+                "everything else saved since that older one.",
+            )
+            skipped.append(f"{what} {failed}")
+            continue
+        if not copies:
+            continue
         days += 1
+        agreed = False  # to leaving behind a backup of this day that can't be fetched
         for number, snapshot in enumerate(copies[:TRIES_A_DAY]):
             into = work / f"{day}-{number}"
             made = f"{snapshot.made_at:%Y-%m-%d %H:%M} UTC"
+            _check_room(work, snapshot.size)
             try:
-                backup.fetch(snapshot, into)
+                _tried(lambda snapshot=snapshot, into=into: _fetch(snapshot, into))
                 for name in backup.BACKED_UP:
                     check_copy(into / name)
                 (database,) = backup.BACKED_UP
                 unknown = _unknown_changes(into / database)
-            except backup.BackupFailed as failed:
-                skipped.append(f"The backup of {made} couldn't be fetched. {failed}")
+            except (backup.BackupFailed, OSError) as failed:
+                _check_for_full_disk(failed)
+                why = failed.strerror if isinstance(failed, OSError) else failed
+                what = f"The backup of {made} couldn't be fetched, after {TRIES_TO_READ} tries."
+                if not agreed:
+                    _pass_over(
+                        go_older,
+                        f"{what} {why}",
+                        f"If an older one is used, everything saved between it and {made} is "
+                        "lost, and everything saved since.",
+                    )
+                    agreed = True
+                skipped.append(f"{what} {why}")
             except (BadCopy, Database.Error):
+                _check_room(work, 0)  # a full disk mustn't pass for a damaged backup
                 skipped.append(f"The backup of {made} is damaged, or was made with another key.")
-            except OSError as failed:
-                skipped.append(f"The backup of {made} couldn't be read here ({failed.strerror}).")
             else:
                 if unknown:
                     raise NeedsUpdate(
                         f"The backup of {made} has database changes that this version doesn't "
-                        f"know ({', '.join(unknown)}), so it was made by a newer version. "
-                        "Install that one first: sudo bunny update <its commit id>."
+                        f"know ({', '.join(unknown)}), so it was made by a newer version."
                     )
                 return Found(snapshot, into, describe(into / database), tuple(skipped))
             shutil.rmtree(into, ignore_errors=True)
@@ -127,6 +169,46 @@ def find_backup(work: Path) -> Found:
         "Not one backup could be used. If every one of them is damaged, the keys on this "
         "server are most likely not the ones they were made with. " + " ".join(skipped)
     )
+
+
+def _tried(do):
+    """Do it, and again if it fails: a passing trouble mustn't cost anything."""
+    for turn in range(1, TRIES_TO_READ + 1):
+        try:
+            return do()
+        except (backup.BackupFailed, OSError) as failed:
+            _check_for_full_disk(failed)
+            if turn == TRIES_TO_READ:
+                raise
+            time.sleep(RETRY_PAUSE_SECONDS)
+
+
+def _fetch(snapshot, into):
+    shutil.rmtree(into, ignore_errors=True)  # what a try before this one left
+    backup.fetch(snapshot, into)
+
+
+def _pass_over(go_older, what, lost):
+    if not go_older(f"{what} {lost}"):
+        raise Unreadable(f"{what} Stopped, so that no more is lost than need be. Try again later.")
+
+
+ROOM = 'Make room (see "If the disk is full" in docs/running/server.md), then restore again.'
+
+
+def _check_room(folder, size):
+    needed = (size or 0) + SPARE_BYTES
+    free = shutil.disk_usage(folder).free
+    if free < needed:
+        raise NoRoom(
+            f"The disk has too little room: {free >> 20} MB is free, and about {needed >> 20} "
+            f"MB is wanted to fetch a backup. {ROOM}"
+        )
+
+
+def _check_for_full_disk(failed):
+    if getattr(failed, "errno", None) == errno.ENOSPC or "no space left" in str(failed).lower():
+        raise NoRoom(f"The disk has too little room to fetch a backup. {ROOM}")
 
 
 def _unknown_changes(path) -> list[str]:
@@ -171,13 +253,18 @@ def put_in_place(new: Path, database: Path, aside: Path) -> None:
     if database.exists():
         aside.mkdir(mode=0o700, parents=True, exist_ok=True)
         kept = Path(tempfile.mkdtemp(prefix=f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-", dir=aside))
-        # A second name for it, so that it stays where it is until the new one takes its place.
-        os.link(database, kept / database.name)
         # These hold changes not yet in the file itself, and go with it.
-        for suffix in ("-wal", "-journal"):
-            beside = Path(f"{database}{suffix}")
-            if beside.exists():
-                os.replace(beside, kept / beside.name)
+        beside = [Path(f"{database}{suffix}") for suffix in ("-wal", "-journal")]
+        if beside := [path for path in beside if path.exists()]:
+            # Copies, not second names: once these are gone from beside the old file, and
+            # until the new one takes its place, whatever opens it must not touch what is kept.
+            for path in (database, *beside):
+                shutil.copyfile(path, kept / path.name)
+                os.chmod(kept / path.name, 0o600)
+                _sync(kept / path.name)
+        else:
+            # A second name for it, so that it stays where it is until the new one does.
+            os.link(database, kept / database.name)
         for folder in (kept, aside, aside.parent):
             _sync(folder)
     # SQLite would take what is beside the old one for part of the new one.

@@ -88,6 +88,7 @@ class Snapshot:
     day: date  # whose set it is in
     id: str
     made_at: datetime
+    size: int | None = None  # of what is in it, if restic says
 
 
 def practice_server() -> bool:
@@ -400,7 +401,15 @@ def _day_set(stored, day, give_up=None) -> tuple:
 def _newest_of(stored, day, give_up=None) -> list:
     """One day's backups, the newest first."""
     _, listed = _day_set(stored, day, give_up)
-    found = [Snapshot(day, each["id"], _when(each["time"])) for each in listed]
+    found = [
+        Snapshot(
+            day,
+            each["id"],
+            _when(each["time"]),
+            (each.get("summary") or {}).get("total_bytes_processed"),
+        )
+        for each in listed
+    ]
     return sorted(found, key=lambda snapshot: snapshot.made_at, reverse=True)
 
 

@@ -64,7 +64,13 @@ WHOSE = {
 
 # What the row of an entry says when a person has had a restore leave it undone.
 SKIPPED = "skipped"
-_NAME = re.compile(r"\d{4}/\d{2}/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json")
+_NAME = re.compile(
+    r"[0-9]{4}/[0-9]{2}/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json"
+)
+# What the program writes as what, a kind of record, or the name of a part or a tag. Nothing
+# else is taken from an entry, so nothing from one can disguise what is printed.
+_WORD = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+_SHARES = "shares its id with another entry on the list, so neither is done until one is skipped"
 
 _kinds = {}  # what -> (find, repeat)
 # .ids: rows this thread has written and not yet tried to send. .repeating: see _unnoted.
@@ -138,7 +144,11 @@ def destination(*, reading=False) -> str | None:
 
 
 def entry_name(row: Removal) -> str:
-    return f"{row.made_at.astimezone(UTC):%Y/%m}/{row.id}.json"
+    return _name(row.made_at, row.id)
+
+
+def _name(made_at, row_id) -> str:
+    return f"{made_at.astimezone(UTC):%Y/%m}/{row_id}.json"
 
 
 def entry_data(row: Removal) -> bytes:
@@ -255,6 +265,7 @@ class Repeated:
     absent: int  # those about something newer than the backup, so not there to remove
     refused: tuple[str, ...]  # those that couldn't be: each says which and why
     repeated: tuple[str, ...] = ()  # what `done` were
+    lost: int = 0  # rows that say their entry was stored, when the list hasn't got it
 
 
 @dataclass(frozen=True)
@@ -262,13 +273,20 @@ class Entry:
     """One entry that is on the list and has no row here."""
 
     id: uuid.UUID
+    name: str  # what it is stored under, which is its alone
     row: Removal | None  # None if it can't be read
-    problem: str = ""
+    problem: str = ""  # why it can't be done, if it can't
+    shared: bool = False  # another entry has its id
+
+    @property
+    def handle(self) -> str:
+        """What to call it by: its id, or its name if the id doesn't say which."""
+        return _printable(self.name) if self.shared else str(self.id)
 
     def described(self) -> str:
         """By ids, tags and Roles only, as this is printed into logs."""
         if not (row := self.row):
-            return f"entry {self.id}: it {self.problem}"
+            return _printable(f"entry {self.handle}: it {self.problem}")
         what = f"{row.what} ({row.record_kind} {row.record_id})"
         if row.names:
             what += f": {', '.join(row.names)}"
@@ -276,7 +294,14 @@ class Entry:
             what += f", the Role {role!r}"
         if row.person_id and row.record_kind != "person":  # else it is said already
             what += f", of the person {row.person_id}"
-        return f"entry {self.id}: {what}"
+        if self.problem:
+            what += f". It {self.problem}"
+        return _printable(f"entry {self.handle}: {what}")
+
+
+def _printable(text: str) -> str:
+    """With nothing that could move the cursor, turn the text round, or fail to be written."""
+    return "".join(each if each.isprintable() else "?" for each in text)
 
 
 def _role_of(row) -> str:
@@ -300,8 +325,9 @@ def repeat_missing() -> Repeated:
     written to storage, so it works on a practice server too.
     """
     done, absent, refused, repeated = 0, 0, [], []
-    for entry in _missing():
-        if entry.row is None:
+    entries, lost = _missing()
+    for entry in entries:
+        if entry.problem:
             refused.append(entry.described())
             continue
         said = entry.described()
@@ -310,7 +336,7 @@ def repeat_missing() -> Repeated:
                 there = repeat(entry.row)
                 _keep(entry.row)
         except (UnknownKind, Refusal) as why:
-            refused.append(f"{said}. {why}")
+            refused.append(_printable(f"{said}. {why}"))
         except OperationalError:
             raise  # the database itself, and not this entry
         except Exception as error:
@@ -322,28 +348,33 @@ def repeat_missing() -> Repeated:
                 repeated.append(said)
             else:
                 absent += 1
-    return Repeated(done, absent, tuple(refused), tuple(repeated))
+    return Repeated(done, absent, tuple(refused), tuple(repeated), lost)
 
 
-def unrepeated(entry_id: uuid.UUID) -> Entry | None:
-    """The entry with this id, if it is on the list and has no row here."""
-    return next((entry for entry in _missing() if entry.id == entry_id), None)
+def unrepeated(handle: str) -> Entry | None:
+    """The entry called this, if it is on the list and has no row here."""
+    return next((entry for entry in _missing()[0] if entry.handle == handle), None)
 
 
 def skip(entry: Entry) -> None:
     """Never repeat this entry. It stays on the list, which nothing is deleted from: its row
-    here says that it was skipped, and a restore goes by the row.
+    here says that it was skipped, and by what name, and a restore goes by the row.
     """
     nothing = uuid.UUID(int=0)
-    row = entry.row or Removal(
-        id=entry.id,
-        record_kind="",
-        record_id=nothing,
-        change_id=nothing,
-        made_at=timezone.now(),
+    read = entry.row
+    _keep(
+        Removal(
+            # Of the name, not the entry's id, which another entry may have.
+            id=uuid.uuid5(uuid.NAMESPACE_URL, f"skipped:{entry.name}".encode(errors="surrogatepass")),
+            what=SKIPPED,
+            names=[entry.name],
+            record_kind=read.record_kind if read else "",
+            record_id=read.record_id if read else nothing,
+            person_id=read.person_id if read else None,
+            change_id=read.change_id if read else nothing,
+            made_at=read.made_at if read else timezone.now(),
+        )
     )
-    row.what = SKIPPED
-    _keep(row)
 
 
 def _keep(row):
@@ -362,9 +393,13 @@ def _unnoted():
         _new.repeating = before
 
 
-def _missing() -> list[Entry]:
-    """Every entry on the list that this database has no row for, oldest first. Raises
-    ListUnreadable.
+def _missing() -> tuple[list[Entry], int]:
+    """Every entry on the list that this database has no row for, oldest first, and how many
+    that it says are stored aren't there. Raises ListUnreadable.
+
+    An entry is done if there is a row for its whole name, not just for its id. Whoever holds
+    the server can add an entry under another month with the id of a real one: an id that more
+    than one name has is left to a person.
     """
     try:
         address = destination(reading=True)
@@ -374,29 +409,51 @@ def _missing() -> list[Entry]:
     if store is None:
         raise ListUnreadable("The removal list isn't set up here: BUNNY_REMOVALS isn't set.")
     try:
-        listed = sorted((_id_of(name), name) for name in store.names())
+        listed = sorted(store.names())
     except (storage.Unreachable, FileNotFoundError) as error:
         raise ListUnreadable(str(error)) from None
-    known = set(Removal.objects.values_list("id", flat=True))
-    sent = set(Removal.objects.exclude(sent_at=None).values_list("id", flat=True))
+    skipped, done, sent = set(), {}, set()  # names; `done` gives the id of each row's
+    rows = Removal.objects.values_list("id", "what", "made_at", "names", "sent_at")
+    for row_id, what, made_at, names, sent_at in rows:
+        name = names[0] if what == SKIPPED else _name(made_at, row_id)
+        if what == SKIPPED:
+            skipped.add(name)
+        else:
+            done[name] = row_id
+        if sent_at:
+            sent.add(name)
+    lost = sent - set(listed)
     # A list with nothing on it, or another site's, must not pass for one with nothing to do.
-    if sent and not sent & {entry_id for entry_id, _ in listed}:
+    if sent and lost == sent:
         raise ListUnreadable(
             "Not one of the removals that this database says were stored is there, so this "
             "isn't this site's list, or it isn't all of it."
         )
+    with_id = {}  # id -> the names that have it, leaving out what a person has skipped
+    for name in listed:
+        if name not in skipped:
+            with_id.setdefault(_id_of(name), []).append(name)
+    row_names = {row_id: name for name, row_id in done.items()}
     found = []
-    for entry_id, name in listed:
-        if entry_id in known:
+    for name in listed:
+        if name in done or name in skipped:
             continue
+        entry_id = _id_of(name)
+        shared = len(with_id[entry_id]) > 1 or row_names.get(entry_id, name) != name
         try:
-            found.append(_read(entry_id, name, store.get(name)))
-        except (storage.Refused, FileNotFoundError) as error:
-            found.append(Entry(entry_id, None, f"couldn't be read. {error}"))
+            row, problem = _read(entry_id, name, store.get(name))
+        except storage.Refused as error:
+            row, problem = None, f"couldn't be read. {error}"
         except storage.Unreachable as error:
             raise ListUnreadable(str(error)) from None
+        except Exception as error:  # this entry's trouble, whatever it is, and no other's
+            row, problem = None, f"couldn't be read ({type(error).__name__})."
+        if shared:
+            problem = f"{problem} It {_SHARES}" if problem else _SHARES
+        found.append(Entry(entry_id, name, row, problem, shared))
     long_ago = datetime.min.replace(tzinfo=UTC)
-    return sorted(found, key=lambda entry: entry.row.made_at if entry.row else long_ago)
+    found.sort(key=lambda entry: (entry.row.made_at if entry.row else long_ago, entry.name))
+    return found, len(lost)
 
 
 def _id_of(name) -> uuid.UUID:
@@ -405,19 +462,19 @@ def _id_of(name) -> uuid.UUID:
     """
     if found := _NAME.fullmatch(name):
         return uuid.UUID(found[1])
-    return uuid.uuid5(uuid.NAMESPACE_URL, name)
+    return uuid.uuid5(uuid.NAMESPACE_URL, name.encode(errors="surrogatepass"))
 
 
-def _read(entry_id, name, data) -> Entry:
-    """What `entry_data` wrote, as a row. One that doesn't make sense is not guessed at."""
+def _read(entry_id, name, data) -> tuple[Removal | None, str]:
+    """What `entry_data` wrote, as a row, or else why not. One that doesn't make sense is not
+    guessed at, and nothing in one may stop a restore.
+    """
+    if len(data) > storage.MOST_BYTES:
+        return None, "is far larger than any entry, so it wasn't read"
     try:
         found = json.loads(data)
         if found["version"] != 1:
-            return Entry(
-                entry_id,
-                None,
-                "is written in a way this version doesn't know. It may need: sudo bunny update",
-            )
+            return None, "is written in a way this version doesn't know. It may need: sudo bunny update"
         row = Removal(
             id=uuid.UUID(found["id"]),
             what=found["what"],
@@ -430,13 +487,13 @@ def _read(entry_id, name, data) -> Entry:
         )
         if not isinstance(row.names, list) or row.made_at.utcoffset() is None:
             raise ValueError
-        if not all(isinstance(text, str) for text in (row.what, row.record_kind, *row.names)):
+        if not all(_WORD.fullmatch(text) for text in (row.what, row.record_kind, *row.names)):
             raise ValueError
         if row.id != entry_id or entry_name(row) != name:
-            return Entry(entry_id, None, "says something different from the name it is under")
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return Entry(entry_id, None, "couldn't be understood")
-    return Entry(entry_id, row)
+            return None, "says something different from the name it is under"
+    except Exception:  # whatever it is in it that can't be taken
+        return None, "couldn't be understood"
+    return row, ""
 
 
 # What counts as a removal, and how each is done again.

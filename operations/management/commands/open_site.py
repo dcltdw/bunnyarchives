@@ -18,7 +18,7 @@ class Command(BaseCommand):
         if not closed.is_closed():
             self.stdout.write("The site is already open.")
             return
-        if closed.restore_unfinished() is not None:
+        if closed.restore_unfinished():
             raise CommandError("A restore isn't finished. Run: sudo bunny restore")
         try:
             found = removals.repeat_missing()
@@ -26,7 +26,7 @@ class Command(BaseCommand):
             raise CommandError(
                 f"The removal list couldn't be read, so the site stays closed. {why}"
             ) from None
-        if found.done or found.refused:
+        if found.done or found.refused or found.lost:
             report(self, found)
         if found.refused:
             raise CommandError("The site stays closed.", returncode=SOME_REFUSED)

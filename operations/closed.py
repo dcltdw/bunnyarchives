@@ -7,7 +7,8 @@ them:
   (operations.backup).
 * `restore-unfinished`: a restore has begun to replace the database, and hasn't got as far as
   repeating what was removed since the backup. The site mustn't be served at all while it is
-  there, which deploy/bunny sees to. It holds the time of the backup.
+  there, which deploy/bunny sees to. It holds the time of the backup, but that it is there is
+  what counts.
 
 deploy/bunny looks for both by name.
 """
@@ -42,7 +43,7 @@ def is_closed() -> bool:
 
 def open_site() -> None:
     """Let everyone back in. Raises Unfinished while a restore is."""
-    if restore_unfinished() is not None:
+    if restore_unfinished():
         raise Unfinished("A restore isn't finished, so the site can't be opened.")
     _remove(CLOSED)
 
@@ -53,19 +54,34 @@ def begin_restore(backup_made_at: datetime) -> None:
     _write(UNFINISHED, backup_made_at.isoformat())
 
 
-def restore_unfinished() -> datetime | None:
-    """When the backup of the unfinished restore was made, or None if none is unfinished."""
+def restore_unfinished() -> bool:
+    """Whether a restore is unfinished. Only the note's not being there says it isn't."""
     try:
-        return datetime.fromisoformat(_path(UNFINISHED).read_text())
+        os.stat(_path(UNFINISHED))
     except FileNotFoundError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
+def backup_time() -> datetime | None:
+    """When the backup of the unfinished restore was made. None if none is unfinished, or if
+    the note doesn't say: it is read forgivingly, as a failing disk or a person may have had
+    a hand in it, and the commands that remove it must not die of what is in it.
+    """
+    try:
+        made = datetime.fromisoformat(_path(UNFINISHED).read_bytes().decode().strip())
+    except (OSError, ValueError):
         return None
+    return made if made.utcoffset() is not None else None
 
 
 def end_restore() -> datetime | None:
     """The restore is finished: the site may be served again, closed. Returns what
-    restore_unfinished did.
+    backup_time did.
     """
-    made_at = restore_unfinished()
+    made_at = backup_time()
     _remove(UNFINISHED)
     return made_at
 

@@ -1555,6 +1555,7 @@ class RestoreTests(BunnyTestCase):
         done = self.restore()
         self.assertEqual(done.returncode, 3, done.output)
         self.assertIn(entry, done.output)
+        self.assertIn(entry, self.repeated())
         self.assertFalse(self.unfinished.exists())
         self.assertTrue(self.closed.exists())
         self.assertTrue(self.up("caddy.service").exists(), done.output)
@@ -1600,6 +1601,64 @@ class RestoreTests(BunnyTestCase):
         self.assertIn("closed", done.output)
         self.assertEqual(self.current(), OLD)
         self.assertNotIn("systemctl stop caddy.service bunnyarchives.service", self.calls())
+
+    def test_manage_does_not_restore_with_the_site_running(self):
+        self.a_backup_and_then_a_removal()
+        for command in ("restore_backup", "restore_backup --replace"):
+            with self.subTest(command):
+                done = self.bunny(f"main manage {command} <<<restore")
+                self.assertNotEqual(done.returncode, 0, done.output)
+                self.assertIn("sudo bunny restore", done.output)
+        self.assertFalse(self.closed.exists())
+        self.assertEqual(self.look(), (0, 1))
+
+    def repeated(self):
+        return (self.folder / "state" / "removed-again.txt").read_text()
+
+    def test_what_was_removed_again_is_kept_for_root_to_read(self):
+        self.a_backup_and_then_a_removal()
+        done = self.restore()
+        self.assert_restored(done)
+        self.assertIn("Repeated 1 removal", done.output)  # on the screen too
+        self.assertIn("Repeated 1 removal", self.repeated())
+        self.assertIn("Made Up", self.repeated())
+        self.assertIn("removed-again.txt", done.output)
+        kept = self.folder / "state" / "removed-again.txt"
+        self.assertEqual(kept.stat().st_mode & 0o077, 0)
+        # A second restore adds to it.
+        self.assert_restored(self.restore())
+        self.assertEqual(self.repeated().count("Repeated 1 removal"), 2)
+
+    def test_a_site_that_does_not_answer_is_not_said_to_be_open(self):
+        self.a_backup_and_then_a_removal()
+        self.assert_restored(self.restore())
+        for stopped in ("site_answers() { return 1; }", "web_server_answers() { return 1; }"):
+            with self.subTest(stopped):
+                done = self.bunny(f"{stopped}\nmain open")
+                self.assertNotEqual(done.returncode, 0, done.output)
+                self.assertNotIn("The site is open", done.output)
+                self.assertIn("sudo bunny recover", done.output)
+                self.assertTrue(self.closed.exists())
+        done = self.bunny("main open")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertIn("The site is open", done.output)
+
+    def test_a_restore_that_replaced_the_database_never_says_that_it_did_not(self):
+        self.a_backup_and_then_a_removal()
+        # Every step has worked, and bunny is then stopped before it gets to say so.
+        for step in ("restore_backup", "repeat_removals"):
+            with self.subTest(step):
+                done = self.restore(
+                    'eval "whole_$(declare -f manage_in)"\n'
+                    'manage_in() { whole_manage_in "$@" || return; '
+                    f"[[ $2 != {step} ]] || exit 129; }}"
+                )
+                self.assertNotEqual(done.returncode, 0, done.output)
+                self.assertNotIn("Nothing was replaced", done.output)
+                self.assertIn("sudo bunny", done.output)
+                self.assertTrue(self.closed.exists())
+                self.assert_restored(self.restore(arguments="" if step == "restore_backup" else
+                                                  "--replace"))
 
     def test_a_closed_site_can_be_updated(self):
         self.closed.touch()

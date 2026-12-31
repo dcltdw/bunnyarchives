@@ -24,6 +24,9 @@ In the commands, where you see a word between `<` and `>`, type yours, without t
 
 ## Restore, or wait?
 
+**If the server may have been broken into, stop, and ask the other volunteer and whoever wrote
+the program first:** a restore carries out every removal on the list, forged ones included.
+
 **A restore loses whatever was saved after the backup**, up to about an hour of work. Only the
 removals are done again.
 
@@ -46,7 +49,12 @@ removals are done again.
   sudo systemctl stop bunnyarchives-backup.timer
   ```
 
-  They are started again in [step 8](#8-open-the-site).
+  They are started again in [step 8](#8-open-the-site). **If you then decide not to restore**, or
+  the restore stops with nothing replaced, start them again yourself:
+
+  ```sh
+  sudo systemctl start bunnyarchives-backup.timer
+  ```
 - **The server is gone or broken**, and can't be put right: restore onto a new one.
 
 ## 1. Choose the server
@@ -58,20 +66,31 @@ go on to [step 2](#2-restore-the-backup).
 
 ### Deal with the old server first
 
-If you can still sign in to it, and what is on it is right (the trouble is the machine, not the
-data), make a last backup and send what waits to the removal list:
+A replaced server that is started again goes on storing backups of its old data, and a later
+restore would take the newest of them. So, in this order:
 
-```sh
-sudo bunny backup
-sudo bunny manage send_removals
-```
+1. **Tell the other volunteer** that you are moving the site, and that the old server must stay
+   stopped. The alert that the site is down reaches them too, and they would otherwise start it.
+2. If you can still sign in to it, and what is on it is right (the trouble is the machine, not
+   the data), make a last backup, send what waits to the removal list, and switch its hourly
+   backups off for good:
 
-Then, whether or not you could do that, **stop it**: on the AWS website, in Ohio, **EC2**,
-**Instances**, tick **bunnyarchives-server**, **Instance state**, **Stop instance**. **Never
-*Terminate instance*.**
+   ```sh
+   sudo bunny backup
+   sudo bunny manage send_removals
+   sudo systemctl disable --now bunnyarchives-backup.timer
+   ```
 
-**If it can't be reached just now, stop it as soon as it can be**, the same day. While it runs it
-goes on storing backups of its old data, and a later restore would take the newest of them.
+   If you can sign in but the data is wrong, type only the last of those.
+3. **Stop it**: on the AWS website, in Ohio, **EC2**, **Instances**, tick
+   **bunnyarchives-server**, **Instance state**, **Stop instance**. **Never *Terminate
+   instance*.**
+4. **Rename it**, so that nobody starts it by mistake: with it ticked, open the **Tags** tab
+   below, **Manage tags**, change the value of **Name** to `OLD-DO-NOT-START`, and save.
+
+**If it can't be reached just now, stop and rename it as soon as it can be**, the same day. If it
+turns out that you must go back to using it, switch its backups on again with
+`sudo systemctl enable --now bunnyarchives-backup.timer`.
 
 ### Build a new server
 
@@ -165,6 +184,8 @@ sudo bunny restore --replace
 `--replace` says that the database that is there may be replaced. On a new server that is the
 empty one. It is not deleted: it is moved into `/var/lib/bunnyarchives/before-restore`.
 
+If you have to sign in again while it runs, see [If it stops part way](#if-it-stops-part-way).
+
 You should see something like:
 
 ```text
@@ -178,6 +199,11 @@ Type "restore" to restore that backup, or anything else to stop:
 **Read it before you type.** Is that the time you expected, and about the right number of
 accounts? Lines that start *Passed over:* name newer backups that couldn't be used, and why, so
 the one offered is older than it might have been.
+
+**If it asks you to type `older`**, a newer backup is there and couldn't be fetched or listed,
+though it was tried three times. That is often a passing trouble. **Press Enter to stop, and try
+again later.** Type `older` only if it has gone on failing and you accept losing what it says
+will be lost. It is a separate question from the one above, which still follows.
 
 To go on, type `restore` and press Enter. Anything else stops, *Nothing was replaced*, and the
 site is started again as it was.
@@ -194,13 +220,17 @@ Repeated 2 removals made since the backup.
   entry <id>: ...
 Among them may be things that had been put back after they were removed: ...
 The database is as it was <date> <time> UTC, 25 minutes ago, apart from the removals. Anything else done since then has to be done again.
+This is also kept in /var/lib/bunnyarchives-update/removed-again.txt
 Starting the site, closed to all but root mode.
 Restored. The site is running, closed to everyone but root.
 Check it as docs/running/restore.md says, then let everyone back in with: sudo bunny open
 ```
 
-**Copy everything from *Repeated* down into a note.** You need it in
-[step 7](#7-check-the-site).
+**You need the lines from *Repeated* down in [step 7](#7-check-the-site).** To see them again:
+
+```sh
+sudo cat /var/lib/bunnyarchives-update/removed-again.txt
+```
 
 Instead, it may say:
 
@@ -210,8 +240,11 @@ Instead, it may say:
 | *removals made on this server haven't reached the removal list yet* | Restoring now would bring back what they removed, and the list can't be reached. Try again later. |
 | *There is no backup in storage* | Ask whoever writes the program. Change nothing. |
 | *Not one backup could be used* | The keys may be wrong: see [If only one region has the keys](server.md#if-only-one-region-has-the-keys), and ask whoever writes the program. |
-| *so it was made by a newer version* | Update the server first: `sudo bunny update <COMMIT>`, with the newest version. Then restore again. |
-| *restic failed*, or *Gave up waiting for restic* | The storage couldn't be read. Try again later. |
+| *Try again later*, *restic failed*, or *Gave up waiting for restic* | The storage couldn't be read. Nothing was replaced. Try again later. |
+| *The disk has too little room* | See [If the disk is full](server.md#if-the-disk-is-full), then restore again. |
+| *so it was made by a newer version* | If it says *sudo bunny update*, update first, with the newest version, then restore again. If it says *build a new server*, see [If it stops part way](#if-it-stops-part-way). |
+| *The database couldn't be changed* | The site is kept stopped. Run `sudo bunny restore` once more. If it says the same, see [If it stops part way](#if-it-stops-part-way). |
+| *What was removed hasn't all been repeated* | The same. |
 | *The removal list couldn't be read, so the restore isn't finished* | The site is kept stopped. Run `sudo bunny restore` again later. |
 | *These could not be repeated* | The restore is done. See [If a removal could not be repeated](#if-a-removal-could-not-be-repeated). |
 
@@ -275,7 +308,7 @@ having the laptop send its changes again.*
 
 ## 7. Check the site
 
-Go through all of these, in root mode.
+Go through all of these: on the site in root mode, and on the server.
 
 1. **Read the lines under *Repeated*.** Each is something removed after the backup, which has
    been removed again:
@@ -291,8 +324,14 @@ Go through all of these, in root mode.
    **Look for things that had been put back**: a Role that was taken away by mistake and then
    given back, say, is taken away again. Put back what should be there, or ask whoever writes the
    program if you can't.
-2. **To see who a person is**, take the long ID after *person* and open
-   `https://<ADDRESS>/access/<that ID>/`.
+2. **To see who a person is**, deleted or not, take the long ID after *person* and, on the
+   server:
+
+   ```sh
+   sudo bunny manage who_is <ID>
+   ```
+
+   It gives their name and email address, unless those have been removed for good.
 3. **Everyone in a *password-changed* line can't sign in** until they are given a new password:
    **People**, at the top of the site, then **Set a temporary password** beside their name. Note
    who they are, to do it and tell them.
@@ -307,24 +346,30 @@ Go through all of these, in root mode.
 ### If a removal could not be repeated
 
 The restore printed *These could not be repeated*, and a line for each, with why. **The site
-can't be opened until each one has been done or skipped.**
+can't be opened until each one has been done or skipped.** Each line starts with *entry* and
+either a long ID or a name such as `2026/01/<ID>.json`.
 
 | Why | What to do |
 |---|---|
 | *would leave fewer than ... people with root* | In root mode, **People's access**, give root to another person. `sudo bunny open` then does the removal. |
 | *doesn't know*, or *It may need: sudo bunny update* | Update the server: `sudo bunny update <COMMIT>`, with the newest version. Then `sudo bunny open`. |
+| *shares its id with another entry* | Two entries claim to be the same removal, which the program never writes: **one may be forged.** Ask the other volunteer and whoever writes the program. Skipping the wrong one of the two lets `sudo bunny open` do the other. |
 | Anything else | Ask whoever writes the program. |
 
 **Skipping one** means it is never done: what it was to remove stays on the site. Do it only when
-you are sure, or have been told to, for one entry at a time. On the server, with the long ID that
-follows the word *entry*:
+you are sure, or have been told to, for one entry at a time. On the server, with the ID or name
+that follows the word *entry*:
 
 ```sh
-sudo bunny manage repeat_removals --skip <ID>
+sudo bunny manage repeat_removals --skip <ID or name>
 ```
 
-It shows the entry again, and asks you to type `skip` and the first 8 characters of the ID. It
-then says *Skipped entry*. If what it named should still be gone, remove it by hand on the site.
+It shows the entry again, and asks you to type `skip` and a few characters of its ID. It then says
+*Skipped entry*. If what it named should still be gone, remove it by hand on the site.
+
+**If it says that removals this database says are on the list aren't there**, something has gone
+from the list, which should never happen. Those can't be repeated. Tell whoever writes the
+program.
 
 ## 8. Open the site
 
@@ -335,7 +380,9 @@ sudo bunny open
 ```
 
 You should see *The site is open.* It reads the removal list once more first, and does and prints
-anything that has come onto it since. If it says the list couldn't be read, try again later.
+anything that has come onto it since. If it says the list couldn't be read, try again later. If it
+says *The site doesn't answer, so nothing was changed*, run `sudo bunny recover`, then
+`sudo bunny open` again.
 
 Then start the backups again, make one, and see that it worked:
 
@@ -387,6 +434,12 @@ sudo bunny status
     `sudo bunny restore --replace` again, or `sudo bunny open` to open the site as it was.
   - if it had, the restore finished. Go on with [step 3](#3-move-the-web-address).
 - Neither: nothing was replaced.
+
+**If it stops the same way again**, the fault may be the program's. A server with an unfinished
+restore can't be updated: `sudo bunny update` refuses. Once the program has been fixed, or a newer
+version is wanted, [build a new server](#build-a-new-server) with that version, stop and rename
+this one as in [Deal with the old server first](#deal-with-the-old-server-first), and restore on
+the new one. Tell whoever writes the program what it said.
 
 ## The practice restore
 

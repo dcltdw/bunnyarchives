@@ -5,6 +5,8 @@ site is closed from the start, and stays closed until "sudo bunny open".
 """
 
 import shutil
+import signal
+from contextlib import contextmanager
 from pathlib import Path
 
 from django.conf import settings
@@ -17,6 +19,9 @@ from operations.copy import CopyFailed
 
 UNCHANGED = "Nothing was replaced."
 CONFIRM = "restore"
+OLDER = "older"
+# A dropped connection, and being told to stop.
+STOPPING = (signal.SIGHUP, signal.SIGTERM)
 
 
 class Command(BaseCommand):
@@ -38,26 +43,29 @@ class Command(BaseCommand):
             there = database.stat().st_size > 0
         except FileNotFoundError:
             there = False
-        if there and not replace and closed.restore_unfinished() is None:
+        if there and not replace and not closed.restore_unfinished():
             raise CommandError(
                 f"There is a database here already, and {UNCHANGED.lower()} To replace it, run "
                 "it again with --replace. It is moved aside, not deleted."
             )
-        was_closed = closed.is_closed()
-        closed.close()
-        work = data / "restoring"
-        try:
-            self._restore(database, there, work, data / "before-restore")
-        except (
-            restore.NoBackup, restore.NeedsUpdate, backup.BackupFailed, CopyFailed,
-            MissingKey, BadKey, OSError, ValueError,
-        ) as failed:
-            raise CommandError(f"{failed} {UNCHANGED}") from None
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
-            # Given up before anything was replaced, so the site is as it was.
-            if not was_closed and closed.restore_unfinished() is None:
-                closed.open_site()
+        with _stopped_by_raising():
+            was_closed = closed.is_closed()
+            closed.close()
+            work = data / "restoring"
+            try:
+                self._restore(database, there, work, data / "before-restore")
+            except restore.NeedsUpdate as newer:
+                raise CommandError(f"{newer} {_update_first()} {UNCHANGED}") from None
+            except (
+                restore.NoBackup, restore.Unreadable, restore.NoRoom, backup.BackupFailed,
+                CopyFailed, MissingKey, BadKey, OSError, ValueError,
+            ) as failed:
+                raise CommandError(f"{failed} {UNCHANGED}") from None
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
+                # Given up before anything was replaced, so the site is as it was.
+                if not was_closed and not closed.restore_unfinished():
+                    closed.open_site()
 
     def _restore(self, database, there, work, aside):
         if backup.practice_server():
@@ -70,7 +78,7 @@ class Command(BaseCommand):
         shutil.rmtree(work, ignore_errors=True)
         work.mkdir(mode=0o700)
         self.stdout.write("Looking for the newest good backup. This can take a few minutes.")
-        found = restore.find_backup(work)
+        found = restore.find_backup(work, self._go_older)
         for why in found.skipped:
             self.stdout.write(f"Passed over: {why}")
         made = found.snapshot.made_at
@@ -104,6 +112,15 @@ class Command(BaseCommand):
             )
         return restore.describe(database)
 
+    def _go_older(self, question) -> bool:
+        self.stdout.write(question)
+        self.stdout.write("It may well be had later: the safe choice is to stop and try again.")
+        try:
+            typed = input(f'Type "{OLDER}" to go on to an older backup, or anything else to stop: ')
+        except EOFError:
+            typed = ""
+        return typed.strip() == OLDER
+
     def _confirm(self):
         try:
             typed = input(f'Type "{CONFIRM}" to restore that backup, or anything else to stop: ')
@@ -111,3 +128,35 @@ class Command(BaseCommand):
             typed = ""
         if typed.strip() != CONFIRM:
             raise CommandError(f"Stopped. {UNCHANGED}")
+
+
+def _update_first() -> str:
+    """What to do about a backup from a newer version. bunny updates no server on which a
+    restore is unfinished.
+    """
+    if closed.restore_unfinished():
+        return (
+            "A restore on this server isn't finished, so it can't be updated: build a new "
+            'server with that version, as "If it stops part way" in docs/running/restore.md '
+            "says."
+        )
+    return "Install that one first: sudo bunny update <its commit id>."
+
+
+@contextmanager
+def _stopped_by_raising():
+    """A dropped connection ends the program where it stands, unless it is made to raise: what
+    this run set, closing the site, is then undone on the way out.
+    """
+
+    def stop(signum, frame):
+        for each in STOPPING:
+            signal.signal(each, signal.SIG_IGN)  # nothing more gets in the way of tidying
+        raise SystemExit(128 + signum)
+
+    before = [(each, signal.signal(each, stop)) for each in STOPPING]
+    try:
+        yield
+    finally:
+        for each, handler in before:
+            signal.signal(each, handler)

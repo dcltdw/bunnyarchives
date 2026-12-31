@@ -16,8 +16,10 @@ starts a fresh one.
 - Restoring. `sudo bunny restore` puts the newest good backup back, moving the database that was
   there aside, removes again whatever the removal list says was removed since, signs everyone
   out, and starts the site closed to all but root mode. `sudo bunny open` lets everyone back in.
-  A damaged or unreadable backup is passed over, and said. A restore that is cut off keeps the
-  site stopped until it is run again. No backup is made while the site is closed. A removal that
+  A damaged backup is passed over, and said; one that can't be fetched or listed is tried again,
+  and an older one is used only after a separate typed word. A restore that is cut off keeps the
+  site stopped until it is run again. What was removed again is also kept in a file for root, and
+  `sudo bunny manage who_is <id>` says who an id is, deleted or not. No backup is made while the site is closed. A removal that
   can't be repeated keeps the site closed until it is put right, or skipped by its ID after a
   typed confirmation (`sudo bunny manage repeat_removals --skip <ID>`). A server already built
   gets all this with `sudo bunny update`. `docs/running/restore.md` says how, including a

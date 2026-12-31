@@ -4,7 +4,6 @@
 set aside for good: "sudo bunny manage repeat_removals --skip <its id>".
 """
 
-import os
 import uuid
 
 from django.contrib.sessions.models import Session
@@ -23,11 +22,17 @@ def report(command, found):
     for line in found.repeated:
         command.stdout.write(f"  {line}")
     if found.repeated:
-        address = os.environ.get("BUNNY_SITE_ADDRESS", "<the site's address>")
         command.stdout.write(
             "Among them may be things that had been put back after they were removed: look for "
-            "those. To see who a person is, sign in, switch to root mode and open "
-            f"https://{address}/access/<their id>/"
+            "those. To see who a person is, deleted or not: sudo bunny manage who_is <their id>"
+        )
+    if found.lost:
+        those = "removal that this database says is on the list isn't"
+        if found.lost > 1:
+            those = "removals that this database says are on the list aren't"
+        command.stdout.write(
+            f"{found.lost} {those} there. That should never happen, and what is gone can't be "
+            "repeated: tell whoever writes the program."
         )
     if found.absent:
         command.stdout.write(
@@ -39,7 +44,7 @@ def report(command, found):
             command.stdout.write(f"  {line}")
         command.stdout.write(
             "Put right what stops each one, or skip it: sudo bunny manage repeat_removals "
-            "--skip <the id after 'entry'>. Then: sudo bunny open"
+            "--skip <the id or name after 'entry'>. Then: sudo bunny open"
         )
 
 
@@ -66,11 +71,14 @@ class Command(BaseCommand):
                 f"site stays closed. {why}"
             ) from None
         report(self, found)
-        if made := closed.end_restore():
+        if closed.restore_unfinished():
+            made = closed.end_restore()
+            when = "when that backup was made,"
+            if made:
+                when = f"{made:%Y-%m-%d %H:%M} UTC, {backup.how_long_ago(made)},"
             self.stdout.write(
-                f"The database is as it was {made:%Y-%m-%d %H:%M} UTC, "
-                f"{backup.how_long_ago(made)}, apart from the removals. Anything else done "
-                "since then has to be done again."
+                f"The database is as it was {when} apart from the removals. Anything else "
+                "done since then has to be done again."
             )
         if found.refused:
             raise CommandError(
@@ -80,27 +88,31 @@ class Command(BaseCommand):
             )
 
     def _skip(self, given):
-        if not closed.is_closed() or closed.restore_unfinished() is not None:
+        if not closed.is_closed() or closed.restore_unfinished():
             raise CommandError(
                 "An entry can only be skipped after a restore has finished, while the site is "
                 "still closed."
             )
+        handle = given.strip()
         try:
-            entry_id = uuid.UUID(given)
+            handle = str(uuid.UUID(handle))
         except ValueError:
-            raise CommandError("Give the entry's id, as it was printed.") from None
+            pass  # the name of an entry that shares its id
         try:
-            entry = removals.unrepeated(entry_id)
+            entry = removals.unrepeated(handle)
         except removals.ListUnreadable as why:
             raise CommandError(f"The removal list couldn't be read. {why}") from None
         if entry is None:
-            raise CommandError("No entry with that id is on the list and still to be done.")
+            raise CommandError(
+                "No entry called that is on the list and still to be done. Give it as it was "
+                "printed, after 'entry'."
+            )
         self.stdout.write(entry.described())
         self.stdout.write(
             "If it is skipped it is never done, though it stays on the list. Whatever it "
             "removes stays on the site."
         )
-        words = f"skip {str(entry_id)[:8]}"
+        words = f"skip {str(entry.id)[:8]}"
         try:
             typed = input(f'Type "{words}" to skip it: ')
         except EOFError:
@@ -108,4 +120,4 @@ class Command(BaseCommand):
         if typed.strip() != words:
             raise CommandError("Nothing was skipped.")
         removals.skip(entry)
-        self.stdout.write(f"Skipped entry {entry_id}.")
+        self.stdout.write(f"Skipped entry {entry.handle}.")
