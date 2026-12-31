@@ -415,6 +415,10 @@ holds root on the closed site, and can sign in and use it.
 | *shares its id with another entry* | Two entries claim to be the same removal, which the program never writes: **one may be forged.** Ask the other volunteer and whoever writes the program. Skipping the wrong one of the two lets `sudo bunny open` do the other. |
 | Anything else | Ask whoever writes the program. |
 
+Updating while the site is closed still trims the copies of the database from before updates, as
+any update to another version that works does: it keeps only the one it has just made and the two
+newest before it, and removes what a copy that was cut off had left.
+
 **Skipping one** means it is never done: what it was to remove stays on the site. Do it only when
 you are sure, or have been told to, for one entry at a time. On the server, with the ID or name
 that follows the word *entry*:

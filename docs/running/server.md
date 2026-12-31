@@ -509,12 +509,15 @@ starts.
 ## If the tidy keeps old copies
 
 Each day the tidy deletes old copies of the database that are past their 30 days: those made
-before updates, and those that a restore set aside. Twice it keeps every one of them, however
-old, because they may be needed:
+before updates, and those that a restore set aside. In two cases it keeps every one of them,
+however old, because they may be needed:
 
 - **While the site is closed after a [restore](restore.md)**, until you open it with
   `sudo bunny open`. The next daily tidy then deletes those past their time, so if one may still
-  be needed, ask whoever writes the program before you open the site.
+  be needed, ask whoever writes the program before you open the site. Updating while the site is
+  closed still trims the copies of the database from before updates, as any update to another
+  version that works does: it keeps only the one it has just made and the two newest before it,
+  and removes what a copy that was cut off had left.
 - **If the database in use is damaged, missing or can't be checked**: the old copies may be the
   only good data left.
 
