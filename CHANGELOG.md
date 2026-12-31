@@ -294,6 +294,11 @@ starts a fresh one.
 
 ### Changed
 
+- The copies of the database that updates and installs keep on the server, in
+  `/var/lib/bunnyarchives/before-update`, are now deleted 30 days after they were made, so that
+  what has been purged since doesn't stay there. No more than the last three are kept, as before.
+  What a copy that was cut off left there goes at the same age. `sudo bunny manage tidy` is now
+  refused, as it didn't check the server's clock first: use `sudo bunny tidy`.
 - Where the warning about access suggests resetting someone's sign-in, it now says there is no need
   to do it again if you have already reset it and they have told you they chose their own password.
 - A new database file, and the files SQLite keeps beside it, can be read only by their owner.

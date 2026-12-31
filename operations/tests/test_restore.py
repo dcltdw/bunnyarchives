@@ -1072,6 +1072,184 @@ class AsideTidyTests(BunnyTestCase):
         self.assertFalse(old.exists())
 
 
+class UpdateCopiesTidyTests(BunnyTestCase):
+    """The copies of the database from before updates go after 30 days, with the daily tidy."""
+
+    NOW = datetime.datetime(2026, 6, 15, 12, tzinfo=datetime.UTC)
+    MONTH = datetime.timedelta(days=30)
+    MINUTE = datetime.timedelta(minutes=1)
+
+    def setUp(self):
+        super().setUp()
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.data = Path(scratch.name)
+        self.enterContext(override_settings(DATA_DIR=self.data))
+        self.copies = self.data / "before-update"
+        self.copies.mkdir()
+
+    def name(self, when, version="0123456789ab"):
+        """As deploy/bunny names a copy, or deploy/install.sh with "install" for the version."""
+        return f"{when:%Y%m%dT%H%M%S}.123456789Z-{version}.sqlite3"
+
+    def copy(self, when, version="0123456789ab"):
+        path = self.copies / self.name(when, version)
+        path.write_bytes(b"made up")
+        return path
+
+    def everything(self):
+        return sorted(str(path.relative_to(self.data)) for path in self.data.rglob("*"))
+
+    def age(self, path, when):
+        os.utime(path, (when.timestamp(), when.timestamp()))
+
+    def test_one_over_thirty_days_goes_and_one_just_under_stays(self):
+        for version in ("0123456789ab", "install"):
+            with self.subTest(version):
+                old = self.copy(self.NOW - self.MONTH - self.MINUTE, version)
+                kept = self.copy(self.NOW - self.MONTH + self.MINUTE, version)
+                self.assertEqual(restore.clear_update_copies(self.NOW), 1)
+                self.assertFalse(old.exists())
+                self.assertTrue(kept.exists())
+                kept.unlink()
+
+    def left(self, when, version="0123456789ab"):
+        """What a copy that was cut off leaves, as operations.copy names it."""
+        folder = self.copies / f".{self.name(when, version)}.copying-abc_1234"
+        folder.mkdir()
+        for name in ("copy.sqlite3", "copy.sqlite3-wal"):
+            (folder / name).write_bytes(b"made up")
+        return folder
+
+    def test_what_a_cut_off_copy_left_goes_after_thirty_days(self):
+        for version in ("0123456789ab", "install"):
+            with self.subTest(version):
+                old = self.left(self.NOW - self.MONTH - self.MINUTE, version)
+                kept = self.left(self.NOW - self.MONTH + self.MINUTE, version)
+                # By the time in the name, whatever the folder's own says.
+                self.age(old, self.NOW)
+                self.age(kept, self.NOW - self.MONTH * 10)
+                self.assertEqual(restore.clear_update_copies(self.NOW), 1)
+                self.assertFalse(old.exists())
+                self.assertEqual(
+                    sorted(path.name for path in kept.iterdir()),
+                    ["copy.sqlite3", "copy.sqlite3-wal"],
+                )
+                shutil.rmtree(kept)
+
+    def test_no_link_in_or_instead_of_what_was_left_is_followed(self):
+        long_ago = self.NOW - self.MONTH * 10
+        elsewhere = self.data / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "kept").write_bytes(b"made up")
+        linked = self.copies / f".{self.name(long_ago, 'a' * 12)}.copying-abc_1234"
+        linked.symlink_to(elsewhere)
+        old = self.left(long_ago)
+        (old / "to-a-folder").symlink_to(elsewhere)
+        (old / "to-a-file").symlink_to(elsewhere / "kept")
+        self.assertEqual(restore.clear_update_copies(self.NOW), 1)
+        self.assertFalse(old.exists())
+        self.assertTrue(linked.is_symlink())
+        self.assertEqual((elsewhere / "kept").read_bytes(), b"made up")
+
+    def test_only_the_names_the_programs_give_go(self):
+        long_ago = self.NOW - self.MONTH * 10
+        name = self.name(long_ago)
+        others = (
+            f"keep-{name}",
+            f"{name}.bak",
+            f"{name}-wal",
+            f"{name}-journal",
+            "20250101T000000-0123456789ab.sqlite3",  # no part of a second
+            "20250101T000000.NZ-0123456789ab.sqlite3",
+            "20250101T000000.123456789Z-0123456789a.sqlite3",
+            "20250101T000000.123456789Z-0123456789AB.sqlite3",
+            "20250101T000000.123456789Z-installed.sqlite3",
+            "20250101T000000.123456789Z.sqlite3",
+            "20251399T000000.123456789Z-0123456789ab.sqlite3",  # no such date
+            "my-own-copy.sqlite3",
+        )
+        for other in others:
+            (self.copies / other).write_bytes(b"made up")
+        # A file with the name of what a cut-off copy leaves, and folders that haven't quite
+        # that name, or have a copy's.
+        (self.copies / f".{name}.copying-file1234").write_bytes(b"made up")
+        for folder in (
+            self.name(long_ago, "a" * 12),
+            f"{name}.copying-abc_1234",
+            f".{name}.copying-abc",
+            f".{name}.copying-abc_12345",
+            f".{name}.copying-ABC_1234",
+            f".{name}.copying-abc_1234.keep",
+            ".my-own-copy.sqlite3.copying-abc_1234",
+        ):
+            (self.copies / folder).mkdir()
+            (self.copies / folder / "copy.sqlite3").write_bytes(b"made up")
+        # A link with a copy's name: neither it nor what it points at is touched.
+        elsewhere = self.data / name
+        elsewhere.write_bytes(b"made up")
+        (self.copies / self.name(long_ago, "b" * 12)).symlink_to(elsewhere)
+        for path in self.data.rglob("*"):
+            if not path.is_symlink():
+                self.age(path, long_ago)
+        before = self.everything()
+        old = self.copy(long_ago)
+        self.assertEqual(restore.clear_update_copies(self.NOW), 1)
+        self.assertFalse(old.exists())
+        self.assertEqual(self.everything(), before)
+
+    def test_the_age_is_counted_from_the_time_in_the_name(self):
+        recent = self.copy(self.NOW - self.MINUTE)
+        self.age(recent, self.NOW - self.MONTH * 10)
+        old = self.copy(self.NOW - self.MONTH * 2)
+        self.age(old, self.NOW)
+        self.assertEqual(restore.clear_update_copies(self.NOW), 1)
+        self.assertTrue(recent.exists())
+        self.assertFalse(old.exists())
+
+    def test_nothing_goes_while_the_database_is_missing_or_empty(self):
+        # The copies may then be all that is left, and deploy/install.sh goes by their being
+        # there to know not to make a new, empty database.
+        old = self.copy(self.NOW - self.MONTH * 10)
+        left = self.left(self.NOW - self.MONTH * 10)
+        database = self.data / "bunnyarchives.sqlite3"
+        with mock.patch.dict(connection.settings_dict, NAME=str(database)):
+            self.assertEqual(restore.clear_update_copies(self.NOW), 0)
+            database.touch()
+            self.assertEqual(restore.clear_update_copies(self.NOW), 0)
+            self.assertTrue(old.exists())
+            self.assertTrue(left.exists())
+            database.write_bytes(b"made up")
+            self.assertEqual(restore.clear_update_copies(self.NOW), 2)
+        self.assertFalse(old.exists())
+        self.assertFalse(left.exists())
+
+    def test_nothing_goes_while_a_restore_is_unfinished(self):
+        old = self.copy(self.NOW - self.MONTH * 10)
+        left = self.left(self.NOW - self.MONTH * 10)
+        closed.begin_restore(self.NOW - self.MONTH * 11)
+        self.assertEqual(restore.clear_update_copies(self.NOW), 0)
+        self.assertTrue(old.exists())
+        self.assertTrue(left.exists())
+        closed.end_restore()
+        self.assertEqual(restore.clear_update_copies(self.NOW), 2)
+        self.assertFalse(old.exists())
+        self.assertFalse(left.exists())
+
+    def test_with_no_copies(self):
+        self.assertEqual(restore.clear_update_copies(self.NOW), 0)
+        self.copies.rmdir()
+        self.assertEqual(restore.clear_update_copies(self.NOW), 0)
+        self.assertEqual(self.everything(), [])
+
+    def test_the_daily_tidy_does_it(self):
+        old = self.copy(timezone.now() - self.MONTH * 2)
+        out = StringIO()
+        call_command("tidy", stdout=out)
+        self.assertIn("Old copies of the database from before updates cleared: 1", out.getvalue())
+        self.assertFalse(old.exists())
+
+
 class PutInPlaceTests(SimpleTestCase):
     """`restore.put_in_place`, with made-up files: what matters is that nothing is lost."""
 

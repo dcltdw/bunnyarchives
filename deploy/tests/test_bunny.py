@@ -205,6 +205,9 @@ print('ANSWER', newer, cursor.fetchone()[0])
 
 AS_BEFORE = (0, 1000)
 
+# Has bunny or install.sh name the copy it makes for a day more than 30 days ago.
+LONG_AGO = "date() { echo 20260101T000000.000000001Z; }\n"
+
 
 def environment(**values):
     env = {
@@ -638,6 +641,71 @@ class BunnyTests(BunnyTestCase):
         kept = sorted(path.name for path in before.iterdir())
         self.assertEqual(len(kept), 3, kept)
         self.assertEqual(kept[:2], ["20000103T000000-old.sqlite3", "20000104T000000-old.sqlite3"])
+
+    # -- the copies from before updates, which the daily tidy deletes after 30 days
+
+    def test_the_tidy_deletes_a_copy_that_an_update_made_long_ago(self):
+        done = self.bunny(LONG_AGO + 'main update "$NEW"')
+        self.assertEqual(done.returncode, 0, done.output)
+        (copy,) = (self.data / "before-update").iterdir()
+        done = self.bunny("main tidy")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertFalse(copy.exists(), done.output)
+
+    def old_copy(self):
+        before = self.data / "before-update"
+        before.mkdir()
+        copy = before / "20260101T000000.000000001Z-aaaaaaaaaaaa.sqlite3"
+        copy.write_bytes(b"not a database, so it can't be put back")
+        return copy
+
+    def test_the_tidy_never_deletes_the_copy_an_unfinished_update_needs(self):
+        copy = self.old_copy()
+        done = self.bunny(f'write_marker "$OLD" "$NEW" "$DATA/before-update/{copy.name}"')
+        self.assertEqual(done.returncode, 0, done.output)
+        done = self.bunny("main tidy")
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertTrue(copy.exists(), done.output)
+        # The same while another bunny has the update lock, so that this one doesn't try to
+        # undo the update itself.
+        done = self.bunny(
+            "take_update_lock || exit 9\n"
+            "bash -c 'source \"$T/stand-ins.sh\"; main tidy' 8>&-"
+        )
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn("An update was cut off", done.output)
+        self.assertTrue(copy.exists(), done.output)
+        self.assertTrue(self.marker.exists())
+
+    def test_nothing_is_tidied_while_the_clock_is_not_synchronised(self):
+        copy = self.old_copy()
+        unsynchronised = "timedatectl() { echo no; }\n"
+        done = self.bunny(unsynchronised + "main tidy")
+        self.assertIn("clock isn't synchronised", done.output)
+        self.assertTrue(copy.exists(), done.output)
+        # Run as one of the site's commands, it would not be asked.
+        done = self.bunny(unsynchronised + "main manage tidy")
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn("sudo bunny tidy", done.output)
+        self.assertTrue(copy.exists(), done.output)
+
+    def test_the_tidy_deletes_what_a_copy_that_was_cut_off_left(self):
+        before = self.data / "before-update"
+        before.mkdir()
+        target = before / "20260101T000000.000000001Z-aaaaaaaaaaaa.sqlite3"
+        # The copy itself, stopped before it is put in place or cleared away.
+        manage(
+            self.data, "shell", "-v", "0", "--no-imports", "-c",
+            "from unittest import mock\n"
+            "from operations.copy import copy_database\n"
+            "with mock.patch('operations.copy._put_in_place'), mock.patch('shutil.rmtree'):\n"
+            f"    copy_database({str(target)!r})\n",
+        )
+        (left,) = before.iterdir()
+        self.assertTrue((left / "copy.sqlite3").is_file())
+        done = self.bunny("main tidy")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertFalse(left.exists(), done.output)
 
     def test_nothing_else_runs_during_an_update(self):
         holding = "take_update_lock && take_data_lock -x 0 || exit 9\n"
@@ -2025,6 +2093,32 @@ class InstallTests(BunnyTestCase):
         self.assertEqual(done.returncode, 0, done.output)
         (copy,) = (self.data / "before-update").glob("*.sqlite3")
         self.assertEqual(self.look(), AS_BEFORE)
+
+    def test_the_tidy_deletes_a_copy_that_an_install_made_long_ago(self):
+        self.not_installed()
+        done = self.bunny(LONG_AGO + f"install_main {OLD} bunny.example.test")
+        self.assertEqual(done.returncode, 0, done.output)
+        (copy,) = (self.data / "before-update").glob("*.sqlite3")
+        done = self.bunny("main tidy")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertFalse(copy.exists(), done.output)
+
+    def test_old_copies_outlast_the_tidy_when_the_database_has_gone(self):
+        self.not_installed()
+        before = self.data / "before-update"
+        before.mkdir()
+        copy = before / "20260101T000000.000000001Z-aaaaaaaaaaaa.sqlite3"
+        copy.write_bytes(b"made up")
+        for what, make_it_so in (("missing", self.database.unlink), ("empty", self.database.touch)):
+            with self.subTest(what):
+                make_it_so()
+                (self.opt / "current").symlink_to(f"releases/{OLD}")
+                self.bunny("main tidy")
+                self.assertTrue(copy.exists())
+                self.not_installed()
+                done = self.install(OLD)
+                self.assertNotEqual(done.returncode, 0, done.output)
+                self.assertIn("A new, empty one was not made", done.output)
 
     def test_a_database_newer_than_the_version_is_left_alone(self):
         self.not_installed()
