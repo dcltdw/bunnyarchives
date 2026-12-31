@@ -12,6 +12,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import time
 import unittest
 from datetime import UTC, date, datetime, timedelta, timezone
 from io import StringIO
@@ -27,7 +28,7 @@ from bunnyarchives.keys import get_key
 from cipherdb.base import open_file
 from core.testing import BunnyTransactionTestCase
 from first_run.testing import set_up_site
-from operations import backup, copy
+from operations import backup, closed, copy, health
 from operations.backup import AlreadyRunning, BackupFailed, Refused, back_up, fetch, last_good
 from operations.backup import newest_copies
 from operations.copy import BadCopy, CopyFailed, check_copy
@@ -559,6 +560,14 @@ class NotSetUpTests(BackupTestCase):
         back_up(at(1, 11))
         self.assertEqual(last_good(), at(1, 11))
 
+    def test_there_is_nothing_to_confirm_before_setup(self):
+        # Else an empty site, set up afterwards, would be backed up over what is stored.
+        out = StringIO()
+        with mock.patch("builtins.input", side_effect=AssertionError("asked")):
+            call_command("backup", "--confirm", stdout=out)
+        self.assertIn("isn't set up yet", out.getvalue())
+        self.assertFalse((self.data / "backup").exists())
+
     def test_a_rebuilt_server_adds_nothing_to_what_is_stored(self):
         # What the server before it stored, from a site that was set up.
         with mock.patch.object(backup.policies, "setup_is_finished", return_value=True):
@@ -575,6 +584,285 @@ class NotSetUpTests(BackupTestCase):
             self.assertIsNone(last_good())
         self.assertEqual({path: path.read_bytes() for path in self.stored_files()}, stored)
         self.assertEqual([snapshot.made_at for snapshot in newest_copies()], [at(1, 10)])
+
+
+class OthersBackupsTests(BackupTestCase):
+    """A server doesn't back up over, or next to, backups it neither made nor restored from,
+    until a person confirms: a server built again starts with an empty database, and its
+    backups would be newer than the real ones.
+    """
+
+    def setUp(self):
+        super().setUp()
+        back_up(at(1, 10))  # by the server before
+        self.stored = self.everything()
+        # The new one: the same settings and storage, and a data folder with nothing in it.
+        # Its database is set up, as if somebody had run the setup wizard on it.
+        fresh = self.folder / "rebuilt"
+        fresh.mkdir(mode=0o700)
+        self.enterContext(override_settings(DATA_DIR=fresh))
+
+    def everything(self, storage=None):
+        """All that is in storage, folders and what is in the files."""
+        return {
+            path: path.read_bytes() if path.is_file() else None
+            for path in (storage or self.storage).rglob("*")
+        }
+
+    def run_command(self, *arguments, typed=None):
+        out = StringIO()
+        with mock.patch("builtins.input", side_effect=[typed] if typed is not None else EOFError):
+            call_command("backup", *arguments, stdout=out)
+        return out.getvalue()
+
+    def test_nothing_is_written_and_it_says_what_to_do(self):
+        for when in (at(1, 11), at(2, 10)):  # next to them, and on a day of its own
+            with self.subTest(when), self.assertRaises(backup.NotOurs) as refused:
+                back_up(when)
+        said = str(refused.exception)
+        for part in (
+            "nothing was written",
+            "2026-03-01 10:00 UTC",
+            "sudo bunny restore --replace",
+            "docs/running/restore.md",
+            "sudo bunny backup --confirm",
+            "hasn't been rebuilt or moved, do neither",
+            "tell whoever writes the program",
+        ):
+            self.assertIn(part, said)
+        self.assertEqual(self.everything(), self.stored)
+        self.assertIsNone(last_good())
+
+    def test_the_command_fails_and_never_confirms_by_itself(self):
+        with mock.patch("builtins.input", side_effect=AssertionError("asked")):
+            with self.assertRaisesMessage(CommandError, "nothing was written"):
+                call_command("backup", stdout=StringIO())
+        self.assertEqual(self.everything(), self.stored)
+
+    def test_the_figure_that_the_alert_goes_by_is_very_old(self):
+        with self.assertRaises(backup.NotOurs):
+            back_up(at(2, 10))
+        figures = health.measure(datetime.now(UTC))
+        self.assertEqual(figures["BackupAgeMinutes"], health.VERY_OLD_MINUTES)
+
+    def test_confirming_takes_the_typed_words(self):
+        for typed in (None, "", "yes", "restore"):
+            with self.subTest(typed=typed):
+                with self.assertRaisesMessage(CommandError, "Nothing was confirmed"):
+                    self.run_command("--confirm", typed=typed)
+                self.assertEqual(self.everything(), self.stored)
+        with self.assertRaises(backup.NotOurs):
+            back_up(at(2, 10))
+
+    def test_once_confirmed_it_is_backed_up_and_carries_on(self):
+        said = self.run_command("--confirm", typed="back up here")
+        for part in ("2026-03-01 10:00 UTC", "a restore takes the newest", "Backed up."):
+            self.assertIn(part, said)
+        # The command's backup is dated by the real clock: a day of its own, beside theirs.
+        self.assertEqual(len(self.sets()), 2)
+        with mock.patch("builtins.input", side_effect=AssertionError("asked")):
+            call_command("backup", stdout=StringIO())
+
+    def test_what_confirming_does_is_said_before_it_is_asked(self):
+        out = StringIO()
+
+        def asked(prompt):
+            self.assertIn("If you confirm", out.getvalue())
+            self.assertIn('"back up here"', prompt)
+            return "no"
+
+        with mock.patch("builtins.input", asked), self.assertRaises(CommandError):
+            call_command("backup", "--confirm", stdout=out)
+
+    def test_storage_that_cannot_be_read_is_not_taken_for_empty(self):
+        failing = (
+            'for a in "$@"; do if [ "$a" = snapshots ]; then echo "no answer" >&2; exit 1; fi; done'
+        )
+        with self.restic_stand_in(failing):
+            with self.assertRaisesMessage(BackupFailed, "no answer"):
+                back_up(at(2, 10))
+            with self.assertRaisesMessage(CommandError, "no answer"):
+                self.run_command("--confirm", typed="back up here")
+        self.assertEqual(self.everything(), self.stored)
+        with self.assertRaises(backup.NotOurs):  # and nothing was noted while it couldn't be read
+            back_up(at(2, 11))
+
+    def test_other_storage_that_holds_another_servers_backups_is_refused(self):
+        elsewhere = self.folder / "elsewhere"
+        os.environ["BUNNY_BACKUPS"] = str(elsewhere)
+        back_up(at(2, 10))  # by the new one, where there is nothing: nothing to confirm
+        self.assertEqual(last_good(), at(2, 10))
+        theirs = self.everything(elsewhere)
+        with override_settings(DATA_DIR=self.data):  # the server that made the first
+            with self.assertRaises(backup.NotOurs):
+                back_up(at(3, 10))
+        self.assertEqual(self.everything(elsewhere), theirs)
+
+    def test_confirming_does_not_hold_the_data_while_it_looks_and_asks(self):
+        held = self.folder / "data.lock"
+        descriptor = os.open(held, os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, descriptor)
+        fcntl.flock(descriptor, fcntl.LOCK_SH)
+        other = os.open(held, os.O_RDWR)
+        self.addCleanup(os.close, other)
+        seen = []
+
+        def free():
+            try:
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+            fcntl.flock(other, fcntl.LOCK_UN)
+            return True
+
+        real = backup._newest_of
+
+        def looking(*args):
+            seen.append(("looking", free()))
+            return real(*args)
+
+        def typing(prompt):
+            seen.append(("asking", free()))
+            return "back up here"
+
+        with mock.patch.object(backup, "_newest_of", looking):
+            with mock.patch("builtins.input", typing):
+                call_command(
+                    "backup", "--confirm", "--leave-backup", lock_fd=descriptor, stdout=StringIO()
+                )
+        self.assertEqual({what for what, _ in seen}, {"looking", "asking"})
+        self.assertEqual({free for _, free in seen}, {True})
+        self.assertEqual(self.everything(), self.stored)  # the backup is left to the next run
+        back_up(at(2, 10))  # which is refused nothing
+
+    def test_what_stops_every_backup_is_left_for_the_next_run_to_say(self):
+        closed.close()
+        self.assertEqual(self.run_command("--confirm", "--leave-backup"), "")
+
+    def test_asked_when_the_last_was_it_says_why_there_is_none(self):
+        self.assertNotIn("nothing was written", self.run_command("--last"))  # none tried yet
+        with self.assertRaises(backup.NotOurs):
+            back_up(at(2, 10))
+        with mock.patch.object(backup.subprocess, "run", side_effect=AssertionError("ran")):
+            said = self.run_command("--last")
+        for part in (
+            "Last good backup: none yet",
+            "nothing was written",
+            "2026-03-01 10:00 UTC",
+            "sudo bunny backup --confirm",
+        ):
+            self.assertIn(part, said)
+        # Not said of another setting, and said again of this one.
+        os.environ["BUNNY_BACKUPS"] = str(self.folder / "elsewhere")
+        self.assertNotIn("nothing was written", self.run_command("--last"))
+        os.environ["BUNNY_BACKUPS"] = str(self.storage)
+        self.assertIn("nothing was written", self.run_command("--last"))
+        backup.claim()
+        self.assertNotIn("nothing was written", self.run_command("--last"))
+
+    def test_a_set_with_no_backup_in_it_is_nothing_to_protect(self):
+        empty = self.folder / "empty"
+        os.environ["BUNNY_BACKUPS"] = str(empty)
+        backup._set_to_write(str(empty), date(2026, 3, 2), time.monotonic() + 60)
+        back_up(at(2, 10))
+        self.assertEqual(last_good(), at(2, 10))
+
+    def test_a_first_backup_that_fails_after_storing_does_not_lock_it_out(self):
+        os.environ["BUNNY_BACKUPS"] = str(self.folder / "new")
+        partly = 'for a in "$@"; do if [ "$a" = backup ]; then "$REAL" "$@"; exit 3; fi; done'
+        with self.restic_stand_in(partly), self.assertRaises(BackupFailed):
+            back_up(at(2, 10))
+        self.assertEqual(len(list(newest_copies())), 1)
+        self.assertIsNone(last_good())
+        back_up(at(2, 11))
+        self.assertEqual(last_good(), at(2, 11))
+
+    def test_a_server_that_was_backing_up_before_this_was_noted_carries_on(self):
+        with override_settings(DATA_DIR=self.data):
+            for name in ("backs-up-to", "last-good-to"):  # as the version before leaves it
+                (self.data / "backup" / name).unlink(missing_ok=True)
+            with mock.patch("builtins.input", side_effect=AssertionError("asked")):
+                back_up(at(1, 11))
+            self.assertEqual(last_good(), at(1, 11))
+            self.assertTrue((self.data / "backup" / "backs-up-to").is_file())
+
+    def test_there_is_nothing_to_confirm_where_it_may_back_up_already(self):
+        with override_settings(DATA_DIR=self.data):
+            with mock.patch("builtins.input", side_effect=AssertionError("asked")):
+                out = StringIO()
+                call_command("backup", "--confirm", stdout=out)
+        self.assertIn("nothing to confirm", out.getvalue())
+        self.assertIn("Backed up.", out.getvalue())
+
+    def test_nothing_is_confirmed_while_the_site_is_closed(self):
+        closed.close()
+        said = self.run_command("--confirm", typed="back up here")
+        self.assertIn("closed", said)
+        closed.open_site()
+        with self.assertRaises(backup.NotOurs):
+            back_up(at(2, 10))
+
+    def test_a_practice_server_confirms_nothing(self):
+        os.environ["BUNNY_PRACTICE"] = "1"
+        self.assertIn("practice server", self.run_command("--confirm", typed="back up here"))
+        backup.claim()
+        del os.environ["BUNNY_PRACTICE"]
+        with self.assertRaises(backup.NotOurs):
+            back_up(at(2, 10))
+
+
+class OwnBackupsTests(BackupTestCase):
+    """A server is never refused over backups that it made. See OthersBackupsTests."""
+
+    def record(self):
+        return self.data / "backup" / "backs-up-to"
+
+    def test_every_storage_it_has_backed_up_to_stays_its_own(self):
+        back_up(at(1, 10))
+        elsewhere = self.folder / "elsewhere"
+        for when, where in (
+            (at(2, 10), elsewhere),
+            (at(2, 11), self.storage),
+            (at(2, 12), elsewhere),
+        ):
+            os.environ["BUNNY_BACKUPS"] = str(where)
+            back_up(when)
+            self.assertEqual(last_good(), when)
+        self.assertEqual(
+            self.record().read_text().splitlines(), [str(self.storage), str(elsewhere)]
+        )
+
+    def test_a_run_with_a_wrong_setting_does_not_lock_it_out(self):
+        back_up(at(1, 10))
+        os.environ["BUNNY_BACKUPS"] = str(self.folder / "wrong")
+        refusing = 'for a in "$@"; do if [ "$a" = init ]; then echo "denied" >&2; exit 1; fi; done'
+        with self.restic_stand_in(refusing), self.assertRaisesMessage(BackupFailed, "denied"):
+            back_up(at(1, 11))
+        # Nothing could be written there, so it isn't noted.
+        self.assertEqual(self.record().read_text().splitlines(), [str(self.storage)])
+        os.environ["BUNNY_BACKUPS"] = str(self.storage)
+        back_up(at(1, 12))
+        self.assertEqual(last_good(), at(1, 12))
+
+    def test_a_damaged_record_does_not_defeat_a_good_backup(self):
+        back_up(at(1, 10))
+        cut_off = str(self.storage).encode()[:9]
+        for minute, damaged in enumerate((b"", cut_off, bytes([0, 255]) + b" altered")):
+            with self.subTest(damaged=damaged):
+                self.record().write_bytes(damaged)
+                back_up(at(1, 11, minute))
+                self.assertIn(os.fsencode(self.storage), self.record().read_bytes().split())
+
+    def test_nor_on_a_server_from_before_the_record_whose_first_try_since_was_not_good(self):
+        back_up(at(1, 10))
+        for name in ("backs-up-to", "last-good-to"):  # as the version before leaves it
+            (self.data / "backup" / name).unlink(missing_ok=True)
+        failing = 'for a in "$@"; do if [ "$a" = backup ]; then exit 1; fi; done'
+        with self.restic_stand_in(failing), self.assertRaises(BackupFailed):
+            back_up(at(1, 11))
+        self.record().write_bytes(b"")
+        back_up(at(1, 12))
+        self.assertEqual(last_good(), at(1, 12))
 
 
 class CommandTests(BackupTestCase):

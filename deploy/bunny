@@ -5,6 +5,7 @@
 #   sudo bunny manage <command>...  run one of the site's own commands (manage.py)
 #   sudo bunny status               say what is running, and when the last good backup was
 #   sudo bunny backup               back up now (the hourly timer does the same)
+#   sudo bunny backup --confirm     back up over backups this server neither made nor restored from
 #   sudo bunny recover              undo an update that was cut off, or start what is stopped
 #   sudo bunny restore [--replace]  put the newest good backup back (docs/running/restore.md)
 #   sudo bunny open                 let everyone back in, once a restore has been checked
@@ -1161,9 +1162,9 @@ cmd_tidy() {
     manage_in "$release" tidy
 }
 
-cmd_backup() {
-    recover_if_cut_off
-    check_settings
+# Shares the data with what else reads it, for a backup, waiting for an update to finish.
+# Returns 1, having said so, if a restore isn't finished, so that none is to be made.
+share_the_data_for_a_backup() {
     if ! take_data_lock -s 0; then
         say "$(busy_with) is running. The backup is made when it has finished."
         take_data_lock -s "$BACKUP_WAIT_SECONDS" ||
@@ -1172,12 +1173,33 @@ cmd_backup() {
     [[ ! -e $(marker) ]] || die "An update was cut off. Run: sudo bunny recover"
     # A database half restored must never become the newest backup. A restored one that
     # hasn't been opened isn't backed up either: the program sees to that (operations/backup.py).
-    if [[ -e $(restore_note) ]]; then
-        say "A restore isn't finished, so no backup is made."
-        return 0
-    fi
+    [[ ! -e $(restore_note) ]] && return
+    say "A restore isn't finished, so no backup is made."
+    return 1
+}
+
+cmd_backup() {
+    # Only a person gives --confirm: it asks for typed words (operations/backup.py).
+    local confirm=''
+    case ${1:-} in
+    '') ;;
+    --confirm) confirm=--confirm ;;
+    *) die "Use: sudo bunny backup, or sudo bunny backup --confirm" ;;
+    esac
+    recover_if_cut_off
+    check_settings
+    share_the_data_for_a_backup || return 0
     local release
     release=$(release_dir "$(current_commit)")
+    if [[ -n $confirm ]]; then
+        # Asked first, in a run of its own, which lets go of the data before it looks at the
+        # storage and waits for the words, so that no update or restore is held up meanwhile.
+        (cd "$release" &&
+            be_bunny "$(release_python "$release")" manage.py backup --confirm --leave-backup \
+                --lock-fd 9) || exit $?
+        share_the_data_for_a_backup || return 0
+        release=$(release_dir "$(current_commit)")
+    fi
     cd "$release"
     # In place of this shell, with the lock, which it lets go of once the database is copied.
     be_bunny "$(release_python "$release")" manage.py backup --lock-fd 9
@@ -1327,14 +1349,14 @@ main() {
     may-serve) cmd_may_serve ;;
     tidy) cmd_tidy ;;
     send-removals) cmd_send_removals ;;
-    backup) cmd_backup ;;
+    backup) cmd_backup "${2:-}" ;;
     restore) cmd_restore "${2:-}" ;;
     open) cmd_open ;;
     keys) cmd_keys ;;
     retry-keys) cmd_retry_keys ;;
     settle) settle ;;
     *)
-        echo "Usage: sudo bunny update <commit> | manage <command>... | status | recover | backup | restore [--replace] | open | tidy" >&2
+        echo "Usage: sudo bunny update <commit> | manage <command>... | status | recover | backup [--confirm] | restore [--replace] | open | tidy" >&2
         exit 2
         ;;
     esac

@@ -109,6 +109,14 @@ first_install() { # commit
         manage_in "$release" migrate --no-input
     else
         say "Making a new database."
+        # Notes left of an old database's backups mustn't let this empty one be backed up over
+        # them (operations/backup.py). Removed as bunny, and no link is followed.
+        if [[ -L $DATA/backup ]]; then
+            as_bunny rm -f -- "$DATA/backup"
+        else
+            as_bunny rm -f -- "$DATA/backup/backs-up-to" "$DATA/backup/last-good" \
+                "$DATA/backup/last-good-to"
+        fi
         # Only now may a database be made: everything else has BUNNY_DATABASE_MUST_EXIST.
         (
             exec 8>&- 9>&- # as in manage_in

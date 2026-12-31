@@ -130,6 +130,18 @@ class Command(BaseCommand):
             ) from None
         report(self, found)
         if closed.restore_unfinished():
+            # This server has restored from the backups, so it backs up there once opened.
+            # Before the restore's note goes: cut off here, the restore is run again.
+            try:
+                backup.claim()
+            except (backup.BackupFailed, OSError) as failed:
+                why = getattr(failed, "strerror", None) or failed
+                raise CommandError(
+                    "The restore isn't finished, and the site stays closed: it couldn't be "
+                    f"noted that this server may back up from now on ({why}). Put that right, "
+                    'such as a full disk ("If the disk is full" in docs/running/server.md), '
+                    "then run: sudo bunny restore"
+                ) from None
             made = closed.end_restore()
             when = "when that backup was made,"
             if made:

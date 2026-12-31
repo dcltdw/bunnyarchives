@@ -368,6 +368,18 @@ class CommandTests(RepeatCase):
         self.assertIs(closed.is_closed(), False)
         self.assertIn("open", said)
 
+    def test_a_restore_that_cannot_note_that_it_may_back_up_can_be_run_again(self):
+        self.restoring()
+        full = OSError(28, "No space left on device")
+        with mock.patch.object(backup, "claim", side_effect=full):
+            with self.assertRaises(CommandError) as stopped:
+                self.command("repeat_removals")
+        for part in ("isn't finished", "No space left on device", "sudo bunny restore"):
+            self.assertIn(part, str(stopped.exception))
+        self.assertIs(closed.restore_unfinished(), True)
+        self.command("repeat_removals")
+        self.assertIs(closed.restore_unfinished(), False)
+
     def test_an_unknown_kind_stops_the_restore(self):
         entry = self.on_the_list("banned")
         found = removals.repeat_missing()
@@ -1686,6 +1698,28 @@ class WholeRestoreTests(SimpleTestCase):
         self.manage("migrate", "-v", "0")
         self.python("from first_run.testing import set_up_site; set_up_site()")
         self.manage("backup")
+
+    def a_rebuilt_server_set_up_as_new(self):
+        shutil.rmtree(self.data)
+        self.data.mkdir(mode=0o700)
+        self.manage("migrate", "-v", "0")
+        self.python("from first_run.testing import set_up_site; set_up_site()")
+        self.assertIn("nothing was written", self.manage("backup", expect=1))
+
+    def test_after_a_restore_a_rebuilt_server_backs_up_with_nothing_to_confirm(self):
+        self.a_site_with_a_backup()
+        self.a_rebuilt_server_set_up_as_new()
+        self.manage("restore_backup", "--replace", typed="restore\n")
+        self.manage("repeat_removals")
+        self.assertIn("closed", self.manage("backup"))
+        self.manage("open_site")
+        self.assertIn("Backed up.", self.manage("backup"))
+
+    def test_a_restore_that_was_stopped_gives_no_leave_to_back_up(self):
+        self.a_site_with_a_backup()
+        self.a_rebuilt_server_set_up_as_new()
+        self.manage("restore_backup", "--replace", typed="no\n", expect=1)
+        self.assertIn("nothing was written", self.manage("backup", expect=1))
 
     def test_a_dropped_connection_at_the_question_leaves_the_site_open(self):
         self.a_site_with_a_backup()
