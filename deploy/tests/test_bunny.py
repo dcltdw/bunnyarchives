@@ -1368,6 +1368,36 @@ class BackupTests(BunnyTestCase):
         done = self.bunny("main backup </dev/null")
         self.assertEqual(done.returncode, 0, done.output)
 
+    def test_an_update_is_not_held_up_while_confirm_waits_for_the_words(self):
+        self.another_servers_backup()
+        done = self.bunny(
+            'mkfifo "$T/typed"\n'
+            'main backup --confirm <"$T/typed" >"$T/said" 2>&1 &\n'
+            "waiting=$!\n"
+            'exec 5>"$T/typed"\n'
+            'for _ in {1..600}; do grep -qs "to confirm" "$T/said" && break; sleep 0.1; done\n'
+            "updated=0 confirmed=0\n"
+            'bash -c \'source "$T/stand-ins.sh"; LOCK_SECONDS=2; main update "$NEW"\' 5>&- '
+            "|| updated=$?\n"
+            "echo 'back up here' >&5\n"
+            "exec 5>&-\n"
+            "wait $waiting || confirmed=$?\n"
+            'cat "$T/said"\n'
+            'echo "updated=$updated confirmed=$confirmed"'
+        )
+        self.assertIn("updated=0 confirmed=0", done.output)
+        self.assertIn("Backed up", (self.folder / "said").read_text())
+        self.assertEqual(self.current(), NEW)
+
+    def test_status_says_why_there_is_no_good_backup(self):
+        self.another_servers_backup()
+        self.assertNotEqual(self.bunny("main backup").returncode, 0)
+        self.restic_first("exit 1")  # status asks nothing of the storage
+        done = self.bunny("main status")
+        self.assertEqual(done.returncode, 0, done.output)
+        for part in ("Last good backup: none yet", "nothing was written", "backup --confirm"):
+            self.assertIn(part, done.output)
+
     def test_backup_takes_nothing_but_confirm(self):
         done = self.bunny("main backup --yes")
         self.assertNotEqual(done.returncode, 0, done.output)
@@ -2066,6 +2096,40 @@ class InstallTests(BunnyTestCase):
         done = self.install(OLD)
         self.assertNotEqual(done.returncode, 0)
         self.assertFalse(self.database.exists())
+
+    def records_of_backups(self):
+        folder = self.data / "backup"
+        folder.mkdir()
+        for name in ("backs-up-to", "last-good", "last-good-to", "checked"):
+            (folder / name).write_text("made up")
+        return folder
+
+    def test_a_new_database_is_not_given_an_old_ones_leave_to_back_up(self):
+        self.not_installed()
+        self.database.unlink()
+        folder = self.records_of_backups()
+        done = self.install(OLD)
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertEqual(sorted(path.name for path in folder.iterdir()), ["checked"])
+
+    def test_no_link_is_followed_to_take_that_leave_away(self):
+        self.not_installed()
+        self.database.unlink()
+        folder = self.records_of_backups()
+        elsewhere = self.folder / "elsewhere"
+        folder.rename(elsewhere)
+        folder.symlink_to(elsewhere)
+        done = self.install(OLD)
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertEqual(len(list(elsewhere.iterdir())), 4)
+        self.assertFalse(folder.is_symlink())
+
+    def test_a_database_that_is_there_keeps_its_leave(self):
+        self.not_installed()
+        folder = self.records_of_backups()
+        done = self.install(OLD)
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertEqual(len(list(folder.iterdir())), 4)
 
     def test_a_first_install_makes_the_database(self):
         self.not_installed()

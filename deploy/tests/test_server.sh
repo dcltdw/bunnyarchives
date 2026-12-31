@@ -57,9 +57,6 @@
 #     status says to run recover when the site or Caddy is stopped, and, with no update to undo,
 #     recover starts them. manage runs manage.py as the user bunny, with site.env's settings.
 #     restore puts the newest backup back and repeats what was removed since it was made. It
-#     A server that holds no record of having made or restored from what is stored, as one built
-#     again, writes nothing there and says "nothing was written", until a restore, or "backup
-#     --confirm" with "back up here" typed. One that was backing up already carries on.
 #     replaces a database only with --replace, asks for the word "restore" first and then, if
 #     anything is to be removed, lists it and asks for "remove" and how many. What it listed is
 #     also added to /var/lib/bunnyarchives-update/to-be-removed.txt, for root. It starts the site
@@ -69,6 +66,10 @@
 #     While /var/lib/bunnyarchives/restore-unfinished is there, as when a restore was cut off,
 #     the site and Caddy stay stopped, commands say "sudo bunny restore", which finishes it, and
 #     the backup and removals units do nothing without failing.
+#     A server that holds no record of having made or restored from what is stored, as one built
+#     again, writes nothing there and says "nothing was written", as "status" then does, until a
+#     restore, or "backup --confirm" with "back up here" typed. One that was backing up already
+#     carries on.
 #
 #   /opt/bunnyarchives/releases/<commit>/ is the repository at that commit, with its packages,
 #     and /opt/bunnyarchives/current links to the one in use. The site's process works in it.
@@ -896,7 +897,7 @@ nothing_is_backed_up_before_setup() {
     pass "nothing stored"
 }
 
-backups_run_by_themselves() {
+backups_run_by_themselves() { # how many are stored already, if any
     step "A set-up server is backed up by itself, every hour, and soon after its timer starts"
     systemctl is-enabled --quiet bunnyarchives-backup.timer || fail "not started at boot"
     systemctl is-active --quiet bunnyarchives-backup.timer || fail "the timer isn't running"
@@ -905,7 +906,7 @@ backups_run_by_themselves() {
     [[ $(systemctl show bunnyarchives-backup.timer --property=Persistent --value) == yes ]] ||
         fail "one missed while the server is off isn't made up"
     # A minute and systemd's slack, in theory; on GitHub it has taken three.
-    wait_for 420 "the timer's first backup" backed_up_more_than 0
+    wait_for 420 "a backup that the timer makes" backed_up_more_than "${1:-0}"
     wait_for 60 "it to end" no_backup_is_running
     pass "backed up"
 }
@@ -1167,6 +1168,8 @@ save(Update(role, {'tags': ['LetterReader']}, versions(role)), by=SYSTEM)
     # The restore is done as on a server built again, which may not back up until it has.
     forget_that_the_backups_are_ours
     expect_a_backup_to_be_refused ""
+    out=$(bunny status) || fail "bunny status failed: $out"
+    grep -qF "nothing was written" <<<"$out" || fail "status doesn't say why none is made: $out"
     systemctl start bunnyarchives-backup.service && fail "the unit didn't fail"
     systemctl reset-failed bunnyarchives-backup.service
 
@@ -1267,7 +1270,7 @@ upgrade_from_main() {
     on_site "from first_run.testing import set_up_site; set_up_site()" || fail "no setup"
     add_person ada@example.org
     stop_automatic_updates
-    local data out before had_backups=1 had_health=1 had_removals=1 reports
+    local data out before stored had_backups=1 had_health=1 had_removals=1 reports
     data=$(data_now)
     [[ -e /etc/systemd/system/bunnyarchives-backup.timer ]] || had_backups=
     [[ -e /etc/systemd/system/bunnyarchives-health.timer ]] || had_health=
@@ -1283,13 +1286,15 @@ upgrade_from_main() {
     git_ push --quiet "$SERVED" "$THIS:refs/heads/main"
     chmod -R go+rX "$SERVED"
     update_works "$THIS"
+    # Counted at once: the timer, just started, makes its first a minute later.
+    stored=$(stored_backups)
     expect_running "$THIS"
     expect_data_kept "$data"
     data=$(data_now) # with this version's database changes, for the next update to keep
     [[ -n $had_backups ]] || echo "The version before had no backups: they start now."
 
     # Nothing else is done to the server: the timer is there, and makes one.
-    backups_run_by_themselves
+    backups_run_by_themselves "$stored"
     hold_the_backups
     newest_backup_is_good
     status_says_when_the_last_backup_was

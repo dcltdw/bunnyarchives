@@ -1155,6 +1155,22 @@ cmd_tidy() {
     manage_in "$release" tidy
 }
 
+# Shares the data with what else reads it, for a backup, waiting for an update to finish.
+# Returns 1, having said so, if a restore isn't finished, so that none is to be made.
+share_the_data_for_a_backup() {
+    if ! take_data_lock -s 0; then
+        say "$(busy_with) is running. The backup is made when it has finished."
+        take_data_lock -s "$BACKUP_WAIT_SECONDS" ||
+            die "$(busy_with) is still running, so no backup was made."
+    fi
+    [[ ! -e $(marker) ]] || die "An update was cut off. Run: sudo bunny recover"
+    # A database half restored must never become the newest backup. A restored one that
+    # hasn't been opened isn't backed up either: the program sees to that (operations/backup.py).
+    [[ ! -e $(restore_note) ]] && return
+    say "A restore isn't finished, so no backup is made."
+    return 1
+}
+
 cmd_backup() {
     # Only a person gives --confirm: it asks for typed words (operations/backup.py).
     local confirm=''
@@ -1165,23 +1181,21 @@ cmd_backup() {
     esac
     recover_if_cut_off
     check_settings
-    if ! take_data_lock -s 0; then
-        say "$(busy_with) is running. The backup is made when it has finished."
-        take_data_lock -s "$BACKUP_WAIT_SECONDS" ||
-            die "$(busy_with) is still running, so no backup was made."
-    fi
-    [[ ! -e $(marker) ]] || die "An update was cut off. Run: sudo bunny recover"
-    # A database half restored must never become the newest backup. A restored one that
-    # hasn't been opened isn't backed up either: the program sees to that (operations/backup.py).
-    if [[ -e $(restore_note) ]]; then
-        say "A restore isn't finished, so no backup is made."
-        return 0
-    fi
+    share_the_data_for_a_backup || return 0
     local release
     release=$(release_dir "$(current_commit)")
+    if [[ -n $confirm ]]; then
+        # Asked first, in a run of its own, which lets go of the data before it looks at the
+        # storage and waits for the words, so that no update or restore is held up meanwhile.
+        (cd "$release" &&
+            be_bunny "$(release_python "$release")" manage.py backup --confirm --leave-backup \
+                --lock-fd 9) || exit $?
+        share_the_data_for_a_backup || return 0
+        release=$(release_dir "$(current_commit)")
+    fi
     cd "$release"
     # In place of this shell, with the lock, which it lets go of once the database is copied.
-    be_bunny "$(release_python "$release")" manage.py backup --lock-fd 9 $confirm
+    be_bunny "$(release_python "$release")" manage.py backup --lock-fd 9
 }
 
 # Sends what still waits of the removal list (operations/removals.py). A timer runs it each

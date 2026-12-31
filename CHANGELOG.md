@@ -18,7 +18,8 @@ starts a fresh one.
   ahead of the real ones. It says what it found and how to go on: restore them, after which
   backups carry on by themselves, or confirm with `sudo bunny backup --confirm`, which asks for
   typed words. Nothing confirms by itself. A server that is already backing up carries on after
-  `sudo bunny update` with nothing to do. `docs/running/server.md` says more.
+  `sudo bunny update` with nothing to do. Once a backup has been turned down,
+  `sudo bunny status` says why and what to run. `docs/running/server.md` says more.
 - Restoring. `sudo bunny restore` puts the newest good backup back, moving the database that was
   there aside, removes again whatever the removal list says was removed since, signs everyone out,
   and starts the site closed to all but root mode. `sudo bunny open` lets everyone back in. A

@@ -141,7 +141,10 @@ would then pass over. Such a server writes nothing to the storage, and `sudo bun
 CommandError: No backup was made, and nothing was written to the backups storage. It already holds backups that this server neither made nor restored from: the newest was made <date> <time> UTC, 3 days ago. ...
 ```
 
-It then names the two ways on. **Nearly always, you want the first:**
+**If this site was in use here and hasn't been rebuilt or moved, do neither, and tell whoever
+writes the program**: a server that has been backing up all along should never say this.
+
+Otherwise it names two ways on. **Nearly always, you want the first:**
 
 - **Put the stored backups back onto this server**: [Restoring the site](restore.md). After
   `sudo bunny open`, backups carry on by themselves.
@@ -203,7 +206,7 @@ is copied. Instead, it may say:
 | *The site isn't set up yet, so there is nothing to back up.* | Nothing is wrong, and nothing was stored. [Finish setting the site up](#9-run-the-setup-wizard). |
 | *The site is closed while a restore is checked, so no backup is made.* | A [restore](restore.md) hasn't been opened yet. Backups begin again after `sudo bunny open`. |
 | *Backups aren't set up here* | This shouldn't happen on the site's server: tell whoever writes the program. |
-| *nothing was written to the backups storage. It already holds backups that this server neither made nor restored from* | As [above](#backups). Nothing was stored. |
+| *nothing was written to the backups storage. It already holds backups that this server neither made nor restored from* | As [above](#backups). Nothing was stored. `sudo bunny status` says the same until it is put right. |
 | *CommandError:* and then why | This backup was not made, or doesn't count. The earlier ones are still there. |
 
 ### If backups are failing
@@ -294,7 +297,7 @@ wrong. [Finish setting it up](#9-run-the-setup-wizard).
 **After building a server again, don't wait for an email about it.** The alert has most likely been
 on since the old server stopped, and it sends nothing more while it stays on. It goes off, with a
 second email, at the new server's first good backup. Until then, `sudo bunny status` says *Last good
-backup: none yet*, and `sudo bunny backup` says why none is made.
+backup: none yet* and, once a backup has been turned down, why, and what to run.
 
 ### The certificate is running out
 

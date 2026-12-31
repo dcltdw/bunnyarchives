@@ -22,9 +22,9 @@ a database that is half restored, or not yet checked, can't become the newest ba
 
 Nothing is written either to storage that holds backups this server neither made nor restored
 from (NotOurs), until a person confirms with "sudo bunny backup --confirm". A server built
-again and set up as new would otherwise put its backups ahead of the real ones. A file in the
-data folder names the storage that is this server's (claim). It is in no backup and no settings
-file, so a server built again doesn't have it.
+again and set up as new would otherwise put its backups ahead of the real ones. Notes in the
+data folder name the storage that is this server's: every one it has written to, or been said to
+have. They are in no backup and no settings file, so a server built again has none.
 
 A backup counts as good, and its time is kept (last_good), only once restic has succeeded and
 lists it. The first of a day also fetches the newest of the day before, and opens it: until that
@@ -67,7 +67,10 @@ SETS_A_DAY = 3
 _SWITCH = {"": False, "0": False, "off": False, "1": True, "on": True}
 _BUCKET = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
 _NO_SET = 10  # how restic exits when there is nothing at the place it is given
-_OURS = "backs-up-to"  # in this server's own folder, the storage that is its own: see claim
+# This server's notes, in its own folder.
+_OURS = "backs-up-to"  # the storage that is its own, one a line: none is ever taken off
+_GOOD_AT = "last-good-to"  # where the last good backup went, should _OURS be damaged
+_REFUSED = "refused"  # the storage last refused, and the newest there, for "bunny status"
 
 
 class BackupFailed(Exception):
@@ -104,7 +107,9 @@ class NotOurs(Exception):
             "  - To put the stored backups back onto this server, read docs/running/restore.md, "
             "then run: sudo bunny restore --replace\n"
             "  - If what is on this server now is what should be backed up there, run: "
-            "sudo bunny backup --confirm"
+            "sudo bunny backup --confirm\n"
+            "If this site was in use here and hasn't been rebuilt or moved, do neither, and "
+            "tell whoever writes the program."
         )
 
 
@@ -176,28 +181,54 @@ def back_up(now: datetime, *, copied=None, within=TAKES_AT_MOST) -> None:
         # Before anything is written there.
         newest = _newest_of_others(stored, give_up)
         if newest:
+            _write(folder / _REFUSED, f"{stored}\n{newest.isoformat()}")
             raise NotOurs(newest)
-        # Noted before the first write: a backup that is stored and then fails must not leave
-        # this server taking it for another's.
-        _note_as_ours(stored)
         repository = _set_to_write(stored, now.date(), give_up)
+        # Noted once there is a set to write to, so that a wrong setting that can't be written
+        # to isn't, and before anything is sent, as a backup that is stored and then fails must
+        # not leave this server taking it for another's.
+        _note_as_ours(stored)
+        if last_good() is not None and _note(_GOOD_AT) is None:
+            _write(folder / _GOOD_AT, stored)  # backing up since before these notes were kept
         _send(repository, folder / "files", files, now, give_up)
         _check_the_day_before(stored, now.date(), folder, give_up)
+        # Before last-good, so that one without the other is from before these notes.
+        _write(folder / _GOOD_AT, stored)
         _write(folder / "last-good", now.isoformat())
     finally:
         os.close(lock)
 
 
-def others_backups() -> datetime | None:
+def others_backups(*, checked=None) -> datetime | None:
     """When the newest backup in the storage was made, if this server neither made nor restored
     from what is there, and so writes nothing until a person confirms. None if it may write.
 
-    Raises what back_up does where no backup can be made at all.
+    `checked` is called once the database has been looked at, before the storage is. Raises
+    what back_up does where no backup can be made at all.
     """
     stored = _where_to_write()
     if stored is None:
         return None
+    connection.close()
+    if checked:
+        checked()
     return _newest_of_others(stored, time.monotonic() + TAKES_AT_MOST)
+
+
+def refused() -> datetime | None:
+    """When the newest backup was made that a backup here was last refused over, if that still
+    stands. From this server's notes alone, so that "bunny status" never waits for the storage.
+    """
+    note = _note(_REFUSED)
+    if note is None or closed.is_closed():
+        return None
+    try:
+        about, newest = note.decode().split("\n")
+        newest = datetime.fromisoformat(newest)
+    except ValueError:
+        return None
+    stored = destination()
+    return None if about != stored or _is_ours(stored) else newest
 
 
 def claim() -> None:
@@ -331,21 +362,34 @@ def _newest_of_others(stored, give_up) -> datetime | None:
     """As others_backups, of the storage `stored`. Storage that can't be read raises
     BackupFailed: it is never taken for empty.
     """
-    try:
-        if (Path(settings.DATA_DIR) / "backup" / _OURS).read_bytes() == stored.encode():
-            return None
-    except FileNotFoundError:
-        # A server that was backing up before this was noted. One built again has neither.
-        if last_good() is not None:
-            return None
+    if _is_ours(stored):
+        return None
     for day in recent_days():
         if found := _newest_of(stored, day, give_up):
             return found[0].made_at
     return None
 
 
+def _is_ours(stored) -> bool:
+    """By this server's notes alone. A server built again has none of them."""
+    noted, good_at = _note(_OURS), _note(_GOOD_AT)
+    if noted is None and good_at is None:
+        return last_good() is not None  # backing up since before these notes were kept
+    return stored.encode() in (noted or b"").split(b"\n") or stored.encode() == good_at
+
+
+def _note(name) -> bytes | None:
+    try:
+        return (Path(settings.DATA_DIR) / "backup" / name).read_bytes()
+    except FileNotFoundError:
+        return None
+
+
 def _note_as_ours(stored):
-    _write(_own_folder() / _OURS, stored)
+    noted = (_note(_OURS) or b"").split(b"\n")
+    if stored.encode() not in noted:
+        lines = [line for line in (*noted, stored.encode()) if line]
+        _write(_own_folder() / _OURS, b"".join(line + b"\n" for line in lines))
 
 
 def _today() -> date:

@@ -21,6 +21,13 @@ CONFIRM = "back up here"
 
 
 def _last():
+    """When the last good backup was and, if backups are being refused, why."""
+    newest = backup.refused()
+    why = f"\n{backup.NotOurs(newest)}" if newest else ""
+    return _last_made() + why
+
+
+def _last_made():
     when = backup.last_good()
     if when is None:
         return "Last good backup: none yet."
@@ -28,6 +35,16 @@ def _last():
     if when > datetime.now(UTC):
         return f"{made}, which is in the future by this server's clock. Check the clock."
     return f"{made}, {backup.how_long_ago(when)}."
+
+
+def _letting_go(lock_fd):
+    """What lets go of bunny's lock on the data, if it gave one."""
+
+    def let_go():
+        if lock_fd is not None:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+
+    return let_go
 
 
 class Command(BaseCommand):
@@ -46,6 +63,11 @@ class Command(BaseCommand):
             help="back up to storage that holds backups this server neither made nor restored from",
         )
         parser.add_argument(
+            "--leave-backup",
+            action="store_true",
+            help="bunny's, with --confirm: only confirm, and leave the backup to a run after this",
+        )
+        parser.add_argument(
             "--within", type=int, default=backup.TAKES_AT_MOST, metavar="SECONDS",
             help="give up after this long",
         )
@@ -53,9 +75,12 @@ class Command(BaseCommand):
             "--lock-fd", type=int, help="bunny's: a lock to let go of once the database is copied"
         )
 
-    def handle(self, *args, last, confirm, within, lock_fd, **options):
+    def handle(self, *args, last, confirm, leave_backup, within, lock_fd, **options):
+        only_confirm = confirm and leave_backup
         try:
-            if backup.practice_server():
+            if only_confirm:
+                self._confirm(checked=_letting_go(lock_fd))
+            elif backup.practice_server():
                 self.stdout.write(PRACTICE)
             elif backup.destination() is None:
                 self.stdout.write(NOT_SET_UP)
@@ -65,8 +90,9 @@ class Command(BaseCommand):
                 if confirm:
                     self._confirm()
                 self._back_up(within, lock_fd)
-        except (backup.NotSetUp, backup.Closed) as why:
-            self.stdout.write(str(why))
+        except (backup.NotSetUp, backup.Closed, backup.Refused) as why:
+            if not only_confirm:  # else the run after this one says it
+                self.stdout.write(str(why))
         except backup.AlreadyRunning:
             self.stdout.write("A backup is already running, so this one was left to it.")
         except backup.NotOurs as why:
@@ -76,8 +102,8 @@ class Command(BaseCommand):
         ) as failed:
             raise CommandError(str(failed)) from None
 
-    def _confirm(self):
-        newest = backup.others_backups()
+    def _confirm(self, checked=None):
+        newest = backup.others_backups(checked=checked)
         if newest is None:
             self.stdout.write("There is nothing to confirm.")
             return
@@ -104,9 +130,5 @@ class Command(BaseCommand):
         backup.claim()
 
     def _back_up(self, within, lock_fd):
-        def let_go():
-            if lock_fd is not None:
-                fcntl.flock(lock_fd, fcntl.LOCK_UN)
-
-        backup.back_up(datetime.now(UTC), copied=let_go, within=within)
+        backup.back_up(datetime.now(UTC), copied=_letting_go(lock_fd), within=within)
         self.stdout.write("Backed up.")

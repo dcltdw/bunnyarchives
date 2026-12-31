@@ -178,7 +178,8 @@ It costs about $33 a month more, until one of the two is deleted.
 > run `sudo bunny backup --confirm`**, which would put it ahead of the real backups.
 >
 > Until you have restored, `sudo bunny backup` on such a server says that *nothing was written to
-> the backups storage*, and so does the hourly run in its log. That is as it should be.
+> the backups storage*, and so do the hourly run in its log and, after that, `sudo bunny status`.
+> On a server you have just built, that is as it should be.
 
 ## 2. Restore the backup
 

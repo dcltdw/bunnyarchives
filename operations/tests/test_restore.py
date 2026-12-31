@@ -368,6 +368,18 @@ class CommandTests(RepeatCase):
         self.assertIs(closed.is_closed(), False)
         self.assertIn("open", said)
 
+    def test_a_restore_that_cannot_note_that_it_may_back_up_can_be_run_again(self):
+        self.restoring()
+        full = OSError(28, "No space left on device")
+        with mock.patch.object(backup, "claim", side_effect=full):
+            with self.assertRaises(CommandError) as stopped:
+                self.command("repeat_removals")
+        for part in ("isn't finished", "No space left on device", "sudo bunny restore"):
+            self.assertIn(part, str(stopped.exception))
+        self.assertIs(closed.restore_unfinished(), True)
+        self.command("repeat_removals")
+        self.assertIs(closed.restore_unfinished(), False)
+
     def test_an_unknown_kind_stops_the_restore(self):
         entry = self.on_the_list("banned")
         found = removals.repeat_missing()
