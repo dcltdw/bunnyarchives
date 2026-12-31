@@ -10,6 +10,7 @@ can give the newer one another unit, bunny or Caddy. Downloads make little stand
 Nothing here runs as root or touches anything outside a temporary folder.
 """
 
+import fcntl
 import os
 import re
 import shutil
@@ -23,6 +24,8 @@ from pathlib import Path
 
 from django.conf import settings
 from django.test import SimpleTestCase
+
+from operations.tests.test_health import Listener
 
 BUNNY = settings.BASE_DIR / "deploy" / "bunny"
 RESTIC = shutil.which("restic")
@@ -678,6 +681,7 @@ class BunnyTests(BunnyTestCase):
             "bunnyarchives-health.timer",
             "bunnyarchives-tidy.timer",
             "bunnyarchives-keys-retry.timer",
+            "bunnyarchives-removals.timer",
         ):
             self.assertIn(f"systemctl enable --quiet --now {timer}", self.calls())
 
@@ -1365,6 +1369,119 @@ class BackupUnitTests(SimpleTestCase):
         script = (settings.BASE_DIR / "deploy" / "bunny").read_text()
         (keys,) = re.findall(r"^KEYS=(\S+)$", script, re.MULTILINE)
         self.assertIn(f"ConditionPathExists={keys}", service)
+
+
+A_REMOVAL = """
+from core.models import Role
+from core.save import SYSTEM, Create, Delete, save
+role = Role(name="Writers")
+save(Create(role), by=SYSTEM)
+save(Delete(role), by=SYSTEM)
+"""
+
+
+class SendRemovalsTests(BunnyTestCase):
+    """"bunny send-removals", which the timer runs each minute, with a folder in place of S3."""
+
+    def setUp(self):
+        super().setUp()
+        self.list = self.folder / "list"
+        self.list.mkdir()
+        manage(self.data, "shell", "-v", "0", "--no-imports", "-c", A_REMOVAL)  # nowhere to go
+
+    def settings_of(self, *lines):
+        with open(self.folder / "site.env", "a") as file:
+            file.writelines(f"{line}\n" for line in lines)
+
+    def sent(self):
+        return list(self.list.rglob("*.json"))
+
+    def test_it_sends_what_waits_and_is_quiet_when_nothing_does(self):
+        self.settings_of(f"BUNNY_REMOVALS=folder:{self.list}")
+        done = self.bunny("main send-removals")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertIn("Sent 1. 0 still waiting.", done.output)
+        self.assertEqual(len(self.sent()), 1)
+        done = self.bunny("main send-removals")
+        self.assertEqual((done.returncode, done.output), (0, ""))
+
+    def test_it_leaves_it_to_the_next_minute_while_an_update_has_the_data(self):
+        self.settings_of(f"BUNNY_REMOVALS=folder:{self.list}")
+        other = 'bash -c \'source "$T/stand-ins.sh"; main send-removals\' 9>&-'
+        done = self.bunny(f"take_data_lock -x 0 || exit 9\n{other}")
+        self.assertEqual((done.returncode, done.output), (0, ""))
+        self.assertEqual(self.sent(), [])
+
+    def test_it_leaves_a_cut_off_update_to_others(self):
+        self.settings_of(f"BUNNY_REMOVALS=folder:{self.list}")
+        self.marker.write_text("made up\n")
+        done = self.bunny("main send-removals")
+        self.assertEqual((done.returncode, done.output), (0, ""))
+        self.assertEqual(self.sent(), [])
+        self.assertTrue(self.marker.exists())
+        # Above all it starts nothing: a unit that runs each minute must never start the keys'.
+        self.assertEqual([call for call in self.calls() if call.startswith("systemctl")], [])
+
+    def test_an_update_has_to_wait_while_one_is_being_sent(self):
+        # What it marks as sent mustn't be written while an update copies the database.
+        listener = Listener()
+        self.addCleanup(listener.close)
+        self.settings_of(
+            "BUNNY_REMOVALS=s3://made-up-bunnyarchives-removals",
+            f"AWS_ENDPOINT_URL=http://127.0.0.1:{listener.port}",
+            "AWS_ACCESS_KEY_ID=made-up",
+            "AWS_SECRET_ACCESS_KEY=made-up",
+            "AWS_EC2_METADATA_DISABLED=true",
+            f"AWS_CONFIG_FILE={self.folder}/no-config",
+            f"AWS_SHARED_CREDENTIALS_FILE={self.folder}/no-credentials",
+        )
+        sending = subprocess.Popen(
+            self.command("main send-removals"),
+            env=self.environment,
+            cwd=self.folder,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        self.addCleanup(sending.kill)
+        deadline = time.monotonic() + 60
+        while not listener.held and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(listener.held, "nothing was sent")
+        with open(self.folder / "run" / "data.lock", "a") as lock:
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            output, _ = sending.communicate(timeout=60)
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # let go of when it ends
+        self.assertEqual(sending.returncode, 0, output)
+        self.assertIn("Sent 0. 1 still waiting.", output)
+
+
+class RemovalUnitTests(SimpleTestCase):
+    def unit(self, name):
+        text = (settings.BASE_DIR / "deploy" / "systemd" / name).read_text()
+        return [line for line in text.splitlines() if not line.startswith("#")]
+
+    def test_the_timer_sends_what_is_left_every_minute(self):
+        timer = self.unit("bunnyarchives-removals.timer")
+        for line in ("OnCalendar=minutely", "WantedBy=timers.target"):
+            self.assertIn(line, timer)
+        service = self.unit("bunnyarchives-removals.service")
+        for line in (
+            "Type=oneshot",
+            "ExecStart=/usr/local/sbin/bunny send-removals",
+            "ConditionPathExists=/run/bunnyarchives-keys/keys.json",
+            "TimeoutStartSec=2min",
+        ):
+            self.assertIn(line, service)
+        # As the backup's: it starts nothing of ours, above all not the keys.
+        pulls = ("Requires=", "Wants=", "Requisite=", "BindsTo=", "Upholds=")
+        self.assertFalse(
+            [line for line in service if line.startswith(pulls) and "bunnyarchives" in line]
+        )
+
+    def test_the_site_signs_in_to_aws_as_the_server_only(self):
+        self.assertIn("Environment=HOME=/nonexistent", self.unit("bunnyarchives.service"))
 
 
 # What install.sh does that needs a real server.

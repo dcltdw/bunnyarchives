@@ -8,7 +8,7 @@
 #   sudo bunny recover              undo an update that was cut off, or start what is stopped
 #
 # The units also run "bunny keys", "bunny retry-keys", "bunny recover --before-start",
-# "bunny may-serve" and "bunny tidy", and an update runs "bunny settle".
+# "bunny may-serve", "bunny tidy" and "bunny send-removals", and an update runs "bunny settle".
 #
 # An update that fails puts the old version and the data back itself. One that is cut off, by a
 # power cut or by being killed, can't. So before it changes the database it writes a note
@@ -994,6 +994,21 @@ cmd_backup() {
     be_bunny "$(release_python "$release")" manage.py backup --lock-fd 9
 }
 
+# Sends what still waits of the removal list (operations/removals.py). A timer runs it each
+# minute, so it never waits, and it leaves an update that was cut off to the backup and to
+# whoever runs bunny next: it must start nothing, the keys least of all. It shares the data lock
+# for as long as it runs, as it marks in the database what it sent.
+cmd_send_removals() {
+    check_settings
+    take_data_lock -s 0 || return 0 # an update has the database: the next minute will do
+    [[ ! -e $(marker) ]] || return 0
+    local release
+    release=$(release_dir "$(current_commit)")
+    cd "$release"
+    # In place of this shell, which keeps the lock for as long as the command runs.
+    be_bunny "$(release_python "$release")" manage.py send_removals
+}
+
 cmd_status() {
     local commit site web updating=
     recover_if_cut_off
@@ -1099,7 +1114,7 @@ main() {
     umask 022 # versions are read by bunny, whatever the shell that ran this had
     cd /
     case ${1:-} in
-    update | manage | status | recover | backup | may-serve | tidy | keys | retry-keys | settle)
+    update | manage | status | recover | backup | may-serve | tidy | send-removals | keys | retry-keys | settle)
         need_root "$@"
         ;;
     esac
@@ -1113,6 +1128,7 @@ main() {
     recover) cmd_recover "${2:-}" ;;
     may-serve) cmd_may_serve ;;
     tidy) cmd_tidy ;;
+    send-removals) cmd_send_removals ;;
     backup) cmd_backup ;;
     keys) cmd_keys ;;
     retry-keys) cmd_retry_keys ;;

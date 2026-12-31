@@ -1,0 +1,21 @@
+# Sends what still waits of the removal list: see operations/removals.py. The site sends each
+# removal as it is made; this is for what couldn't be sent then. The timer beside this runs it
+# every minute, and it does nothing, quietly, when nothing waits.
+#
+# An update puts this file in place while the bunny before it is still installed, which may not
+# know "send-removals". Only the timer asks for it, and only the newer bunny enables the timer.
+#
+# Nothing here may start bunnyarchives-keys.service: see bunnyarchives-backup.service. So it is
+# passed over, without failing, when there are no keys.
+[Unit]
+Description=bunnyarchives: send the removal list
+After=bunnyarchives-keys.service network-online.target
+Wants=network-online.target
+ConditionPathExists=/run/bunnyarchives-keys/keys.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/bunny send-removals
+# One run stops by itself well inside this. Whatever hangs, this ends it, so that the next can
+# run, and so that an update isn't kept waiting.
+TimeoutStartSec=2min

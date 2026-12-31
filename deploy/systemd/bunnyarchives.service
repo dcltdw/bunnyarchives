@@ -10,6 +10,8 @@ User=bunny
 Group=bunny
 EnvironmentFile=/etc/bunnyarchives/site.env
 Environment=BUNNY_KEYS_FILE=/run/bunnyarchives-keys/keys.json
+# It signs in to AWS as the server itself, to send removals: never with a sign-in left in a folder.
+Environment=HOME=/nonexistent
 ExecStart=/opt/bunnyarchives/current/deploy/start.sh
 Restart=always
 RestartSec=2
