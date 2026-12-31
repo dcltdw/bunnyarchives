@@ -28,6 +28,7 @@ from django.test import Client, SimpleTestCase, override_settings
 from django.utils import timezone
 
 from bunnyarchives.keys import get_key
+from cipherdb.base import open_file
 from core import tidy
 from core.grants import give, root_holder_ids, take_away
 from core.models import Change, Grant, Role
@@ -105,7 +106,25 @@ class RepeatCase(Elsewhere, BunnyTestCase):
 
     def restoring(self):
         """As `bunny restore` leaves things before the removals are repeated."""
+        self.agree_to_what_is_pending()
         closed.begin_restore(WHEN)
+
+    def agree_to_what_is_pending(self):
+        """As a person does by typing "remove N". Nothing if the list can't be read."""
+        try:
+            entries = removals.waiting()
+        except removals.ListUnreadable:
+            return
+        closed.agree([entry.name for entry in entries if not entry.problem])
+
+    def open_the_site(self):
+        """As "bunny open" does, with the answer typed."""
+        try:
+            pending = sum(count for _, count in removals.summary(removals.waiting()))
+        except removals.ListUnreadable:
+            pending = 0
+        self.command("open_site", "--ask", typed=f"remove {pending}")
+        return self.command("open_site")
 
     def assert_repeated(self, entries, done=1, absent=0):
         found = removals.repeat_missing()
@@ -342,7 +361,7 @@ class CommandTests(RepeatCase):
         self.assertIn(ada.pk, root_holder_ids())
         # Once someone else has root, opening does it first.
         give(cat.pk, tag="root", by=SYSTEM)
-        said = self.command("open_site")
+        said = self.open_the_site()
         self.assertNotIn(ada.pk, root_holder_ids())
         self.assertIs(closed.is_closed(), False)
         self.assertIn("open", said)
@@ -614,7 +633,7 @@ class SameIdTests(RepeatCase):
         with self.assertRaises(CommandError):
             self.skip(real_id, real_id)  # the id alone doesn't say which
         self.skip(forged, real_id)
-        said = self.command("open_site")  # which does the real one, now it is alone
+        said = self.open_the_site()  # which asks, and does the real one, now it is alone
         self.assertIn("Repeated 1 removal", said)
         self.assertFalse(self.held(grant))
         self.assertIs(closed.is_closed(), False)
@@ -643,7 +662,7 @@ class SameIdTests(RepeatCase):
         with self.assertRaises(CommandError):
             self.command("repeat_removals")
         self.skip(real_name, real_id)
-        self.command("open_site")
+        self.open_the_site()
         self.assertTrue(self.held(grant))  # as was chosen
         self.assertEqual(removals.repeat_missing().refused, ())
 
@@ -720,6 +739,116 @@ class StillToSendTests(RepeatCase):
         os.environ["BUNNY_PRACTICE"] = "1"
         self.assertEqual(restore.still_to_send(), 0)
         self.assertEqual(self.stored(), {})
+
+
+class AskTests(RepeatCase):
+    """Nothing is removed that a person hasn't been told of and agreed to: whoever holds a
+    server that has been broken into can add to the list.
+    """
+
+    def test_what_is_to_be_removed_is_counted_by_kind(self):
+        gone, app, other = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        for values in ({"record_id": gone}, {"record_id": gone}, {}):
+            self.on_the_list("deleted", **values)
+        self.on_the_list("deleted", record_kind="role")
+        self.on_the_list("deleted", record_kind="authenticator", record_id=app)
+        self.on_the_list("purged", record_kind="authenticator", record_id=app)
+        self.on_the_list("purged", record_kind="authenticator", record_id=other)
+        self.on_the_list("purged", names=["name"])
+        self.on_the_list("purged", record_kind="role", names=["name"])
+        for _ in range(3):
+            self.on_the_list("taken-away", record_kind="grant")
+        self.on_the_list("tags-dropped", record_kind="role", names=["Committer"])
+        self.on_the_list("password-changed", record_id=gone)
+        self.on_the_list("password-changed", record_id=gone)
+        self.on_the_list("banned")
+        self.store.put(f"2026/01/{uuid.uuid4()}.json", b"not an entry")
+        self.assertEqual(
+            removals.summary(removals.waiting()),
+            [
+                ("accounts deleted", 2),
+                ("other records deleted", 1),
+                ("people whose details are erased", 1),
+                ("other records whose details are erased", 1),
+                ("authenticator apps removed or reset", 2),
+                ("tags or Roles taken from people", 3),
+                ("Roles with tags taken out", 1),
+                ("passwords blanked, so that each needs a new one", 1),
+                ("of a kind this version doesn't know, so not carried out", 1),
+                ("unreadable or doubtful, so not carried out", 1),
+            ],
+        )
+
+    def test_what_has_been_done_is_not_counted(self):
+        save(Delete(a_role()), by=SYSTEM)
+        self.assertEqual(removals.summary(removals.waiting()), [])
+
+    def two_to_remove(self):
+        roles = a_role(), a_role("Readers")
+        self.since_the_backup(lambda: [save(Delete(role), by=SYSTEM) for role in roles])
+        return roles
+
+    def deleted(self, roles):
+        return [Role.all_objects.get(pk=role.pk).deleted for role in roles]
+
+    def test_a_restore_repeats_nothing_that_was_not_agreed_to(self):
+        roles = self.two_to_remove()
+        closed.begin_restore(WHEN)
+        first, _ = removals.waiting()
+        for agreed in ([], [first.name]):
+            with self.subTest(len(agreed)):
+                closed.agree(agreed)
+                with self.assertRaises(CommandError) as stopped:
+                    self.command("repeat_removals")
+                self.assertNotEqual(stopped.exception.returncode, 3)
+                self.assertIn("sudo bunny restore", str(stopped.exception))
+                self.assertEqual(self.deleted(roles), [False, False])
+                self.assertIs(closed.restore_unfinished(), True)
+        self.agree_to_what_is_pending()
+        self.command("repeat_removals")
+        self.assertEqual(self.deleted(roles), [True, True])
+        self.assertEqual(closed.agreed(), set())  # it was for that restore only
+
+    def test_opening_repeats_nothing_that_was_not_agreed_to(self):
+        roles = self.two_to_remove()
+        closed.close()
+        with self.assertRaises(CommandError) as stopped:
+            self.command("open_site")
+        self.assertIn("sudo bunny open", str(stopped.exception))
+        self.assertEqual(self.deleted(roles), [False, False])
+        self.assertIs(closed.is_closed(), True)
+
+    def test_opening_asks_first(self):
+        roles = self.two_to_remove()
+        closed.close()
+        for typed in ("", "yes", "remove", "remove 1"):
+            with self.subTest(typed=typed):
+                with self.assertRaises(CommandError) as stopped:
+                    self.command("open_site", "--ask", typed=typed)
+                self.assertIn("stays closed", str(stopped.exception))
+                self.assertEqual(closed.agreed(), set())
+        said = self.command("open_site", "--ask", typed="remove 2")
+        self.assertIn("other records deleted: 2", said)
+        self.assertEqual(self.deleted(roles), [False, False])  # it only asks
+        self.assertIs(closed.is_closed(), True)
+        self.command("open_site")
+        self.assertEqual(self.deleted(roles), [True, True])
+        self.assertIs(closed.is_closed(), False)
+        self.assertEqual(closed.agreed(), set())
+
+    def test_opening_asks_nothing_when_nothing_is_to_be_removed(self):
+        with mock.patch("builtins.input", side_effect=AssertionError("it asked")):
+            call_command("open_site", "--ask", stdout=StringIO())  # an open site
+            closed.close()
+            self.store.put(f"2026/01/{uuid.uuid4()}.json", b"not an entry")
+            call_command("open_site", "--ask", stdout=StringIO())  # nothing it would remove
+
+    def test_opening_with_a_list_that_cannot_be_read(self):
+        closed.close()
+        del os.environ["BUNNY_REMOVALS"]
+        with self.assertRaises(CommandError) as stopped:
+            self.command("open_site", "--ask", typed="remove 0")
+        self.assertIn("stays closed", str(stopped.exception))
 
 
 class AsideTidyTests(BunnyTestCase):
@@ -954,6 +1083,37 @@ class FindTests(BackupTestCase):
         give_up = time.monotonic() + 120
         repository = backup._set_to_write(str(self.storage), at(day).date(), give_up)
         backup._send(repository, folder, [DATABASE], at(day), give_up)
+
+    def test_what_a_backup_has_not_got_is_told_from_its_own_rows(self):
+        list_folder = self.folder / "list"
+        list_folder.mkdir()
+        os.environ["BUNNY_REMOVALS"] = f"folder:{list_folder}"
+        os.environ.pop("BUNNY_REMOVALS_BUCKET", None)
+        save(Delete(a_role()), by=SYSTEM)  # in the backup, and done
+        skipped = Removal(
+            id=uuid.uuid4(), what="banned", record_kind="person", record_id=uuid.uuid4(),
+            change_id=uuid.uuid4(), made_at=timezone.now(), names=[],
+        )
+        storage.open_storage(os.environ["BUNNY_REMOVALS"]).put(
+            removals.entry_name(skipped), removals.entry_data(skipped)
+        )
+        (entry,) = removals.waiting()
+        removals.skip(entry)  # in the backup too, as skipped
+        backup.back_up(at(3))
+        later = a_role("Readers")
+        save(Delete(later), by=SYSTEM)  # since the backup
+        path = self.find().folder / DATABASE
+        entries, lost = removals.preview(path)
+        self.assertEqual(([each.row.record_id for each in entries], lost), ([later.pk], 0))
+        self.assertEqual(removals.waiting(), [])  # this database has all three
+        # A backup from before there was a list has no rows at all.
+        opened = open_file(path, "database")
+        try:
+            opened.execute("DROP TABLE operations_removal")
+            opened.commit()
+        finally:
+            opened.close()
+        self.assertEqual(len(removals.preview(path)[0]), 3)
 
     def test_the_newest_good_one_is_taken_and_described(self):
         backup.back_up(at(1))
@@ -1238,6 +1398,29 @@ class WholeRestoreTests(SimpleTestCase):
                 self.assertFalse((self.data / "closed").exists(), said)
                 self.assertFalse((self.data / "restoring").exists(), said)
 
+    def test_with_the_list_out_of_reach_it_asks_whether_to_go_on(self):
+        self.a_site_with_a_backup()
+        self.python("save(Create(Role(name='Made Up', tags=[])), by=SYSTEM)\n")
+        self.manage("backup")
+        self.python("save(Delete(Role.objects.get(name='Made Up')), by=SYSTEM)\n")
+        (self.folder / "list").rename(self.folder / "away")
+        was = self.database.read_bytes()
+        said = self.manage("restore_backup", "--replace", expect=1, typed="restore\n")
+        self.assertIn("can't be read just now", said)
+        self.assertIn("stays closed", said)
+        self.assertIn('Type "go on"', said)
+        self.assertEqual(self.database.read_bytes(), was)
+        self.assertFalse((self.data / "closed").exists())
+        self.manage("restore_backup", "--replace", typed="restore\ngo on\n")
+        self.manage("migrate", "-v", "0")
+        # The list is back by now: what is on it was never shown, so none of it is done.
+        (self.folder / "away").rename(self.folder / "list")
+        said = self.manage("repeat_removals", expect=1)
+        self.assertIn("sudo bunny restore", said)
+        self.manage("restore_backup", typed="restore\nremove 1\n")
+        self.manage("migrate", "-v", "0")
+        self.assertIn("Repeated 1 removal", self.manage("repeat_removals"))
+
     def test_what_a_newer_backup_needs_is_said_as_it_can_be_done(self):
         self.manage("migrate", "-v", "0")
         self.python("from first_run.testing import set_up_site; set_up_site()")
@@ -1299,7 +1482,23 @@ class WholeRestoreTests(SimpleTestCase):
         self.assertFalse((self.data / "closed").exists())
         self.assertFalse((self.data / "before-restore").exists())
 
-        said = self.manage("restore_backup", "--replace", typed="restore\n")
+        # And told what it would remove, and asked again: the count has to be typed.
+        for typed in ("restore\n", "restore\nyes\n", "restore\nremove 2\n"):
+            said = self.manage("restore_backup", "--replace", expect=1, typed=typed)
+            self.assertIn("Nothing was replaced", said)
+            self.assertIn('Type "remove 3"', said)
+        for line in (
+            "other records deleted: 1",
+            "Roles with tags taken out: 1",
+            "passwords blanked, so that each needs a new one: 1",
+        ):
+            self.assertIn(line, said)
+        self.assertEqual(self.database.read_bytes(), was)
+        self.assertFalse((self.data / "closed").exists())
+        self.assertFalse((self.data / "before-restore").exists())
+        self.assertFalse((self.data / "restore-agreed").exists())
+
+        said = self.manage("restore_backup", "--replace", typed="restore\nremove 3\n")
         self.assertIn("1 account", said)
         self.assertIn("damaged", said)  # the newer one, passed over
         # Said before it is asked: which backup, and how old.

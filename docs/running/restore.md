@@ -204,6 +204,10 @@ Stopping the site.
 Looking for the newest good backup. This can take a few minutes.
 The backup to be restored was made <date> <time> UTC, 25 minutes ago. It holds 96 accounts, last changed <date> <time> UTC.
 The database here now holds 0 accounts, with nothing ever changed. It is moved aside, not deleted.
+2 removals on the list aren't in that backup. They are carried out once it is in place, except where it says not. Some may be about things newer than the backup.
+  accounts deleted: 1
+  tags or Roles taken from people: 1
+If that is far more than you expect, stop, and ask the other volunteer and whoever wrote the program.
 Type "restore" to restore that backup, or anything else to stop:
 ```
 
@@ -211,13 +215,29 @@ Type "restore" to restore that backup, or anything else to stop:
 accounts? Lines that start *Passed over:* name newer backups that couldn't be used, and why, so
 the one offered is older than it might have been.
 
+**Then look at what is to be removed.** The removal list holds what has been deleted or taken
+away, so that a restore doesn't bring it back. A backup that is up to an hour old lacks only the
+removals of the last hour or so, which is usually a handful or none; an older one lacks more. A
+server that has been broken into could have added false ones, which would remove real people's
+accounts and roles.
+
+**If a number is far larger than you expect, stop** (press Enter), and ask the other volunteer and
+whoever wrote the program. Saying no changes nothing on the server, and it doesn't take false
+entries off the list: they are still there the next time.
+
 **If it asks you to type `older`**, a newer backup is there and couldn't be fetched or listed,
 though it was tried three times. That is often a passing trouble. **Press Enter to stop, and try
 again later.** Type `older` only if it has gone on failing and you accept losing what it says
 will be lost. It is a separate question from the one above, which still follows.
 
-To go on, type `restore` and press Enter. Anything else stops, *Nothing was replaced*, and the
-site is started again as it was.
+To go on, type `restore` and press Enter. If anything is to be removed, it then asks you to type
+`remove` and the total, such as `remove 2`. Anything else, at either question, stops: *Nothing was
+replaced*, and the site is started again as it was.
+
+**If it says the removal list can't be read just now**, it can't tell you what would be removed.
+The safe choice is to stop, and try again later. If you type `go on`, the backup is put back, but
+the site stays closed and stopped until the list can be read: run `sudo bunny restore` again
+then, and it asks you about the removals.
 
 You then see:
 
@@ -257,6 +277,7 @@ Instead, it may say:
 | *The database couldn't be changed* | The site is kept stopped. Run `sudo bunny restore` once more. If it says the same, see [If it stops part way](#if-it-stops-part-way). |
 | *What was removed hasn't all been repeated* | The same. |
 | *The removal list couldn't be read, so the restore isn't finished* | The site is kept stopped. Run `sudo bunny restore` again later. |
+| *removals on the list haven't been agreed to* | More has come onto the list since you were asked. Run `sudo bunny restore` again: it shows the new total. |
 | *These could not be repeated* | The restore is done. See [If a removal could not be repeated](#if-a-removal-could-not-be-repeated). |
 
 ## 3. Move the web address
@@ -390,8 +411,11 @@ When everything above is right, on the server:
 sudo bunny open
 ```
 
-You should see *The site is open.* It reads the removal list once more first, and does and prints
-anything that has come onto it since. If it says the list couldn't be read, try again later. If it
+You should see *The site is open.* It reads the removal list once more first. If more is to be
+removed, such as something that has come onto the list since, it says how many of each kind and
+asks you to type `remove` and the total: look at the numbers as in
+[step 2](#2-restore-the-backup). If you type anything else, nothing is removed and the site stays
+closed. If it says the list couldn't be read, try again later. If it
 says *The site doesn't answer, so nothing was changed*, run `sudo bunny recover`, then
 `sudo bunny open` again.
 
@@ -438,7 +462,8 @@ sudo bunny status
 ```
 
 - *A restore isn't finished, so the site is kept stopped*: run `sudo bunny restore`, without
-  `--replace`. It starts the restore over. Don't delete any file to get the site started.
+  `--replace`. It starts the restore over, and asks its questions again. Don't delete any file
+  to get the site started.
 - *The site is closed to all but root mode*, and nothing about an unfinished restore, though the
   restore never said *Restored*:
   - if it had not said *The backup is in place*, nothing was replaced. Run

@@ -1098,7 +1098,12 @@ cmd_open() {
     # Not said to be open while nobody could reach it.
     { wait_for_site && web_server_answers; } ||
         die "The site doesn't answer, so nothing was changed. Run: sudo bunny recover, then sudo bunny open"
-    keep_what_was_removed "$(release_dir "$(current_commit)")" open_site
+    local release
+    release=$(release_dir "$(current_commit)")
+    # If there is more to remove, it is asked about first, on the screen: what the run after
+    # it prints goes into a file, where a question wouldn't be seen.
+    manage_in "$release" open_site --ask
+    keep_what_was_removed "$release" open_site
 }
 
 # ------------------------------------------------------------------- the other commands

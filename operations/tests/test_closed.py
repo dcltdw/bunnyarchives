@@ -11,6 +11,7 @@ from unittest import mock
 from django.core.management import call_command
 from django.test import Client, override_settings
 from django.urls import get_resolver
+from django.utils import timezone
 
 from core.grants import give
 from core.models import Role
@@ -130,6 +131,23 @@ class NoteTests(DataFolder, BunnyTestCase):
             call_command("backup", stdout=said)  # not a failure: the timer runs it
         self.assertIn("closed", said.getvalue())
         self.assertFalse((self.data / "daily").exists())
+
+
+class AgreedTests(DataFolder, BunnyTestCase):
+    def test_what_was_agreed_to_is_kept_until_the_restore_ends(self):
+        self.assertEqual(closed.agreed(), set())
+        closed.agree(["2026/01/a.json", "odd \udcff name"])
+        self.assertEqual(closed.agreed(), {"2026/01/a.json", "odd \udcff name"})
+        closed.begin_restore(timezone.now())
+        self.assertEqual(len(closed.agreed()), 2)
+        closed.end_restore()
+        self.assertEqual(closed.agreed(), set())
+
+    def test_a_note_that_cannot_be_understood_agrees_to_nothing(self):
+        for garbage in (b"", b"not json", b'{"a": 1}', b"[1, 2]", b'"2026/01/a.json"', b"\xff"):
+            with self.subTest(garbage):
+                (self.data / "restore-agreed").write_bytes(garbage)
+                self.assertEqual(closed.agreed(), set())
 
 
 class PagesTests(DataFolder, RootModeTestCase):

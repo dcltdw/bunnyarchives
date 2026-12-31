@@ -1,6 +1,6 @@
 """Closing the site while a restore is done and checked.
 
-Two files in the data folder say so, so that a database put back from a backup can't change
+Files in the data folder say so, so that a database put back from a backup can't change
 them:
 
 * `closed`: only root mode gets past signing in (operations.middleware), and no backup is made
@@ -11,8 +11,11 @@ them:
   what counts.
 
 deploy/bunny looks for both by name.
+
+A third, `restore-agreed`, lists the removals a person has said may be carried out again.
 """
 
+import json
 import os
 from datetime import datetime
 from pathlib import Path
@@ -21,6 +24,7 @@ from django.conf import settings
 
 CLOSED = "closed"
 UNFINISHED = "restore-unfinished"
+AGREED = "restore-agreed"
 
 
 class Unfinished(Exception):
@@ -82,8 +86,31 @@ def end_restore() -> datetime | None:
     backup_time did.
     """
     made_at = backup_time()
+    forget_agreed()
     _remove(UNFINISHED)
     return made_at
+
+
+def agree(names) -> None:
+    """Note the names of the entries on the removal list that a person has agreed to."""
+    _write(AGREED, json.dumps(sorted(names)))
+
+
+def agreed() -> set[str]:
+    """What was noted. Nothing if there is no note, or it can't be understood: the person is
+    asked again.
+    """
+    try:
+        names = json.loads(_path(AGREED).read_bytes())
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        return set()
+    return set(names)
+
+
+def forget_agreed() -> None:
+    _remove(AGREED)
 
 
 def _path(name) -> Path:

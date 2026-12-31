@@ -24,7 +24,10 @@ starts a fresh one.
   can't be repeated keeps the site closed until it is put right, or skipped by its ID after a
   typed confirmation (`sudo bunny manage repeat_removals --skip <ID>`). A server already built
   gets all this with `sudo bunny update`. `docs/running/restore.md` says how, including a
-  practice restore in Oregon that writes nothing.
+  practice restore in Oregon that writes nothing. Before anything is removed, it says how many
+  removals the backup lacks, by kind, and has the number typed, as a server that has been broken
+  into could add to the list; `sudo bunny open` asks the same about anything that has come onto
+  the list since.
 - The removal list, so that restoring a backup can't bring back what was removed. Deletions,
   purges of personal data (a reset authenticator app among them), Roles and tags taken away from
   people, tags taken out of a Role, and changed passwords are added to the removals bucket as they

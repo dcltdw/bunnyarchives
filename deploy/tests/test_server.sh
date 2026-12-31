@@ -57,8 +57,8 @@
 #     status says to run recover when the site or Caddy is stopped, and, with no update to undo,
 #     recover starts them. manage runs manage.py as the user bunny, with site.env's settings.
 #     restore puts the newest backup back and repeats what was removed since it was made. It
-#     replaces a database only with --replace, asks for the word "restore" first, and starts the
-#     site closed: every page but signing in refuses, and nothing is backed up until "bunny open".
+#     replaces a database only with --replace, asks for the word "restore" first and then, if
+#     anything is to be removed, for "remove" and how many, and starts the site closed: every page but signing in refuses, and nothing is backed up until "bunny open".
 #     What it removed again is kept in /var/lib/bunnyarchives-update/removed-again.txt, for
 #     root. "open" says nothing is open while the site doesn't answer.
 #     While /var/lib/bunnyarchives/restore-unfinished is there, as when a restore was cut off,
@@ -1072,10 +1072,11 @@ expect_closed() {
     answers || fail "/up/ doesn't answer while the site is closed"
 }
 
-# "bunny restore $@", with the word it asks for typed.
+# "bunny restore $@", answering what it asks: the word, and, as there is one removal to carry
+# out again, "remove" with that number.
 restore_works() {
     local status=0
-    timeout 900 bunny restore "$@" <<<restore >"$WORK/restore.log" 2>&1 || status=$?
+    timeout 900 bunny restore "$@" <<<$'restore\nremove 1' >"$WORK/restore.log" 2>&1 || status=$?
     cat "$WORK/restore.log"
     ((status == 0)) || fail "bunny restore failed with $status"
 }
@@ -1106,6 +1107,15 @@ save(Update(role, {'tags': ['LetterReader']}, versions(role)), by=SYSTEM)
     ((status != 0 && status != 124)) || fail "it replaced a database without --replace"
     grep -qF -- --replace "$WORK/restore.log" || fail "it didn't say how to replace it"
     answers || fail "the site was stopped"
+
+    # Answering only the first question: what it would remove is said, and nothing changes.
+    status=0
+    timeout 900 bunny restore --replace <<<restore >"$WORK/restore.log" 2>&1 || status=$?
+    cat "$WORK/restore.log"
+    ((status != 0 && status != 124)) || fail "it restored without being told to remove"
+    grep -qF "Roles with tags taken out: 1" "$WORK/restore.log" || fail "it didn't say what it would remove"
+    grep -qF "Nothing was replaced" "$WORK/restore.log" || fail "it didn't say nothing was replaced"
+    wait_for 60 "the site to answer" answers
 
     restore_works --replace
     grep -qF "Repeated 1 removal" "$WORK/restore.log" || fail "it didn't say what it repeated"

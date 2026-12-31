@@ -1410,7 +1410,19 @@ class RestoreTests(BunnyTestCase):
         answer = manage(self.data, "shell", "-v", "0", "--no-imports", "-c", LOOK_AT_THE_ROLE)
         return answer.split()[-1]
 
-    def restore(self, script="", typed="restore", arguments="--replace"):
+    def on_the_list(self, what, record_kind, record_id, names=""):
+        """A removal added to the list by hand. Returns its id."""
+        entry = "11111111-2222-4333-8444-555555555555"
+        (self.removals / "2026" / "01").mkdir(parents=True, exist_ok=True)
+        (self.removals / "2026" / "01" / f"{entry}.json").write_text(
+            f'{{"version": 1, "id": "{entry}", "what": "{what}", '
+            f'"record_kind": "{record_kind}", "record_id": "{record_id}", "person_id": null, '
+            f'"names": [{names}], "change_id": "{entry}", '
+            '"made_at": "2026-01-02T00:00:00+00:00"}'
+        )
+        return entry
+
+    def restore(self, script="", typed="$'restore\\nremove 1'", arguments="--replace"):
         # Not through a pipe, which would run bunny in a shell of its own, and a power cut
         # must end the very one.
         return self.bunny(f"{script}\nmain restore {arguments} <<<{typed}")
@@ -1545,14 +1557,8 @@ class RestoreTests(BunnyTestCase):
 
     def test_a_removal_that_cannot_be_repeated_leaves_the_site_closed_until_skipped(self):
         self.a_backup_and_then_a_removal()
-        entry = "11111111-2222-4333-8444-555555555555"
-        (self.removals / "2026" / "01").mkdir(parents=True, exist_ok=True)
-        (self.removals / "2026" / "01" / f"{entry}.json").write_text(
-            f'{{"version": 1, "id": "{entry}", "what": "made-up", "record_kind": "person", '
-            f'"record_id": "{entry}", "person_id": null, "names": [], '
-            f'"change_id": "{entry}", "made_at": "2026-01-02T00:00:00+00:00"}}'
-        )
-        done = self.restore()
+        entry = self.on_the_list("made-up", "person", "99999999-2222-4333-8444-555555555555")
+        done = self.restore(typed="$'restore\\nremove 2'")
         self.assertEqual(done.returncode, 3, done.output)
         self.assertIn(entry, done.output)
         self.assertIn(entry, self.repeated())
@@ -1642,6 +1648,42 @@ class RestoreTests(BunnyTestCase):
         done = self.bunny("main open")
         self.assertEqual(done.returncode, 0, done.output)
         self.assertIn("The site is open", done.output)
+
+    def test_saying_no_to_the_removals_leaves_the_site_as_it_was(self):
+        self.a_backup_and_then_a_removal()
+        was = self.look()
+        done = self.restore(typed="restore")  # and nothing to the question after it
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn("Roles with tags taken out: 1", done.output)
+        self.assertIn('Type "remove 1"', done.output)
+        self.assertIn("Nothing was replaced", done.output)
+        self.assertEqual(self.look(), was)
+        self.assertFalse(self.closed.exists())
+        self.assertFalse(self.unfinished.exists())
+        self.assertFalse((self.data / "before-restore").exists())
+        for unit in ("bunnyarchives.service", "caddy.service"):
+            self.assertTrue(self.up(unit).exists(), done.output)
+
+    def test_open_asks_on_the_screen_before_removing_anything_more(self):
+        self.a_backup_and_then_a_removal()
+        self.assert_restored(self.restore())
+        role = manage(
+            self.data, "shell", "-v", "0", "--no-imports", "-c",
+            'from core.models import Role\nprint(Role.objects.get(name="Made Up").pk)',
+        ).split()[-1]
+        self.on_the_list("tags-dropped", "role", role, '"LetterReader"')
+        kept = self.repeated()
+        done = self.bunny("main open <<<no")
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn('Type "remove 1"', done.output)
+        self.assertEqual(self.repeated(), kept)  # the question isn't in the file, out of sight
+        self.assertTrue(self.closed.exists())
+        self.assertEqual(self.tags(), "LetterReader")
+        done = self.bunny("main open <<<'remove 1'")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertFalse(self.closed.exists())
+        self.assertNotEqual(self.tags(), "LetterReader")
+        self.assertIn("Repeated 1 removal", done.output)
 
     def test_a_restore_that_replaced_the_database_never_says_that_it_did_not(self):
         self.a_backup_and_then_a_removal()

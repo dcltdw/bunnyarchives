@@ -48,6 +48,23 @@ def report(command, found):
         )
 
 
+def describe_waiting(command, entries, lost=0) -> int:
+    """Say how many removals of each kind there are among these. Returns the number to type."""
+    counts = removals.summary(entries)
+    total = sum(count for _, count in counts)
+    for label, count in counts:
+        command.stdout.write(f"  {label}: {count}")
+    if lost:
+        command.stdout.write(
+            f"Also, the list lacks {lost} that should be on it: tell whoever writes the program."
+        )
+    command.stdout.write(
+        "If that is far more than you expect, stop, and ask the other volunteer and whoever "
+        "wrote the program."
+    )
+    return total
+
+
 class Command(BaseCommand):
     help = "End every sign-in and repeat the removals made since the database's backup."
     requires_system_checks = []
@@ -63,8 +80,12 @@ class Command(BaseCommand):
             return
         Session.objects.all().delete()
         self.stdout.write("Everyone is signed out.")
+        # Never asked here: what this prints goes to a file. restore_backup has asked.
         try:
-            found = removals.repeat_missing()
+            found = removals.repeat_missing(agreed=closed.agreed())
+        except removals.NotAgreed as why:
+            again = "restore" if closed.restore_unfinished() else "open"
+            raise CommandError(f"{why} Run: sudo bunny {again}") from None
         except removals.ListUnreadable as why:
             raise CommandError(
                 "The removal list couldn't be read, so the restore isn't finished and the "

@@ -7,7 +7,9 @@ neither waits for storage. What couldn't be sent, `send_waiting` sends later.
 
 `register` says what counts as a removal: how to notice one in what a save wrote, and how to
 do it again, which is what a restore does with each entry its database doesn't have:
-`repeat_missing`.
+`repeat_missing`. A person is first told how many of each kind there are (`preview`,
+`waiting`, `summary`) and agrees to them, as whoever holds a server that has been broken into
+can add entries that remove what they like.
 """
 
 import json
@@ -26,6 +28,7 @@ from datetime import UTC, datetime
 from django.db import OperationalError, transaction
 from django.utils import timezone
 
+from cipherdb.base import open_file
 from core.models import Change, Grant
 from core.records import all_kinds
 from core.save import (
@@ -71,6 +74,22 @@ _NAME = re.compile(
 # else is taken from an entry, so nothing from one can disguise what is printed.
 _WORD = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 _SHARES = "shares its id with another entry on the list, so neither is done until one is skipped"
+
+# What a person is told of before agreeing: the words for each kind of removal, in order.
+_ACCOUNTS = "accounts deleted"
+_DELETED = "other records deleted"
+_DETAILS = "people whose details are erased"
+_ERASED = "other records whose details are erased"
+_APPS = "authenticator apps removed or reset"
+_TAKEN = "tags or Roles taken from people"
+_DROPPED = "Roles with tags taken out"
+_PASSWORDS = "passwords blanked, so that each needs a new one"
+_UNKNOWN = "of a kind this version doesn't know, so not carried out"
+_DOUBTFUL = "unreadable or doubtful, so not carried out"
+_LABELS = (
+    _ACCOUNTS, _DELETED, _DETAILS, _ERASED, _APPS, _TAKEN, _DROPPED, _PASSWORDS, _UNKNOWN,
+    _DOUBTFUL,
+)
 
 _kinds = {}  # what -> (find, repeat)
 # .ids: rows this thread has written and not yet tried to send. .repeating: see _unnoted.
@@ -259,6 +278,10 @@ class ListUnreadable(Exception):
     """The list couldn't be read, or isn't this site's. Nothing was repeated, or not all."""
 
 
+class NotAgreed(Exception):
+    """There is something to remove that nobody has been asked about. Nothing was repeated."""
+
+
 @dataclass(frozen=True)
 class Repeated:
     done: int  # entries that were repeated
@@ -316,16 +339,67 @@ def _role_of(row) -> str:
     return names.values_list("name", flat=True).first() or ""
 
 
-def repeat_missing() -> Repeated:
+def waiting() -> list[Entry]:
+    """What `repeat_missing` has still to do here. Raises ListUnreadable."""
+    return _missing()[0]
+
+
+def preview(database) -> tuple[list[Entry], int]:
+    """What there would be to do if the database in the file `database` were put in place:
+    the entries it has no row for, and how many it says are stored aren't there. Nothing is
+    changed. Raises ListUnreadable.
+    """
+    return _missing(_rows_in(database))
+
+
+def summary(entries: list[Entry]) -> list[tuple[str, int]]:
+    """How many of each kind of removal there are among these, in words. Records are
+    counted, so a record that two entries are about counts once.
+    """
+    found = {label: set() for label in _LABELS}
+    for entry in entries:
+        row = entry.row
+        if entry.problem:
+            found[_DOUBTFUL].add(entry.name)
+            continue
+        if row.what not in _kinds:
+            found[_UNKNOWN].add(entry.name)
+            continue
+        if row.what in ("deleted", "purged") and row.record_kind == "authenticator":
+            label = _APPS
+        elif row.what == "deleted":
+            label = _ACCOUNTS if row.record_kind == "person" else _DELETED
+        elif row.what == "purged":
+            label = _DETAILS if row.record_kind == "person" else _ERASED
+        else:
+            label = {
+                "taken-away": _TAKEN,
+                "tags-dropped": _DROPPED,
+                "password-changed": _PASSWORDS,
+            }.get(row.what, _UNKNOWN)
+        found[label].add(row.record_id)
+    return [(label, len(each)) for label, each in found.items() if each]
+
+
+def repeat_missing(agreed: set[str] | None = None) -> Repeated:
     """Repeat every removal on the list that this database has no row for, oldest first.
 
     Each is done as the program itself, and its entry is saved as a row under its own id in
     the same transaction, so that neither happens without the other, and no later restore of
     this database repeats it. What can't be done is left, and listed in `refused`. Nothing is
     written to storage, so it works on a practice server too.
+
+    With `agreed`, the names of the entries a person has said may be carried out, raises
+    NotAgreed, having done nothing, if there is one to carry out that isn't among them.
     """
     done, absent, refused, repeated = 0, 0, [], []
     entries, lost = _missing()
+    if agreed is not None:
+        if more := sum(not entry.problem and entry.name not in agreed for entry in entries):
+            what = "1 removal on the list hasn't" if more == 1 else (
+                f"{more} removals on the list haven't"
+            )
+            raise NotAgreed(f"{what} been agreed to, so nothing was removed.")
     for entry in entries:
         if entry.problem:
             refused.append(entry.described())
@@ -393,9 +467,37 @@ def _unnoted():
         _new.repeating = before
 
 
-def _missing() -> tuple[list[Entry], int]:
+# What _missing needs of each row.
+_ROW = ("id", "what", "made_at", "names", "sent_at")
+
+
+def _rows_in(database) -> list[tuple]:
+    """The removal rows of the database in this file, which isn't the one in use."""
+    opened = open_file(database, "database", read_only=True)
+    try:
+        table = Removal._meta.db_table
+        there = opened.execute("SELECT 1 FROM sqlite_master WHERE name = ?", [table])
+        if not there.fetchone():
+            return []  # it is from before there was a list
+        found = opened.execute(f"SELECT {', '.join(_ROW)} FROM {table}").fetchall()
+    finally:
+        opened.close()
+    return [
+        (
+            uuid.UUID(row_id),
+            what,
+            datetime.fromisoformat(made_at).replace(tzinfo=UTC),  # stored in UTC
+            json.loads(names),
+            sent_at,
+        )
+        for row_id, what, made_at, names, sent_at in found
+    ]
+
+
+def _missing(rows=None) -> tuple[list[Entry], int]:
     """Every entry on the list that this database has no row for, oldest first, and how many
-    that it says are stored aren't there. Raises ListUnreadable.
+    that it says are stored aren't there. Raises ListUnreadable. With `rows`, as _ROW has
+    them, those of another database are gone by.
 
     An entry is done if there is a row for its whole name, not just for its id. Whoever holds
     the server can add an entry under another month with the id of a real one: an id that more
@@ -413,7 +515,8 @@ def _missing() -> tuple[list[Entry], int]:
     except (storage.Unreachable, FileNotFoundError) as error:
         raise ListUnreadable(str(error)) from None
     skipped, done, sent = set(), {}, set()  # names; `done` gives the id of each row's
-    rows = Removal.objects.values_list("id", "what", "made_at", "names", "sent_at")
+    if rows is None:
+        rows = Removal.objects.values_list(*_ROW)
     for row_id, what, made_at, names, sent_at in rows:
         name = names[0] if what == SKIPPED else _name(made_at, row_id)
         if what == SKIPPED:

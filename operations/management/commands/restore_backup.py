@@ -14,12 +14,15 @@ from django.core.management import BaseCommand, CommandError
 from django.db import connection
 
 from bunnyarchives.keys import BadKey, MissingKey
-from operations import backup, closed, restore
+from cipherdb.base import Database
+from operations import backup, closed, removals, restore
 from operations.copy import CopyFailed
+from operations.management.commands.repeat_removals import describe_waiting
 
 UNCHANGED = "Nothing was replaced."
 CONFIRM = "restore"
 OLDER = "older"
+WITHOUT_THE_LIST = "go on"
 # A dropped connection, and being told to stop.
 STOPPING = (signal.SIGHUP, signal.SIGTERM)
 
@@ -58,7 +61,7 @@ class Command(BaseCommand):
                 raise CommandError(f"{newer} {_update_first()} {UNCHANGED}") from None
             except (
                 restore.NoBackup, restore.Unreadable, restore.NoRoom, backup.BackupFailed,
-                CopyFailed, MissingKey, BadKey, OSError, ValueError,
+                CopyFailed, MissingKey, BadKey, Database.Error, OSError, ValueError,
             ) as failed:
                 raise CommandError(f"{failed} {UNCHANGED}") from None
             finally:
@@ -90,12 +93,49 @@ class Command(BaseCommand):
             self.stdout.write(
                 f"The database here now holds {current.text}. It is moved aside, not deleted."
             )
-        # Always asked, so that there is a moment to see which backup it is and stop.
-        self._confirm()
         (name,) = backup.BACKED_UP
+        entries, lost = self._removals(found.folder / name)
+        # Always asked, so that there is a moment to see which backup it is and stop.
+        self._confirm(CONFIRM, "to restore that backup")
+        agreed = []
+        if entries is None:
+            self._confirm(WITHOUT_THE_LIST, "to restore all the same")
+        elif entries:
+            total = sum(count for _, count in removals.summary(entries))
+            self._confirm(f"remove {total}", "to go on, and have those carried out")
+            agreed = [entry.name for entry in entries if not entry.problem]
+        closed.agree(agreed)  # repeat_removals does nothing that isn't in this
         closed.begin_restore(made)
         restore.put_in_place(found.folder / name, database, aside)
         self.stdout.write("The backup is in place.")
+
+    def _removals(self, database):
+        """Say what on the removal list the backup at `database` hasn't got, which is what
+        will be removed once it is in place. Returns the entries, or None if the list can't
+        be read, and how many it lacks.
+        """
+        try:
+            entries, lost = removals.preview(database)
+        except removals.ListUnreadable as why:
+            self.stdout.write(f"The removal list can't be read just now. {why}")
+            self.stdout.write(
+                "The backup can be put back all the same, but then the site stays closed, and "
+                "stopped, until the list can be read: run sudo bunny restore again then."
+            )
+            return None, 0
+        if not entries:
+            self.stdout.write(
+                "The backup lacks nothing that is on the removal list, so nothing will be removed."
+            )
+            return entries, lost
+        number = sum(count for _, count in removals.summary(entries))
+        those = "removal on the list isn't" if number == 1 else "removals on the list aren't"
+        self.stdout.write(
+            f"{number} {those} in that backup. They are carried out once it is in place, "
+            "except where it says not. Some may be about things newer than the backup."
+        )
+        describe_waiting(self, entries, lost)
+        return entries, lost
 
     def _current(self, database):
         waiting = restore.still_to_send()
@@ -121,12 +161,12 @@ class Command(BaseCommand):
             typed = ""
         return typed.strip() == OLDER
 
-    def _confirm(self):
+    def _confirm(self, words, to):
         try:
-            typed = input(f'Type "{CONFIRM}" to restore that backup, or anything else to stop: ')
+            typed = input(f'Type "{words}" {to}, or anything else to stop: ')
         except EOFError:
             typed = ""
-        if typed.strip() != CONFIRM:
+        if typed.strip() != words:
             raise CommandError(f"Stopped. {UNCHANGED}")
 
 
