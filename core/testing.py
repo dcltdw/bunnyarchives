@@ -70,7 +70,13 @@ class Runner(DiscoverRunner):
         # And with the server's, no test may find real storage to write to.
         self.storage = {
             name: os.environ.pop(name)
-            for name in ("BUNNY_BACKUPS", "BUNNY_BACKUPS_BUCKET", "BUNNY_PRACTICE")
+            for name in (
+                "BUNNY_BACKUPS",
+                "BUNNY_BACKUPS_BUCKET",
+                "BUNNY_PRACTICE",
+                "BUNNY_REMOVALS",
+                "BUNNY_REMOVALS_BUCKET",
+            )
             if name in os.environ
         }
         self.fast_hashing = override_settings(

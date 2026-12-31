@@ -1,0 +1,363 @@
+"""The removal list: what has been removed, so that restoring a backup can't bring it back.
+
+`note` runs inside every save (operations.apps) and writes a Removal row for each removal the
+save made. Once the whole transaction is done the new rows are sent to storage that nothing
+can delete from, one entry each: a removal and its row happen together or not at all, and
+neither waits for storage. What couldn't be sent, `send_waiting` sends later.
+
+`register` says what counts as a removal: how to notice one in what a save wrote, and how to
+do it again, which is what a restore does with each entry its database doesn't have.
+"""
+
+import json
+import logging
+import os
+import threading
+import time
+from collections import deque
+from collections.abc import Callable, Iterable
+from datetime import UTC
+
+from django.db import transaction
+from django.utils import timezone
+
+from core.models import Change, Grant
+from core.records import all_kinds
+from core.save import (
+    SYSTEM,
+    WHEN_MADE,
+    Delete,
+    Purge,
+    Restore,
+    Update,
+    save,
+    versions,
+)
+from operations import backup, storage
+from operations.models import Removal
+
+log = logging.getLogger(__name__)
+
+# How long a page waits for its removals to be sent. With storage.py's limits, one that
+# storage can't take is given up on within this, and it must stay under 5 seconds.
+PAGE_WAIT_SECONDS = 4
+RUN_SECONDS = 30  # one run of send_waiting stops after this: it holds up an update while it runs
+
+# Whom a record of each kind belongs to: the field that says, or None for nobody's. A new kind
+# of record needs a line here; a test fails until it has one.
+WHOSE = {
+    "person": "id",
+    "authenticator": "person_id",
+    "grant": "person_id",
+    "awaiting_merge": "owner_id",
+    "role": None,
+    "policy_value": None,  # never deleted
+    "ops_parameter": None,  # never deleted
+    "setup_state": None,  # never deleted
+}
+
+_kinds = {}  # what -> (find, repeat)
+_new = threading.local()  # .ids: rows this thread has written and not yet tried to send
+
+
+class UnknownKind(Exception):
+    """An entry this version of the program doesn't know how to repeat."""
+
+
+def register(
+    what: str,
+    *,
+    find: Callable[[tuple[Change, ...]], Iterable[Removal]],
+    repeat: Callable[[Removal], bool],
+) -> None:
+    """A kind of removal, stored on the list as `what`.
+
+    `find(changes)` is given every line one save wrote, and gives the removals of this kind
+    among them as unsaved Removal rows, whose `what` is filled in here.
+
+    `repeat(entry)` does the removal again, as the program itself, with save. It returns
+    False if the record isn't there at all, and True once what was removed is removed,
+    whether or not it already was. A rule may still refuse (core.save.Refusal).
+    """
+    _kinds[what] = (find, repeat)
+
+
+def repeat(entry: Removal) -> bool:
+    """Do this removal again. See `register`."""
+    if entry.what not in _kinds:
+        raise UnknownKind(f"This version doesn't know how to repeat a removal of: {entry.what}")
+    return _kinds[entry.what][1](entry)
+
+
+def note(changes: tuple[Change, ...]) -> None:
+    """Write a row for each removal among these lines. For core.save.on_saved."""
+    found = []
+    for what, (find, _) in _kinds.items():
+        for row in find(changes):
+            row.what = what
+            found.append(row)
+    if not found:
+        return
+    Removal.objects.bulk_create(found)
+    if not hasattr(_new, "ids"):
+        _new.ids = deque(maxlen=1000)  # past that, the timer sends them
+    _new.ids.extend(row.id for row in found)
+    # robust: the removal is done. Nothing that goes wrong in sending may say that it wasn't.
+    transaction.on_commit(_send_new, robust=True)
+
+
+def destination() -> str | None:
+    """The address of the list's storage, or None if there is none here.
+
+    As for backups: BUNNY_REMOVALS if it is set, and otherwise, except on a practice server,
+    the bucket BUNNY_REMOVALS_BUCKET names, which the server has had in its settings since it
+    was built.
+    """
+    if given := os.environ.get("BUNNY_REMOVALS"):
+        return given
+    bucket = os.environ.get("BUNNY_REMOVALS_BUCKET")
+    if not bucket or backup.practice_server():
+        return None
+    if not backup._BUCKET.fullmatch(bucket):
+        raise ValueError(f"BUNNY_REMOVALS_BUCKET is {bucket!r}, which is not a bucket's name.")
+    return f"s3://{bucket}"
+
+
+def entry_name(row: Removal) -> str:
+    return f"{row.made_at.astimezone(UTC):%Y/%m}/{row.id}.json"
+
+
+def entry_data(row: Removal) -> bytes:
+    """The entry as it is stored. The same every time, to compare with what is there."""
+    entry = {
+        "version": 1,
+        "id": str(row.id),
+        "what": row.what,
+        "record_kind": row.record_kind,
+        "record_id": str(row.record_id),
+        "person_id": str(row.person_id) if row.person_id else None,
+        "names": row.names,
+        "change_id": str(row.change_id),
+        "made_at": row.made_at.astimezone(UTC).isoformat(),
+    }
+    return json.dumps(entry, sort_keys=True).encode()
+
+
+def send_waiting() -> tuple[int, int]:
+    """Send what hasn't been sent, oldest first. Returns how many were sent, and how many
+    still wait. Where nothing is to be sent, such as on a practice server, nothing is.
+    """
+    waiting = Removal.objects.filter(sent_at=None).order_by("made_at", "id")
+    rows = list(waiting)
+    sent = []
+    if rows and (store := _store()):
+
+        def done(row_id):
+            _mark(row_id)  # at once, so a run that is cut off keeps what it did
+            sent.append(row_id)
+
+        _send(store, _entries(rows), done, until=time.monotonic() + RUN_SECONDS)
+    return len(sent), waiting.all().count()  # asked again: count() alone would reuse rows
+
+
+def _send_new() -> None:
+    """Send what this thread has just saved, waiting no longer than PAGE_WAIT_SECONDS.
+
+    All at once, so a transaction that made several removals is waited for only once.
+    """
+    ids = list(_new.ids)
+    _new.ids.clear()
+    # Rows of a save that was undone are still in the list, and not in the database.
+    rows = list(Removal.objects.filter(pk__in=ids, sent_at=None).order_by("made_at", "id"))
+    if not rows or not (store := _store()):
+        return
+    done = []
+    # The thread touches no database: what it got through is marked here.
+    thread = threading.Thread(
+        target=_send, args=(store, _entries(rows), done.append), daemon=True
+    )
+    thread.start()
+    thread.join(PAGE_WAIT_SECONDS)
+    if thread.is_alive():
+        log.warning("Storage is slow. A removal has been made, and waits to be sent.")
+    for row_id in list(done):
+        _mark(row_id)
+
+
+def _store() -> storage.Storage | None:
+    """The storage to send to, or None where nothing is to be sent."""
+    if backup.practice_server():
+        return None
+    address = destination()
+    return storage.open_storage(address) if address else None
+
+
+def _entries(rows):
+    return [(row.id, entry_name(row), entry_data(row)) for row in rows]
+
+
+def _send(store, entries, done, until=None) -> None:
+    """Put each entry in storage, and call `done(id)` for each one that is there."""
+    for row_id, name, data in entries:
+        if until is not None and time.monotonic() >= until:
+            return
+        try:
+            try:
+                store.put(name, data)
+            except storage.Taken:
+                # Sent before, and not marked: or something else, which is left alone.
+                if store.get(name) != data:
+                    log.error(
+                        "The removal list already has a different entry called %s. It is "
+                        "left as it is, and this removal waits: someone has to look.",
+                        name,
+                    )
+                    continue
+        except storage.Refused as error:
+            log.warning("A removal waits to be sent. %s", error)
+            continue
+        except (storage.Unreachable, FileNotFoundError) as error:
+            log.warning("Removals wait to be sent. %s", error)
+            return
+        done(row_id)
+
+
+def _mark(row_id) -> None:
+    Removal.objects.filter(pk=row_id, sent_at=None).update(sent_at=timezone.now())
+
+
+# What counts as a removal, and how each is done again.
+
+
+def _row(line: Change, names=()) -> Removal:
+    field = WHOSE.get(line.record_kind)
+    person_id = None
+    if field == "id":
+        person_id = line.record_id
+    elif field:
+        records = all_kinds()[line.record_kind].all_objects.filter(pk=line.record_id)
+        person_id = records.values_list(field, flat=True).first()
+    return Removal(
+        record_kind=line.record_kind,
+        record_id=line.record_id,
+        person_id=person_id,
+        names=list(names),
+        change_id=line.id,
+        made_at=line.made_at,
+    )
+
+
+def _by_record(changes, wanted) -> Iterable[list[Change]]:
+    """The wanted lines that changed something, in order, those of each record together."""
+    found = {}
+    for line in changes:
+        if wanted(line) and not line.superseded:
+            found.setdefault((line.record_kind, line.record_id), []).append(line)
+    return found.values()
+
+
+def _record(entry):
+    """The record an entry is about, deleted or not, or None."""
+    kind = all_kinds().get(entry.record_kind)
+    return kind.all_objects.filter(pk=entry.record_id).first() if kind else None
+
+
+def _set(record, **values) -> None:
+    """Update a record as the program itself, deleted or not: a deleted one stays deleted."""
+    update = Update(record, values, versions(record))
+    if record.deleted:  # written content of a deleted record can't be updated
+        save(Restore(record), update, Delete(record), by=SYSTEM)
+    else:
+        save(update, by=SYSTEM)
+
+
+def _find_deleted(changes):
+    def mark(line):
+        return line.part == "" and line.op in ("delete", "restore")
+
+    for lines in _by_record(changes, mark):
+        last = lines[-1]
+        # By itself: what goes along with a parent follows the parent. And not if it was so
+        # before, or was restored again in the same save.
+        own = {"deleted": True, "deleted_by_parent": False}
+        if last.after == own and lines[0].before != own:
+            yield _row(last)
+
+
+def _repeat_deleted(entry):
+    if not (record := _record(entry)):
+        return False
+    if not record.deleted or record.deleted_by_parent:
+        save(Delete(record), by=SYSTEM)
+    return True
+
+
+def _find_purged(changes):
+    for lines in _by_record(changes, lambda line: line.op == "purge"):
+        yield _row(lines[0], sorted({line.part for line in lines}))
+
+
+def _repeat_purged(entry):
+    if not (record := _record(entry)):
+        return False
+    save(Purge(record, tuple(entry.names)), by=SYSTEM)
+    return True
+
+
+def _find_taken_away(changes):
+    for line in changes:
+        if (line.record_kind, line.op, line.part) != ("grant", "update", "removed_at"):
+            continue
+        if line.before is None and line.after is not None and not line.superseded:
+            grants = Grant.all_objects.filter(pk=line.record_id)
+            tag = grants.values_list("tag", flat=True).get()
+            yield _row(line, [tag] if tag else [])
+
+
+def _repeat_taken_away(entry):
+    if not (grant := _record(entry)):
+        return False
+    if grant.removed_at is None:
+        save(Update(grant, {"removed_by": None, "removed_at": WHEN_MADE}), by=SYSTEM)
+    return True
+
+
+def _find_tags_dropped(changes):
+    def tags(line):
+        return (line.record_kind, line.op, line.part) == ("role", "update", "tags")
+
+    for lines in _by_record(changes, tags):
+        if dropped := sorted(set(lines[0].before) - set(lines[-1].after)):
+            yield _row(lines[-1], dropped)
+
+
+def _repeat_tags_dropped(entry):
+    if not (role := _record(entry)):
+        return False
+    kept = [tag for tag in role.tags if tag not in entry.names]
+    if kept != role.tags:
+        _set(role, tags=kept)
+    return True
+
+
+def _find_password_changed(changes):
+    for line in changes:
+        if (line.record_kind, line.op, line.part) == ("person", "update", "password"):
+            if not line.superseded:
+                yield _row(line)
+
+
+def _repeat_password_changed(entry):
+    # The list holds no password, so what the backup has is emptied: they are given a new one.
+    if not (person := _record(entry)):
+        return False
+    if person.password:
+        save(Update(person, {"password": ""}), by=SYSTEM)
+    return True
+
+
+register("deleted", find=_find_deleted, repeat=_repeat_deleted)
+register("purged", find=_find_purged, repeat=_repeat_purged)
+register("taken-away", find=_find_taken_away, repeat=_repeat_taken_away)
+register("tags-dropped", find=_find_tags_dropped, repeat=_repeat_tags_dropped)
+register("password-changed", find=_find_password_changed, repeat=_repeat_password_changed)
