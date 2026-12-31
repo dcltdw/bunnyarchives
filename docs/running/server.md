@@ -206,14 +206,14 @@ whoever writes the program, and don't try it on the server yourself.
 ## What each alert means, and what to do
 
 You are both emailed when something is wrong, and again when it is over, but not in between: an
-alert that stays on sends nothing more. Each email names its alert. To see which are on: on the AWS website, at the top right, choose **US East (N. Virginia)**,
-then search for **CloudWatch** and open it, then **All alarms**. The alerts are set up once: see
-[Turn on the alerts](#10-turn-on-the-alerts).
+alert that stays on sends nothing more. Each email names its alert. To see which are on: on the AWS
+website, at the top right, choose **US East (N. Virginia)**, then search for **CloudWatch** and open
+it, then **All alarms**. The alerts are set up once: see [Turn on the alerts](#10-turn-on-the-alerts).
 
 Amazon asks the site whether it is up. The other three go by figures that the server sends every
 5 minutes, and **a figure that stops arriving turns its alert on too**, after about half an hour,
-so that a server that is off can't look healthy. To see the figures now, [sign in to the server](#sign-in-to-the-server)
-and type:
+so that a server that is off can't look healthy. To see the figures now,
+[sign in to the server](#sign-in-to-the-server) and type:
 
 ```sh
 sudo bunny manage report_health
