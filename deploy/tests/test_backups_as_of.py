@@ -116,6 +116,9 @@ class FakeS3:
             "CopyObject",
             {**values, "CopySource": f"{source['Bucket']}/{source['Key']}"},
         )
+        # A bucket with a lock may refuse a copy that names no checksum.
+        if values.get("ChecksumAlgorithm") != "SHA256":
+            raise _error("InvalidRequest", "CopyObject")
         if self.copies_before_it_fails is not None:
             if not self.copies_before_it_fails:
                 raise self.failure or _error("SlowDown", "CopyObject")
@@ -153,6 +156,7 @@ def a_bucket():
     fake.stored(f"{first}/locks/lock1", b"a lock", on(1, 10))
     fake.removed(f"{first}/locks/lock1", on(1, 10, 1))
     fake.stored("daily/2026-03-02/config", b"config of the 2nd", on(2, 11))
+    fake.stored("daily/2026-03-02/keys/k2", b"key two", on(2, 11))
     fake.stored("daily/2026-03-02/snapshots/s2", b"snapshot two", on(2, 12))  # at the very time
     # Since the time that is asked for: written over, removed, and added.
     fake.stored(f"{first}/data/aa/pack1", b"rubbish", on(3))
@@ -170,6 +174,7 @@ AS_IT_WAS = {
     "2026-03-01/index/i1": b"index one",
     "2026-03-01/snapshots/s1": b"snapshot one",
     "2026-03-02/config": b"config of the 2nd",
+    "2026-03-02/keys/k2": b"key two",
     "2026-03-02/snapshots/s2": b"snapshot two",
 }
 
@@ -209,16 +214,18 @@ class CopyingTests(CopyTestCase):
         whole = copied.pop("copy-is-whole")
         self.assertEqual(copied, AS_IT_WAS)
         self.assertEqual(
-            json.loads(whole), {"as_of": "2026-03-02T12:00:00+00:00", "files": 7,
+            json.loads(whole), {"as_of": "2026-03-02T12:00:00+00:00", "files": 8,
                                 "bytes": sum(map(len, AS_IT_WAS.values()))}
         )
-        self.assertIn(f"sudo bunny restore --replace --from {NAME}", self.said.getvalue())
+        # --from first: a server too old to know it then turns the command down, rather than
+        # restore the newest backup with the name left off.
+        self.assertIn(f"sudo bunny restore --from {NAME} --replace", self.said.getvalue())
 
     def test_nothing_is_removed_and_nothing_written_outside_the_new_folder(self):
         before = self.fake.everything("daily/")
         self.assertEqual(self.run_it(), 0, self.output())
         self.assertEqual(self.fake.everything("daily/"), before)
-        self.assertEqual(len(self.fake.writes), 8)
+        self.assertEqual(len(self.fake.writes), 9)
         for key in self.fake.writes:
             self.assertTrue(key.startswith(f"{NAME}/"), key)
         # FakeS3 has no way to remove anything, so a call for one would have failed.
@@ -234,7 +241,7 @@ class CopyingTests(CopyTestCase):
             with self.subTest(arguments):
                 self.fake = a_bucket()
                 self.assertEqual(self.run_it(*arguments), 0, self.output())
-                self.assertEqual(len(self.copied()), 8)
+                self.assertEqual(len(self.copied()), 9)
 
     def test_a_removal_in_the_same_second_counts(self):
         # In one page, and with the list cut up, as which comes first depends on it.
@@ -255,8 +262,8 @@ class CopyingTests(CopyTestCase):
         for text in (
             "as they were at 2026-03-02 12:00 UTC",
             "2026-03-01: 1 backup, 5 files",
-            "2026-03-02: 1 backup, 2 files",
-            "2 days, 2 backups, 7 files, 0.1 kB",
+            "2026-03-02: 1 backup, 3 files",
+            "2 days, 2 backups, 8 files, 0.1 kB",
             "The newest backup in it was stored at 2026-03-02 12:00 UTC",
             NAME,
             "Nobody can remove the copy for 30 days",
@@ -271,6 +278,46 @@ class CopyingTests(CopyTestCase):
                 self.assertEqual(self.run_it(typed=typed), 1)
                 self.assertEqual(self.fake.writes, [])
                 self.assertIn("Nothing was copied", self.output())
+
+
+class SetsThatCannotBeOpenedTests(CopyTestCase):
+    """A backup can only be opened if its set has its settings file and a key."""
+
+    def add_broken_sets(self):
+        for number, has in ((2, ("config",)), (3, ("keys/k",)), (4, ())):
+            folder = f"daily/2026-03-02-{number}"
+            for name in (*has, "snapshots/s"):
+                self.fake.stored(f"{folder}/{name}", b"x", on(2, 11, 45))
+
+    def test_their_backups_are_not_counted_and_are_warned_of(self):
+        self.add_broken_sets()
+        self.assertEqual(self.run_it(), 0, self.output())
+        said = self.said.getvalue()
+        self.assertIn("2026-03-02: 1 backup, 8 files", said)
+        self.assertIn("2 days, 2 backups, 13 files", said)
+        self.assertIn("The newest backup in it was stored at 2026-03-02 12:00 UTC", said)
+        (seen,) = self.asked
+        for folder in ("2026-03-02-2", "2026-03-02-3", "2026-03-02-4"):
+            self.assertIn(f"Warning: 1 backup in {folder} can't be opened", seen)
+        # They are copied all the same: the copy is of what was there.
+        self.assertIn("2026-03-02-4/snapshots/s", self.copied())
+
+    def test_one_newer_than_the_others_is_not_the_newest(self):
+        self.fake.stored("daily/2026-03-02-2/snapshots/s", b"x", on(2, 11, 59))
+        self.fake.stored("daily/2026-03-01-2/snapshots/s", b"x", on(2, 12))
+        self.assertEqual(self.run_it("2026-03-02 11:59"), 0, self.output())
+        self.assertIn(
+            "The newest backup in it was stored at 2026-03-01 10:00 UTC", self.said.getvalue()
+        )
+
+    def test_with_no_other_backup_there_is_nothing_to_copy(self):
+        self.fake = FakeS3()
+        self.add_broken_sets()
+        self.assertEqual(self.run_it(), 1, self.output())
+        self.assertIn("Warning: 1 backup in 2026-03-02-2 can't be opened", self.output())
+        self.assertIn("holds no backup", self.output())
+        self.assertEqual(self.fake.writes, [])
+        self.assertEqual(self.asked, [])
 
 
 class RefusedTests(CopyTestCase):
@@ -336,7 +383,7 @@ class PartWayTests(CopyTestCase):
     def assert_not_whole(self, done):
         self.assertEqual(self.fake.current(f"{NAME}/").get(f"{NAME}/copy-is-whole"), None)
         said = self.complained.getvalue()
-        self.assertIn(f"{done} of 7 files", said)
+        self.assertIn(f"{done} of 8 files", said)
         self.assertIn(f"{NAME} is NOT whole", said)
         self.assertIn("run the same command again", said)
         self.assertNotIn("--from", self.said.getvalue())
@@ -357,14 +404,14 @@ class PartWayTests(CopyTestCase):
     def test_nor_one_that_could_not_be_marked_as_whole(self):
         with mock.patch.object(self.fake, "put_object", side_effect=_error("x", "PutObject")):
             self.assertEqual(self.run_it(), 1, self.output())
-        self.assert_not_whole(7)
+        self.assert_not_whole(8)
 
     def test_run_again_a_minute_later_it_makes_a_new_folder(self):
         self.fake.copies_before_it_fails = 3
         self.assertEqual(self.run_it(), 1)
         self.fake.copies_before_it_fails = None
         self.assertEqual(self.run_it(now=NOW + timedelta(minutes=1)), 0, self.output())
-        self.assertEqual(len(self.copied("as-of-20260302-1200-made-20260320-0931")), 8)
+        self.assertEqual(len(self.copied("as-of-20260302-1200-made-20260320-0931")), 9)
 
 
 class AsAScriptTests(SimpleTestCase):

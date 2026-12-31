@@ -283,11 +283,15 @@ def newest_copies() -> Iterator[Snapshot]:
 
 
 def recent_days() -> Iterator[date]:
-    """The days that there can be a backup of, the newest first."""
-    today = _today()
-    # From tomorrow, in case this computer's clock is behind the one that made them.
+    """The days that there can be a backup of, the newest first.
+
+    In a copy they go back from the time it is of, not from today: a copy made of a time long
+    past is kept for 30 days more.
+    """
+    newest = _today() if _copy is None else asof.time_of(_copy).date()
+    # From the day after, in case this computer's clock is behind the one that made them.
     for back in range(-1, LOOK_BACK_DAYS + 1):
-        yield today - timedelta(days=back)
+        yield newest - timedelta(days=back)
 
 
 def copies_of(day: date) -> list[Snapshot]:

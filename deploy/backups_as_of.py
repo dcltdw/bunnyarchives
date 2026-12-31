@@ -61,14 +61,36 @@ def as_they_were(client, bucket, when) -> list:
     return [each for _, (_, removal, each) in sorted(newest.items()) if not removal]
 
 
-def _is_a_backup(file) -> bool:
-    """A backup is listed in its day's set by a file of this shape: daily/<day>/snapshots/<id>."""
-    parts = file["Key"].split("/")
-    return len(parts) == 4 and parts[2] == "snapshots"
+def _set(file) -> str:
+    """The folder of the day's set that a file is in, such as 2026-03-01 or 2026-03-01-2."""
+    return file["Key"][len(SOURCE) :].split("/")[0]
 
 
 def _day(file) -> str:
-    return file["Key"][len(SOURCE) :].split("/")[0][:10]
+    return _set(file)[:10]
+
+
+def _backups(files):
+    """The backups among `files` that can be opened, and, by set, how many can't.
+
+    A set lists each backup by a file daily/<set>/snapshots/<id>, and opens none without its
+    settings file, daily/<set>/config, and a key, daily/<set>/keys/<id>.
+    """
+    has = {}
+    listed = []
+    for file in files:
+        parts = file["Key"].split("/")
+        if len(parts) >= 3:
+            has.setdefault(parts[1], set()).add(parts[2])
+        if len(parts) == 4 and parts[2] == "snapshots":
+            listed.append(file)
+    openable, broken = [], {}
+    for file in listed:
+        if {"config", "keys"} <= has[_set(file)]:
+            openable.append(file)
+        else:
+            broken[_set(file)] = broken.get(_set(file), 0) + 1
+    return openable, broken
 
 
 def _count(number, thing) -> str:
@@ -110,19 +132,28 @@ def _asked_for(arguments):
     return (arguments[0], when.replace(tzinfo=timezone.utc)), None
 
 
-def _show(files, when, name):
+def _warn(broken):
+    for folder, number in sorted(broken.items()):
+        print(
+            f"Warning: {_count(number, 'backup')} in {folder} can't be opened, as the settings "
+            "file or the key of that folder is missing. Not counted. Ask whoever writes the "
+            "program if you didn't expect this."
+        )
+
+
+def _show(files, backups, broken, when, name):
     days = sorted({_day(file) for file in files})
     print(f"The backups as they were at {_when(when)}:\n")
     for day in days:
         of_it = [file for file in files if _day(file) == day]
-        backups = sum(map(_is_a_backup, of_it))
-        print(f"  {day}: {_count(backups, 'backup')}, {_count(len(of_it), 'file')}, {_size(of_it)}")
-    backups = [file for file in files if _is_a_backup(file)]
+        number = sum(_day(file) == day for file in backups)
+        print(f"  {day}: {_count(number, 'backup')}, {_count(len(of_it), 'file')}, {_size(of_it)}")
     print(
         f"\nIn all {_count(len(days), 'day')}, {_count(len(backups), 'backup')}, "
         f"{_count(len(files), 'file')}, {_size(files)}. The newest backup in it was stored at "
         f"{_when(max(file['LastModified'] for file in backups))}."
     )
+    _warn(broken)
     print(
         f"\nThey are copied into a new folder of the same bucket: {name}\n"
         "Nothing is removed or changed. Nobody can remove the copy for 30 days: not you, not the "
@@ -144,6 +175,8 @@ def _copy(client, bucket, files, when, name) -> int:
                 Bucket=bucket,
                 Key=f"{name}/{file['Key'][len(SOURCE):]}",
                 CopySource={"Bucket": bucket, "Key": file["Key"], "VersionId": file["VersionId"]},
+                # A bucket with a lock may refuse a copy that names no checksum.
+                ChecksumAlgorithm="SHA256",
             )
             done += 1
             if done % 200 == 0:
@@ -171,7 +204,9 @@ def _copy(client, bucket, files, when, name) -> int:
         return 1
     print(f"\nDone. The copy is whole: {_count(done, 'file')} in the folder {name}")
     print("To restore from it, on the server (read docs/running/restore.md first):\n")
-    print(f"    sudo bunny restore --replace --from {name}")
+    # --from first: a server too old to know it then turns the command down. With --replace
+    # first, it would leave the name off and restore the newest backup.
+    print(f"    sudo bunny restore --from {name} --replace")
     return 0
 
 
@@ -203,12 +238,14 @@ def main(arguments, client_for=aws_client, now=None) -> int:
         files = as_they_were(client, bucket, when)
     except Exception as error:
         return _not_copied(f"The storage couldn't be looked at ({why(error)}).")
-    if not any(map(_is_a_backup, files)):
+    backups, broken = _backups(files)
+    if not backups:
+        _warn(broken)
         return _not_copied(
             f"There is nothing to copy: at {_when(when)} the storage holds no backup. Is the time "
             "in UTC, and the bucket the backups one?"
         )
-    _show(files, when, name)
+    _show(files, backups, broken, when, name)
     try:
         typed = input(f'Type "{WORD}" to make the copy, or anything else to stop: ')
     except (EOFError, KeyboardInterrupt):

@@ -77,11 +77,12 @@ there, even what has since been written over or removed.
 - **It goes back 30 days at most.** The storage removes what is older.
 - **The copy can't be removed by anyone for 30 days**, not by you, the account's owner or AWS. It
   is paid for like the backups, until AWS removes it by itself.
+- **So it can keep personal data that has been erased from the site for longer than the usual 30
+  days: up to about 60**, when the copy is of a time long past.
 
-**If the server may have been broken into, stop it first** (steps 3 and 4 of
-[Deal with the old server first](#deal-with-the-old-server-first)), so that it can change nothing
-more, and restore onto a new one. Otherwise, if you will use the same server, stop its hourly
-backups:
+**If the server may have been broken into**, do
+[these two things first](#if-the-server-may-have-been-broken-into), and restore onto a new one.
+Otherwise, if you will use the same server, stop its hourly backups:
 
 ```sh
 sudo systemctl stop bunnyarchives-backup.timer
@@ -89,6 +90,26 @@ sudo systemctl stop bunnyarchives-backup.timer
 
 **If you then decide not to restore**, start them again with
 `sudo systemctl start bunnyarchives-backup.timer`.
+
+### If the server may have been broken into
+
+Before you make the copy:
+
+1. **Stop the old server**: steps 3 and 4 of
+   [Deal with the old server first](#deal-with-the-old-server-first).
+2. **End its sign-in to the storage.** Whoever broke in may have copied that sign-in out of the
+   server, and stopping the server doesn't end a copy of it. On the AWS website, choose the old
+   server's region at the top right, then:
+   1. **CloudFormation**, **Stacks**, the stack the old server was made from
+      (`bunnyarchives-server`, unless it was itself a restored one), the **Resources** tab.
+   2. On the line **Role**, press the link under **Physical ID**. It opens the server's *role*,
+      which is what the server signs in as.
+   3. The **Revoke sessions** tab, **Revoke active sessions**. Tick *I acknowledge that I am
+      revoking all active sessions for this role*, and press **Revoke active sessions**.
+
+   AWS adds a rule named `AWSRevokeOlderSessions` to the role. Wait a minute before you go on.
+
+**Don't start the old server again**: a server that starts gets a new sign-in, which works.
 
 ### Choose the time
 
@@ -171,25 +192,45 @@ Choose the server as in [step 1](#1-choose-the-server). Then do [step 2](#2-rest
 with the copy's name:
 
 ```sh
-sudo bunny restore --replace --from <NAME>
+sudo bunny restore --from <NAME> --replace
 ```
 
-If it only answers *Use: sudo bunny restore, or sudo bunny restore --replace*, the server's
-version is too old to read a copy: [update it](server.md#update-the-site) first.
+**Type `--from` first, as here.** A server with an older version then does nothing, and only
+prints a line beginning *Use:* or *Usage:*. Typed the other way round, it might leave the name off
+and restore the newest backup. If you see that line, either:
+
+- [build a new server](#build-a-new-server), which has the newest version and backs up nothing
+  before the restore, or
+- [update this one](server.md#update-the-site), and **straight afterwards** run
+  `sudo systemctl stop bunnyarchives-backup.timer` again: an update first makes a backup of what
+  is on the server, and then starts the hourly backups again, the first of them a minute later.
+  The copy is not changed by that.
 
 Before it asks anything, it says *The backup is taken from the copy*, and the time the copy is of.
 **See that the backup it offers is from before the damage.** The older it is, the more removals
 it lists: [check the number](#2-restore-the-backup) all the same. Then go on with steps
 [3](#3-move-the-web-address) to [8](#8-open-the-site) as usual.
 
-Once you have opened the site, backups go to their usual place, not into the copy. Two things to
-know:
+Once you have opened the site, backups go to their usual place, not into the copy.
 
-- **Until a new backup has been made there, a restore without `--from` takes the damaged one.** If
-  you restore again, for example because the time was wrong, give `--from` again.
-- `sudo bunny backup` may say that *the newest backup of* yesterday *couldn't be fetched and
-  opened*, so this one doesn't count as good, *though it was stored*. That is the damaged backup.
-  It stops the next day. If it says anything else, or goes on, tell whoever writes the program.
+**Until a new backup has been made there, a restore without `--from` takes the damaged one.** If
+you restore again, for example because the time was wrong, give `--from` again.
+
+### Backups after going back
+
+After damage or a break-in, **backups may go on failing for days**, because what is damaged is
+still in the usual place until its 30 days are over (days go by UTC):
+
+- If **yesterday's** stored backups are damaged, today's are stored but don't count as good:
+  `sudo bunny backup` says that the newest backup of yesterday *couldn't be fetched and opened*.
+- If **today's** are damaged, none may be made for the rest of the day, and the next day's don't
+  count either.
+- A server that was broken into may also have stored rubbish for **days that haven't come yet**,
+  which can stop backups on each of those days, for weeks.
+
+**Run `sudo bunny status` every day until it shows a good backup made that day.** After a
+break-in, go on looking for 30 days. **The first day it doesn't, tell whoever writes the
+program**: until backups work again, what is saved on the site can be lost.
 
 ## 1. Choose the server
 
@@ -595,8 +636,9 @@ sudo bunny backup
 sudo bunny status
 ```
 
-You should see *Backed up.*, and a *Last good backup* of a moment ago. There is nothing to
-confirm, on a new server too: having restored from the backups, it may
+You should see *Backed up.*, and a *Last good backup* of a moment ago. (After going back to an
+earlier time, you may not: see [Backups after going back](#backups-after-going-back).) There is
+nothing to confirm, on a new server too: having restored from the backups, it may
 [add to them](server.md#backups). Then tell people what they need to do again.
 
 **After moving to a new server**, it is the site's server: where other pages say
@@ -637,8 +679,8 @@ sudo bunny status
 - *The site is closed to all but root mode*, and nothing about an unfinished restore, though the
   restore never said *Restored*:
   - if it had not said *The backup is in place*, nothing was replaced. Run
-    `sudo bunny restore --replace` again (with the same `--from`, if you gave one), or
-    `sudo bunny open` to open the site as it was.
+    `sudo bunny restore --replace` again (`sudo bunny restore --from <NAME> --replace` if it was
+    from a copy), or `sudo bunny open` to open the site as it was.
   - if it had, the restore finished. Go on with [step 3](#3-move-the-web-address).
 - Neither: nothing was replaced.
 

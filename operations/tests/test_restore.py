@@ -63,7 +63,10 @@ from people.tests.helpers import RIGHT, make_person
 
 WHEN = datetime.datetime(2026, 3, 1, 12, tzinfo=datetime.UTC)
 NEW_PASSWORD = "a made up password set later"
-COPY = "as-of-20260301-1200-made-20260305-1015"
+# A copy of now: the backups that these tests make are of now, and a copy is looked through from
+# the time in its name.
+NOW = datetime.datetime.now(datetime.UTC)
+COPY = asof.folder_name(NOW, NOW)
 
 
 class RepeatCase(Elsewhere, BunnyTestCase):
@@ -1479,6 +1482,21 @@ class FromACopyTests(BackupTestCase):
             found = restore.find_backup(work)
         self.assertEqual(found.snapshot.made_at, at(3))
         self.assertEqual(self.total(found.folder / DATABASE), ROWS)
+
+    def test_an_old_copy_is_looked_through_from_the_time_it_is_of(self):
+        backup.back_up(at(3))
+        name = "as-of-20260303-1400-made-20260330-1015"
+        shutil.copytree(self.storage, self.folder / name)
+        work = self.folder / "work"
+        work.mkdir()
+        # Nearly 60 days on: the copy was made late and is still kept, and the backup in it is
+        # further back than the usual look.
+        later = mock.patch.object(backup, "_today", lambda: datetime.date(2026, 4, 28))
+        with later, backup.reading_from(name):
+            self.assertEqual(max(backup.recent_days()), datetime.date(2026, 3, 4))
+            self.assertEqual(restore.find_backup(work).snapshot.made_at, at(3))
+        with later:
+            self.assertEqual(max(backup.recent_days()), datetime.date(2026, 4, 29))
 
     def test_only_reading_goes_to_the_copy(self):
         os.environ["BUNNY_BACKUPS_BUCKET"] = "made-up-backups"

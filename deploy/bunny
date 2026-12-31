@@ -8,9 +8,10 @@
 #   sudo bunny backup --confirm     back up over backups this server neither made nor restored from
 #   sudo bunny recover              undo an update that was cut off, or start what is stopped
 #   sudo bunny restore [--replace]  put the newest good backup back (docs/running/restore.md)
-#   sudo bunny restore [--replace] --from NAME
+#   sudo bunny restore --from NAME [--replace]
 #                                   the same, from a copy of the backups as they were at an
-#                                   earlier time (deploy/backups_as_of.py)
+#                                   earlier time (deploy/backups_as_of.py). --from first: an
+#                                   older bunny would leave it off if it came second
 #   sudo bunny open                 let everyone back in, once a restore has been checked
 #
 # The units also run "bunny keys", "bunny retry-keys", "bunny recover --before-start",
@@ -1038,7 +1039,7 @@ restore_ended() {
     exit $((status ? status : 1))
 }
 
-RESTORE_USE="Use: sudo bunny restore [--replace] [--from NAME]"
+RESTORE_USE="Use: sudo bunny restore [--from NAME] [--replace]"
 # The shape of the name that deploy/backups_as_of.py gives a copy (bunnyarchives/asof.py).
 COPY_NAME='^as-of-[0-9]{8}-[0-9]{4}-made-[0-9]{8}-[0-9]{4}$'
 
@@ -1073,7 +1074,7 @@ cmd_restore() {
         die "BUNNY_DATA_DIR in $SITE_ENV must be $DATA. Nothing was done."
     # The program asks this too. Asked here first, so that a mistake doesn't stop the site.
     if [[ -s $(database) && -z $replace && ! -e $(restore_note) ]]; then
-        die "There is a database here already, so nothing was done. To replace it with a backup: sudo bunny restore --replace${from:+ --from $from}. It is moved aside, not deleted. A new server has one too, an empty one."
+        die "There is a database here already, so nothing was done. To replace it with a backup: sudo bunny restore${from:+ --from $from} --replace. It is moved aside, not deleted. A new server has one too, an empty one."
     fi
     release=$(release_dir "$(current_commit)")
     refuse_during_upgrade
@@ -1364,7 +1365,7 @@ main() {
     retry-keys) cmd_retry_keys ;;
     settle) settle ;;
     *)
-        echo "Usage: sudo bunny update <commit> | manage <command>... | status | recover | backup [--confirm] | restore [--replace] [--from NAME] | open" >&2
+        echo "Usage: sudo bunny update <commit> | manage <command>... | status | recover | backup [--confirm] | restore [--from NAME] [--replace] | open" >&2
         exit 2
         ;;
     esac

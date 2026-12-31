@@ -36,7 +36,7 @@
 #     Its apt settings must win over files in /etc/apt/apt.conf.d whose names start 21.
 #
 #   bunny update <full commit id> | manage <command> ... | status | recover
-#   bunny backup [--confirm] | restore [--replace] | open                          as root
+#   bunny backup [--confirm] | restore [--from NAME] [--replace] | open            as root
 #     In PATH, and restic is too. "status" prints the commit that is running. A command that
 #     fails exits with something other than 0.
 #     update fetches, and takes only a commit on the repository's main: else it says "main".
@@ -1266,11 +1266,14 @@ print('ANSWER', Role.objects.get(name='servertest-restore').tags,
 # that is written to, with the file that says it is whole.
 restore_from_a_copy() {
     step "bunny restore --from takes the backup from a copy, and backups go on to the usual place"
-    local name=as-of-20260101-1200-made-20260101-1300 copy out status=0 had copied
-    copy=$(dirname "$BACKUPS")/$name
+    local name now copy out status=0 had copied
     hold_the_backups
     out=$(timeout 600 bunny backup 2>&1) || fail "bunny backup failed: $out"
     grep -qF "Backed up" <<<"$out" || fail "it made no backup: $out"
+    # A copy of now, as a restore looks through a copy from the time in its name.
+    now=$(date -u +%Y%m%d-%H%M)
+    name=as-of-$now-made-$now
+    copy=$(dirname "$BACKUPS")/$name
     rm -rf -- "$copy"
     cp -a -- "$BACKUPS" "$copy"
     # What the copy is there to get round: a newer backup of something that is not wanted.
@@ -1278,7 +1281,7 @@ restore_from_a_copy() {
     out=$(timeout 600 bunny backup 2>&1) || fail "bunny backup failed: $out"
 
     # Not yet marked as whole, as a copy that stopped part way.
-    timeout 900 bunny restore --replace --from "$name" <<<restore >"$WORK/restore.log" 2>&1 ||
+    timeout 900 bunny restore --from "$name" --replace <<<restore >"$WORK/restore.log" 2>&1 ||
         status=$?
     cat "$WORK/restore.log"
     ((status != 0 && status != 124)) || fail "it restored from a copy that isn't whole"
@@ -1289,7 +1292,7 @@ restore_from_a_copy() {
     printf '{"as_of": "2026-01-01T12:00:00+00:00"}' >"$copy/copy-is-whole"
     chmod 644 "$copy/copy-is-whole"
     copied=$(find "$copy" -type f -exec sha256sum {} + | sort)
-    timeout 900 bunny restore --replace --from "$name" <<<restore >"$WORK/restore.log" 2>&1 ||
+    timeout 900 bunny restore --from "$name" --replace <<<restore >"$WORK/restore.log" 2>&1 ||
         status=failed
     cat "$WORK/restore.log"
     [[ $status != failed ]] || fail "bunny restore --from failed"

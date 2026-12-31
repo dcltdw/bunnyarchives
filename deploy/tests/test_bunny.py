@@ -20,11 +20,13 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import UTC, datetime
 from pathlib import Path
 
 from django.conf import settings
 from django.test import SimpleTestCase
 
+from bunnyarchives import asof
 from operations.tests.test_health import Listener
 
 BUNNY = settings.BASE_DIR / "deploy" / "bunny"
@@ -1567,7 +1569,8 @@ class RestoreTests(BunnyTestCase):
         """As deploy/backups_as_of.py makes one, beside the folder that is written to. Returns
         its name.
         """
-        name = "as-of-20260301-1200-made-20260305-1015"
+        now = datetime.now(UTC)  # as the backup: a copy is looked through from its own time
+        name = asof.folder_name(now, now)
         shutil.copytree(self.storage, self.folder / name)
         (self.folder / name / "copy-is-whole").write_text('{"as_of": "2026-03-01T12:00:00+00:00"}')
         return name
@@ -1604,7 +1607,7 @@ class RestoreTests(BunnyTestCase):
         name = self.a_copy()
         done = self.restore(arguments=f"--from {name}")
         self.assertNotEqual(done.returncode, 0, done.output)
-        self.assertIn(f"sudo bunny restore --replace --from {name}", done.output)
+        self.assertIn(f"sudo bunny restore --from {name} --replace", done.output)
         self.assertEqual(self.calls(), [])
 
     def test_a_cut_off_restore_from_a_copy_is_finished_from_it(self):
