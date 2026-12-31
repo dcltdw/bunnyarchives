@@ -30,10 +30,12 @@ from django.utils import timezone
 from bunnyarchives.keys import get_key
 from cipherdb.base import open_file
 from core import tidy
+from core import ops, policies
 from core.grants import give, root_holder_ids, take_away
-from core.models import Change, Grant, Role
+from core.models import Change, Grant, OpsParameter, PolicyValue, Role
 from core.save import SYSTEM, Create, Delete, Purge, Restore, save
 from core.testing import BunnyTestCase
+from first_run.models import SetupState
 from operations import backup, closed, removals, restore, storage
 from operations.copy import check_copy, copy_database
 from operations.management.commands import restore_backup
@@ -851,6 +853,116 @@ class AskTests(RepeatCase):
         self.assertIn("stays closed", str(stopped.exception))
 
 
+    def asking(self, *arguments, typed="no"):
+        """What is on the screen when the answer isn't the one asked for."""
+        said = StringIO()
+        with mock.patch("builtins.input", return_value=typed), self.assertRaises(CommandError):
+            call_command(*arguments, stdout=said)
+        return said.getvalue()
+
+    def test_opening_says_which_they_are_so_that_one_can_be_left_out(self):
+        roles = self.two_to_remove()
+        closed.close()
+        said = self.asking("open_site", "--ask")
+        entries = {entry.row.record_id: entry for entry in removals.waiting()}
+        for role in roles:
+            self.assertIn(entries[role.pk].described(), said)
+        self.assertIn("sudo bunny manage repeat_removals --skip", said)
+        # The way out without agreeing to all of them.
+        left = str(entries[roles[0].pk].id)
+        self.command("repeat_removals", "--skip", left, typed=f"skip {left[:8]}")
+        self.open_the_site()
+        self.assertEqual(self.deleted(roles), [False, True])
+        self.assertIs(closed.is_closed(), False)
+
+    def twenty_five(self):
+        ids = [self.on_the_list("deleted") for _ in range(25)]
+        closed.close()
+        return ids
+
+    def lines_for(self, ids, text):
+        return sum(f"entry {each}:" in text for each in ids)
+
+    def test_a_long_list_is_cut_short_on_the_screen_and_whole_in_the_file(self):
+        ids = self.twenty_five()
+        path = self.folder / "all"
+        path.write_text("from before\n")
+        with open(path, "ab") as file:  # bunny opens it as root, and hands it on
+            said = self.asking(
+                "open_site", "--ask", "--list-fd", str(file.fileno()), "--list-path", "/made/up"
+            )
+        self.assertEqual(self.lines_for(ids, said), 20)
+        self.assertIn("and 5 more", said)
+        self.assertIn("sudo cat /made/up", said)
+        written = path.read_text()
+        self.assertEqual(self.lines_for(ids, written), 25)
+        self.assertTrue(written.startswith("from before\n== "))  # added to, and dated
+
+    def test_without_a_file_they_are_all_on_the_screen(self):
+        ids = self.twenty_five()
+        self.assertEqual(self.lines_for(ids, self.asking("open_site", "--ask")), 25)
+        (self.folder / "read-only").touch()
+        with open(self.folder / "read-only", "rb") as file:  # it can't be written
+            said = self.asking(
+                "open_site", "--ask", "--list-fd", str(file.fileno()), "--list-path", "/made/up"
+            )
+        self.assertEqual(self.lines_for(ids, said), 25)
+        self.assertIn("couldn't be written", said)
+        self.assertNotIn("sudo cat", said)
+
+    def test_opening_asks_nothing_for_what_this_version_cannot_carry_out(self):
+        entry = self.on_the_list("banned")
+        closed.close()
+        with mock.patch("builtins.input", side_effect=AssertionError("it asked")):
+            call_command("open_site", "--ask", stdout=StringIO())
+        said = StringIO()
+        with self.assertRaises(CommandError) as stopped:
+            call_command("open_site", stdout=said)
+        self.assertEqual(stopped.exception.returncode, 3)
+        self.assertIn(entry, said.getvalue())
+
+
+class ForgedSettingsTests(RepeatCase):
+    """Whoever holds the server can put anything on the list. What the program never deletes
+    stays: the rules that every save goes by refuse.
+    """
+
+    def every_one(self):
+        """The record of setup, and a row for every policy and every server setting."""
+        rows = [SetupState.objects.get()]
+        values = {"rulebook-edition": "a made up edition"}
+        for key, policy in policies.POLICIES.items():
+            row = PolicyValue(key=key, value=values.get(key, policy.default))
+            save(Create(row), by=SYSTEM)
+            rows.append(row)
+        for name, setting in ops.SETTINGS.items():
+            row = OpsParameter(name=name, value=setting.default)
+            save(Create(row), by=SYSTEM)
+            rows.append(row)
+        return rows
+
+    def stored_row(self, record):
+        return type(record).all_objects.filter(pk=record.pk).values().get()
+
+    def test_a_forged_deletion_or_purge_of_setup_a_policy_or_a_setting_is_refused(self):
+        rows = self.every_one()
+        before = [self.stored_row(record) for record in rows]
+        forged = 0
+        for record in rows:
+            parts = list(type(record).parts)
+            for what, names in [("deleted", []), ("purged", parts)] + [
+                ("purged", [part]) for part in parts
+            ]:
+                self.on_the_list(
+                    what, record_kind=record.kind, record_id=record.pk, person_id=None, names=names
+                )
+                forged += 1
+        found = removals.repeat_missing()
+        self.assertEqual(found.repeated, ())  # says which, if any was carried out
+        self.assertEqual((found.done, found.absent, len(found.refused)), (0, 0, forged))
+        self.assertEqual([self.stored_row(record) for record in rows], before)
+
+
 class AsideTidyTests(BunnyTestCase):
     """The databases that restores set aside go after 30 days, with the daily tidy."""
 
@@ -1114,6 +1226,26 @@ class FindTests(BackupTestCase):
         finally:
             opened.close()
         self.assertEqual(len(removals.preview(path)[0]), 3)
+
+    def test_the_lines_shown_are_written_from_the_backup_not_the_database_in_use(self):
+        list_folder = self.folder / "list"
+        list_folder.mkdir()
+        os.environ["BUNNY_REMOVALS"] = f"folder:{list_folder}"
+        os.environ.pop("BUNNY_REMOVALS_BUCKET", None)
+        role = a_role("Writers", tags=("Committer", "LetterReader"))
+        grant = give(a_person().pk, role=role, by=SYSTEM)
+        backup.back_up(at(3))
+        take_away(grant, by=SYSTEM)
+        change(role, tags=["LetterReader"])
+        change(role, name="Scribes")  # since the backup: the backup's name is the one to use
+        path = self.find().folder / DATABASE
+        # The database in use may be broken, or about to be moved: it isn't asked anything.
+        with self.assertNumQueries(0):
+            entries, _ = removals.preview(path)
+            said = [entry.described() for entry in entries]
+        self.assertEqual(len(said), 2)
+        for line in said:
+            self.assertIn("the Role 'Writers'", line)
 
     def test_the_newest_good_one_is_taken_and_described(self):
         backup.back_up(at(1))
@@ -1398,28 +1530,29 @@ class WholeRestoreTests(SimpleTestCase):
                 self.assertFalse((self.data / "closed").exists(), said)
                 self.assertFalse((self.data / "restoring").exists(), said)
 
-    def test_with_the_list_out_of_reach_it_asks_whether_to_go_on(self):
+    def test_with_the_list_out_of_reach_nothing_is_replaced(self):
         self.a_site_with_a_backup()
         self.python("save(Create(Role(name='Made Up', tags=[])), by=SYSTEM)\n")
         self.manage("backup")
         self.python("save(Delete(Role.objects.get(name='Made Up')), by=SYSTEM)\n")
         (self.folder / "list").rename(self.folder / "away")
         was = self.database.read_bytes()
-        said = self.manage("restore_backup", "--replace", expect=1, typed="restore\n")
-        self.assertIn("can't be read just now", said)
-        self.assertIn("stays closed", said)
-        self.assertIn('Type "go on"', said)
+        said = self.manage("restore_backup", "--replace", expect=1, typed="restore\ngo on\n")
+        self.assertIn("removal list can't be read", said)
+        self.assertIn("Nothing was replaced", said)
+        self.assertNotIn('Type "', said)  # there is nothing to agree to
         self.assertEqual(self.database.read_bytes(), was)
         self.assertFalse((self.data / "closed").exists())
-        self.manage("restore_backup", "--replace", typed="restore\ngo on\n")
-        self.manage("migrate", "-v", "0")
-        # The list is back by now: what is on it was never shown, so none of it is done.
+        self.assertFalse((self.data / "before-restore").exists())
         (self.folder / "away").rename(self.folder / "list")
-        said = self.manage("repeat_removals", expect=1)
-        self.assertIn("sudo bunny restore", said)
-        self.manage("restore_backup", typed="restore\nremove 1\n")
-        self.manage("migrate", "-v", "0")
-        self.assertIn("Repeated 1 removal", self.manage("repeat_removals"))
+        said = self.manage("restore_backup", "--replace", typed="restore\nremove 1\n")
+        self.assertIn("1 removal on the list isn't in that backup. It is carried out", said)
+        # A restore that isn't finished stays so.
+        (self.folder / "list").rename(self.folder / "away")
+        said = self.manage("restore_backup", expect=1, typed="restore\n")
+        self.assertIn("removal list can't be read", said)
+        self.assertTrue((self.data / "restore-unfinished").exists())
+        self.assertTrue((self.data / "closed").exists())
 
     def test_what_a_newer_backup_needs_is_said_as_it_can_be_done(self):
         self.manage("migrate", "-v", "0")
@@ -1487,6 +1620,11 @@ class WholeRestoreTests(SimpleTestCase):
             said = self.manage("restore_backup", "--replace", expect=1, typed=typed)
             self.assertIn("Nothing was replaced", said)
             self.assertIn('Type "remove 3"', said)
+        # Which they are, too, for whoever looks after the program: the Roles by name.
+        self.assertIn("3 removals on the list aren't in that backup. They are carried out", said)
+        self.assertEqual(said.count("  entry "), 3)
+        self.assertIn("the Role 'Made Up'", said)
+        self.assertNotIn("--skip", said)  # nothing can be left out before a restore is done
         for line in (
             "other records deleted: 1",
             "Roles with tags taken out: 1",

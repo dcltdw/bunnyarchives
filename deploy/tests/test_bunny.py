@@ -1654,6 +1654,12 @@ class RestoreTests(BunnyTestCase):
         was = self.look()
         done = self.restore(typed="restore")  # and nothing to the question after it
         self.assertNotEqual(done.returncode, 0, done.output)
+        # Which they are stays to be read, on the screen and in a file for root.
+        listed = self.folder / "state" / "to-be-removed.txt"
+        self.assertEqual(listed.stat().st_mode & 0o777, 0o600)
+        for said in (done.output, listed.read_text()):
+            self.assertIn("tags-dropped (role ", said)
+        self.assertIn(f"sudo cat {listed}", done.output)
         self.assertIn("Roles with tags taken out: 1", done.output)
         self.assertIn('Type "remove 1"', done.output)
         self.assertIn("Nothing was replaced", done.output)
@@ -1673,9 +1679,14 @@ class RestoreTests(BunnyTestCase):
         ).split()[-1]
         self.on_the_list("tags-dropped", "role", role, '"LetterReader"')
         kept = self.repeated()
+        listed = self.folder / "state" / "to-be-removed.txt"
+        before = listed.read_text()
         done = self.bunny("main open <<<no")
         self.assertNotEqual(done.returncode, 0, done.output)
         self.assertIn('Type "remove 1"', done.output)
+        self.assertIn("tags-dropped (role ", done.output)
+        self.assertIn("repeat_removals --skip", done.output)
+        self.assertIn("tags-dropped (role ", listed.read_text().removeprefix(before))
         self.assertEqual(self.repeated(), kept)  # the question isn't in the file, out of sight
         self.assertTrue(self.closed.exists())
         self.assertEqual(self.tags(), "LetterReader")

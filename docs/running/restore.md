@@ -81,7 +81,10 @@ restore would take the newest of them. So, in this order:
    sudo systemctl disable --now bunnyarchives-backup.timer
    ```
 
-   If you can sign in but the data is wrong, type only the last of those.
+   **If you can sign in but the data is wrong**, don't back it up. Do still send what waits to the
+   removal list, before you switch the backups off: type the last two of those, in that order.
+   What was removed is then not brought back by the restore. If the server may have been broken
+   into, ask first, as what waits could be false.
 3. **Stop it**: on the AWS website, in Ohio, **EC2**, **Instances**, tick
    **bunnyarchives-server**, **Instance state**, **Stop instance**. **Never *Terminate
    instance*.**
@@ -207,6 +210,9 @@ The database here now holds 0 accounts, with nothing ever changed. It is moved a
 2 removals on the list aren't in that backup. They are carried out once it is in place, except where it says not. Some may be about things newer than the backup.
   accounts deleted: 1
   tags or Roles taken from people: 1
+  entry <id>: deleted (person <id>)
+  entry <id>: taken-away (grant <id>), the Role '<name>', of the person <id>
+All of these are also in a file: sudo cat /var/lib/bunnyarchives-update/to-be-removed.txt
 If that is far more than you expect, stop, and ask the other volunteer and whoever wrote the program.
 Type "restore" to restore that backup, or anything else to stop:
 ```
@@ -225,6 +231,16 @@ accounts and roles.
 whoever wrote the program. Saying no changes nothing on the server, and it doesn't take false
 entries off the list: they are still there the next time.
 
+Under the numbers is a line for each entry, starting with *entry*; only the first 20 are on the
+screen if there are more. All of them are also added to a file, which whoever looks after the
+program can work from. After you have stopped, you can read it. Unless a restore was already
+unfinished, you can also see who a person in it is, if the server's database has them:
+
+```sh
+sudo cat /var/lib/bunnyarchives-update/to-be-removed.txt
+sudo bunny manage who_is <ID>
+```
+
 **If it asks you to type `older`**, a newer backup is there and couldn't be fetched or listed,
 though it was tried three times. That is often a passing trouble. **Press Enter to stop, and try
 again later.** Type `older` only if it has gone on failing and you accept losing what it says
@@ -234,10 +250,9 @@ To go on, type `restore` and press Enter. If anything is to be removed, it then 
 `remove` and the total, such as `remove 2`. Anything else, at either question, stops: *Nothing was
 replaced*, and the site is started again as it was.
 
-**If it says the removal list can't be read just now**, it can't tell you what would be removed.
-The safe choice is to stop, and try again later. If you type `go on`, the backup is put back, but
-the site stays closed and stopped until the list can be read: run `sudo bunny restore` again
-then, and it asks you about the removals.
+**If it says the removal list can't be read just now**, it stops by itself, *Nothing was
+replaced*: it couldn't tell you what would be removed, and a restore can't be finished without the
+list. Try again later.
 
 You then see:
 
@@ -276,6 +291,7 @@ Instead, it may say:
 | *so it was made by a newer version* | If it says *sudo bunny update*, update first, with the newest version, then restore again. If it says *build a new server*, see [If it stops part way](#if-it-stops-part-way). |
 | *The database couldn't be changed* | The site is kept stopped. Run `sudo bunny restore` once more. If it says the same, see [If it stops part way](#if-it-stops-part-way). |
 | *What was removed hasn't all been repeated* | The same. |
+| *The removal list can't be read just now* | Nothing was replaced. Try again later. If a restore wasn't finished already, the site stays stopped until one is. |
 | *The removal list couldn't be read, so the restore isn't finished* | The site is kept stopped. Run `sudo bunny restore` again later. |
 | *removals on the list haven't been agreed to* | More has come onto the list since you were asked. Run `sudo bunny restore` again: it shows the new total. |
 | *These could not be repeated* | The restore is done. See [If a removal could not be repeated](#if-a-removal-could-not-be-repeated). |
@@ -381,6 +397,9 @@ The restore printed *These could not be repeated*, and a line for each, with why
 can't be opened until each one has been done or skipped.** Each line starts with *entry* and
 either a long ID or a name such as `2026/01/<ID>.json`.
 
+**Deal first with one that would take root from somebody**: until it is done, that person still
+holds root on the closed site, and can sign in and use it.
+
 | Why | What to do |
 |---|---|
 | *would leave fewer than ... people with root* | In root mode, **People's access**, give root to another person. `sudo bunny open` then does the removal. |
@@ -412,10 +431,17 @@ sudo bunny open
 ```
 
 You should see *The site is open.* It reads the removal list once more first. If more is to be
-removed, such as something that has come onto the list since, it says how many of each kind and
-asks you to type `remove` and the total: look at the numbers as in
-[step 2](#2-restore-the-backup). If you type anything else, nothing is removed and the site stays
-closed. If it says the list couldn't be read, try again later. If it
+removed, such as something that has come onto the list since, it says how many of each kind,
+lists each entry as in [step 2](#2-restore-the-backup), and asks you to type `remove` and the
+total. If you type anything else, nothing is removed and the site stays closed.
+
+**To leave one of them out**, type anything else, then skip it with the ID or name that follows
+the word *entry* (read [Skipping one](#if-a-removal-could-not-be-repeated) first), and run
+`sudo bunny open` again:
+
+```sh
+sudo bunny manage repeat_removals --skip <ID or name>
+``` If it says the list couldn't be read, try again later. If it
 says *The site doesn't answer, so nothing was changed*, run `sudo bunny recover`, then
 `sudo bunny open` again.
 

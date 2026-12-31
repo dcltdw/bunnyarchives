@@ -36,8 +36,9 @@
 #   /var/lib/bunnyarchives/backup          the copy that was last backed up (operations/backup.py)
 #   /var/lib/bunnyarchives/before-restore  the databases that restores have replaced, each for 30
 #     days (operations/restore.py)
-#   /var/lib/bunnyarchives-update          the log of the last update, root's only, and
-#     removed-again.txt, what restores have removed again
+#   /var/lib/bunnyarchives-update          the log of the last update, root's only,
+#     removed-again.txt, what restores have removed again, and to-be-removed.txt, what
+#     "restore" and "open" have asked about
 #   /etc/bunnyarchives/site.env            the settings. No secrets.
 set -euo pipefail
 # So that a failure inside $(...) is one too. An old Mac's bash has no such option.
@@ -996,6 +997,18 @@ keep_what_was_removed() {
     return "$status"
 }
 
+# As manage_in, for a command that asks before anything is removed. It is given a file of
+# root's, open, to write what is waiting to: nothing else of the site's can read or change
+# that, and a long list is still there to read afterwards.
+manage_asking() {
+    local release=$1 file=$STATE/to-be-removed.txt
+    shift
+    install -d -m 700 "$STATE"
+    (umask 077 && : >>"$file")
+    # shellcheck disable=SC2094 # the program is told the name, and only writes to it
+    manage_in "$release" "$@" --list-fd 5 --list-path "$file" 5>>"$file"
+}
+
 # However a restore ends. Before the database is replaced, the site is as it was and is
 # started again. After that, the restore's note keeps it stopped, until there is nothing left
 # to repeat.
@@ -1063,7 +1076,7 @@ cmd_restore() {
     stop_site
     # What a restore that was cut off left running, or a backup still sending what is here.
     end_bunny_processes || die "A program of the site's is still running."
-    manage_in "$release" restore_backup $replace
+    manage_asking "$release" restore_backup $replace
 
     say "Changing the database to suit this version."
     manage_in "$release" migrate --no-input >"$STATE/restore.log" 2>&1 ||
@@ -1102,7 +1115,7 @@ cmd_open() {
     release=$(release_dir "$(current_commit)")
     # If there is more to remove, it is asked about first, on the screen: what the run after
     # it prints goes into a file, where a question wouldn't be seen.
-    manage_in "$release" open_site --ask
+    manage_asking "$release" open_site --ask
     keep_what_was_removed "$release" open_site
 }
 

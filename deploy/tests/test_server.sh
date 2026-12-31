@@ -58,7 +58,9 @@
 #     recover starts them. manage runs manage.py as the user bunny, with site.env's settings.
 #     restore puts the newest backup back and repeats what was removed since it was made. It
 #     replaces a database only with --replace, asks for the word "restore" first and then, if
-#     anything is to be removed, for "remove" and how many, and starts the site closed: every page but signing in refuses, and nothing is backed up until "bunny open".
+#     anything is to be removed, lists it and asks for "remove" and how many. What it listed is
+#     also added to /var/lib/bunnyarchives-update/to-be-removed.txt, for root. It starts the site
+#     closed: every page but signing in refuses, and nothing is backed up until "bunny open".
 #     What it removed again is kept in /var/lib/bunnyarchives-update/removed-again.txt, for
 #     root. "open" says nothing is open while the site doesn't answer.
 #     While /var/lib/bunnyarchives/restore-unfinished is there, as when a restore was cut off,
@@ -1155,6 +1157,10 @@ save(Update(role, {'tags': ['LetterReader']}, versions(role)), by=SYSTEM)
     ((status != 0 && status != 124)) || fail "it restored without being told to remove"
     grep -qF "Roles with tags taken out: 1" "$WORK/restore.log" || fail "it didn't say what it would remove"
     grep -qF "Nothing was replaced" "$WORK/restore.log" || fail "it didn't say nothing was replaced"
+    # The program, which isn't root, is handed this file open.
+    local listed=/var/lib/bunnyarchives-update/to-be-removed.txt
+    [[ $(stat -c '%U %a' "$listed") == "root 600" ]] || fail "$listed isn't root's alone"
+    grep -qF "tags-dropped (role " "$listed" || fail "what it would remove isn't listed in $listed"
     wait_for 60 "the site to answer" answers
 
     restore_works --replace

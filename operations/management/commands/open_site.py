@@ -11,6 +11,7 @@ from django.core.management import BaseCommand, CommandError
 from operations import closed, removals
 from operations.management.commands.repeat_removals import (
     SOME_REFUSED,
+    add_list_arguments,
     describe_waiting,
     report,
 )
@@ -26,8 +27,9 @@ class Command(BaseCommand):
         parser.add_argument(
             "--ask", action="store_true", help="only ask about what there is still to remove"
         )
+        add_list_arguments(parser)
 
-    def handle(self, *args, ask, **options):
+    def handle(self, *args, ask, list_fd, list_path, **options):
         if not closed.is_closed():
             if not ask:
                 self.stdout.write("The site is already open.")
@@ -36,7 +38,7 @@ class Command(BaseCommand):
             raise CommandError("A restore isn't finished. Run: sudo bunny restore")
         try:
             if ask:
-                self._ask()
+                self._ask(list_fd=list_fd, list_path=list_path)
                 return
             found = removals.repeat_missing(agreed=closed.agreed())
         except removals.NotAgreed as why:
@@ -55,17 +57,23 @@ class Command(BaseCommand):
             "The site is open. Backups begin again within the hour: check with sudo bunny status."
         )
 
-    def _ask(self):
+    def _ask(self, **list_to):
         entries = removals.waiting()
-        if all(entry.problem for entry in entries):  # nothing would be removed
+        if not any(entry.doable for entry in entries):  # nothing would be removed
             closed.forget_agreed()
             return
         self.stdout.write("There is more on the removal list, to be carried out before opening:")
-        words = f"remove {describe_waiting(self, entries)}"
+        total = describe_waiting(self, entries, **list_to)
+        self.stdout.write(
+            "To leave one out, stop here and skip it: sudo bunny manage repeat_removals --skip "
+            "<the id or name after 'entry'>. Then: sudo bunny open"
+        )
+        words = f"remove {total}"
+        them = "it" if total == 1 else "them"
         try:
-            typed = input(f'Type "{words}" to carry them out, or anything else to stop: ')
+            typed = input(f'Type "{words}" to carry {them} out, or anything else to stop: ')
         except EOFError:
             typed = ""
         if typed.strip() != words:
             raise CommandError(f"Nothing was removed. {STAYS}")
-        closed.agree(entry.name for entry in entries if not entry.problem)
+        closed.agree(entry.name for entry in entries if entry.doable)

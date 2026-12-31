@@ -17,12 +17,14 @@ from bunnyarchives.keys import BadKey, MissingKey
 from cipherdb.base import Database
 from operations import backup, closed, removals, restore
 from operations.copy import CopyFailed
-from operations.management.commands.repeat_removals import describe_waiting
+from operations.management.commands.repeat_removals import (
+    add_list_arguments,
+    describe_waiting,
+)
 
 UNCHANGED = "Nothing was replaced."
 CONFIRM = "restore"
 OLDER = "older"
-WITHOUT_THE_LIST = "go on"
 # A dropped connection, and being told to stop.
 STOPPING = (signal.SIGHUP, signal.SIGTERM)
 
@@ -38,8 +40,10 @@ class Command(BaseCommand):
             action="store_true",
             help="replace the database that is here, which is moved aside",
         )
+        add_list_arguments(parser)
 
-    def handle(self, *args, replace, **options):
+    def handle(self, *args, replace, list_fd, list_path, **options):
+        self.list_to = {"list_fd": list_fd, "list_path": list_path}
         database = Path(connection.settings_dict["NAME"])
         data = Path(settings.DATA_DIR)
         try:
@@ -94,48 +98,51 @@ class Command(BaseCommand):
                 f"The database here now holds {current.text}. It is moved aside, not deleted."
             )
         (name,) = backup.BACKED_UP
-        entries, lost = self._removals(found.folder / name)
+        entries = self._removals(found.folder / name)
         # Always asked, so that there is a moment to see which backup it is and stop.
         self._confirm(CONFIRM, "to restore that backup")
-        agreed = []
-        if entries is None:
-            self._confirm(WITHOUT_THE_LIST, "to restore all the same")
-        elif entries:
+        if entries:
             total = sum(count for _, count in removals.summary(entries))
-            self._confirm(f"remove {total}", "to go on, and have those carried out")
-            agreed = [entry.name for entry in entries if not entry.problem]
-        closed.agree(agreed)  # repeat_removals does nothing that isn't in this
+            those = "it" if total == 1 else "those"
+            self._confirm(f"remove {total}", f"to go on, and have {those} carried out")
+        # repeat_removals does nothing that isn't in this.
+        closed.agree(entry.name for entry in entries if entry.doable)
         closed.begin_restore(made)
         restore.put_in_place(found.folder / name, database, aside)
         self.stdout.write("The backup is in place.")
 
     def _removals(self, database):
         """Say what on the removal list the backup at `database` hasn't got, which is what
-        will be removed once it is in place. Returns the entries, or None if the list can't
-        be read, and how many it lacks.
+        will be removed once it is in place. Returns the entries. Without the list there is
+        no restore: it couldn't be finished, and the site would be left stopped.
         """
         try:
             entries, lost = removals.preview(database)
         except removals.ListUnreadable as why:
-            self.stdout.write(f"The removal list can't be read just now. {why}")
-            self.stdout.write(
-                "The backup can be put back all the same, but then the site stays closed, and "
-                "stopped, until the list can be read: run sudo bunny restore again then."
-            )
-            return None, 0
+            raise CommandError(
+                "The removal list can't be read just now, so what would be removed can't be "
+                f"shown, and a restore couldn't be finished. {why} Try again when it can. "
+                f"{UNCHANGED}"
+            ) from None
         if not entries:
             self.stdout.write(
                 "The backup lacks nothing that is on the removal list, so nothing will be removed."
             )
-            return entries, lost
+            return entries
         number = sum(count for _, count in removals.summary(entries))
-        those = "removal on the list isn't" if number == 1 else "removals on the list aren't"
-        self.stdout.write(
-            f"{number} {those} in that backup. They are carried out once it is in place, "
-            "except where it says not. Some may be about things newer than the backup."
-        )
-        describe_waiting(self, entries, lost)
-        return entries, lost
+        if number == 1:
+            self.stdout.write(
+                "1 removal on the list isn't in that backup. It is carried out once the backup "
+                "is in place, unless it says not. It may be about something newer than the backup."
+            )
+        else:
+            self.stdout.write(
+                f"{number} removals on the list aren't in that backup. They are carried out once "
+                "it is in place, except where it says not. Some may be about things newer than "
+                "the backup."
+            )
+        describe_waiting(self, entries, lost, **self.list_to)
+        return entries
 
     def _current(self, database):
         waiting = restore.still_to_send()

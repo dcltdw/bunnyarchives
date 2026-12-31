@@ -300,6 +300,12 @@ class Entry:
     row: Removal | None  # None if it can't be read
     problem: str = ""  # why it can't be done, if it can't
     shared: bool = False  # another entry has its id
+    role: str = ""  # the name of the Role it is about, if it is about one that is known
+
+    @property
+    def doable(self) -> bool:
+        """Whether a restore or "open" would try to carry it out."""
+        return not self.problem and self.row.what in _kinds
 
     @property
     def handle(self) -> str:
@@ -313,8 +319,8 @@ class Entry:
         what = f"{row.what} ({row.record_kind} {row.record_id})"
         if row.names:
             what += f": {', '.join(row.names)}"
-        if role := _role_of(row):
-            what += f", the Role {role!r}"
+        if self.role:
+            what += f", the Role {self.role!r}"
         if row.person_id and row.record_kind != "person":  # else it is said already
             what += f", of the person {row.person_id}"
         if self.problem:
@@ -347,9 +353,10 @@ def waiting() -> list[Entry]:
 def preview(database) -> tuple[list[Entry], int]:
     """What there would be to do if the database in the file `database` were put in place:
     the entries it has no row for, and how many it says are stored aren't there. Nothing is
-    changed. Raises ListUnreadable.
+    changed, and the database in use isn't asked anything: the Roles named are that
+    backup's. Raises ListUnreadable.
     """
-    return _missing(_rows_in(database))
+    return _missing(*_read_database(database))
 
 
 def summary(entries: list[Entry]) -> list[tuple[str, int]]:
@@ -359,11 +366,8 @@ def summary(entries: list[Entry]) -> list[tuple[str, int]]:
     found = {label: set() for label in _LABELS}
     for entry in entries:
         row = entry.row
-        if entry.problem:
-            found[_DOUBTFUL].add(entry.name)
-            continue
-        if row.what not in _kinds:
-            found[_UNKNOWN].add(entry.name)
+        if not entry.doable:
+            found[_DOUBTFUL if entry.problem else _UNKNOWN].add(entry.name)
             continue
         if row.what in ("deleted", "purged") and row.record_kind == "authenticator":
             label = _APPS
@@ -395,7 +399,7 @@ def repeat_missing(agreed: set[str] | None = None) -> Repeated:
     done, absent, refused, repeated = 0, 0, [], []
     entries, lost = _missing()
     if agreed is not None:
-        if more := sum(not entry.problem and entry.name not in agreed for entry in entries):
+        if more := sum(entry.doable and entry.name not in agreed for entry in entries):
             what = "1 removal on the list hasn't" if more == 1 else (
                 f"{more} removals on the list haven't"
             )
@@ -471,33 +475,48 @@ def _unnoted():
 _ROW = ("id", "what", "made_at", "names", "sent_at")
 
 
-def _rows_in(database) -> list[tuple]:
-    """The removal rows of the database in this file, which isn't the one in use."""
+def _read_database(database) -> tuple[list[tuple], Callable[[Removal], str]]:
+    """Of the database in this file, which isn't the one in use: its removal rows, as _ROW
+    has them, and a _role_of that goes by its Roles.
+    """
+    roles = all_kinds()["role"]._meta.db_table
     opened = open_file(database, "database", read_only=True)
     try:
         table = Removal._meta.db_table
-        there = opened.execute("SELECT 1 FROM sqlite_master WHERE name = ?", [table])
-        if not there.fetchone():
-            return []  # it is from before there was a list
-        found = opened.execute(f"SELECT {', '.join(_ROW)} FROM {table}").fetchall()
+        found = []
+        # Not there in a database from before there was a list.
+        if opened.execute("SELECT 1 FROM sqlite_master WHERE name = ?", [table]).fetchone():
+            found = opened.execute(f"SELECT {', '.join(_ROW)} FROM {table}").fetchall()
+        names = dict(opened.execute(f"SELECT id, name FROM {roles}").fetchall())
+        given = dict(opened.execute(f"SELECT id, role_id FROM {Grant._meta.db_table}").fetchall())
     finally:
         opened.close()
-    return [
+    rows = [
         (
             uuid.UUID(row_id),
             what,
             datetime.fromisoformat(made_at).replace(tzinfo=UTC),  # stored in UTC
-            json.loads(names),
+            json.loads(listed),
             sent_at,
         )
-        for row_id, what, made_at, names, sent_at in found
+        for row_id, what, made_at, listed, sent_at in found
     ]
 
+    def role_of(row):
+        role_id = row.record_id.hex
+        if row.record_kind == "grant":
+            role_id = given.get(role_id)
+        elif row.record_kind != "role":
+            return ""
+        return names.get(role_id) or ""
 
-def _missing(rows=None) -> tuple[list[Entry], int]:
+    return rows, role_of
+
+
+def _missing(rows=None, role_of=_role_of) -> tuple[list[Entry], int]:
     """Every entry on the list that this database has no row for, oldest first, and how many
     that it says are stored aren't there. Raises ListUnreadable. With `rows`, as _ROW has
-    them, those of another database are gone by.
+    them, and `role_of`, those of another database are gone by.
 
     An entry is done if there is a row for its whole name, not just for its id. Whoever holds
     the server can add an entry under another month with the id of a real one: an id that more
@@ -553,7 +572,8 @@ def _missing(rows=None) -> tuple[list[Entry], int]:
             row, problem = None, f"couldn't be read ({type(error).__name__})."
         if shared:
             problem = f"{problem} It {_SHARES}" if problem else _SHARES
-        found.append(Entry(entry_id, name, row, problem, shared))
+        role = role_of(row) if row else ""
+        found.append(Entry(entry_id, name, row, problem, shared, role))
     long_ago = datetime.min.replace(tzinfo=UTC)
     found.sort(key=lambda entry: (entry.row.made_at if entry.row else long_ago, entry.name))
     return found, len(lost)

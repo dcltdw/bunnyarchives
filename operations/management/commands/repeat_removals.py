@@ -4,7 +4,9 @@
 set aside for good: "sudo bunny manage repeat_removals --skip <its id>".
 """
 
+import os
 import uuid
+from datetime import UTC, datetime
 
 from django.contrib.sessions.models import Session
 from django.core.management import BaseCommand, CommandError
@@ -13,6 +15,8 @@ from operations import backup, closed, removals
 
 # How "bunny restore" knows that the restore is done, and that something is left to see to.
 SOME_REFUSED = 3
+# How many of the waiting entries go on the screen, when all of them also go into a file.
+SHOWN = 20
 
 
 def report(command, found):
@@ -48,12 +52,33 @@ def report(command, found):
         )
 
 
-def describe_waiting(command, entries, lost=0) -> int:
-    """Say how many removals of each kind there are among these. Returns the number to type."""
+def add_list_arguments(parser):
+    """For "bunny", which opens a file that only root can read and hands it on, so that what
+    is waiting to be removed can be read later, however long it is.
+    """
+    parser.add_argument("--list-fd", type=int, help="write every waiting entry to this too")
+    parser.add_argument("--list-path", help="the file that --list-fd is open on")
+
+
+def describe_waiting(command, entries, lost=0, list_fd=None, list_path=None) -> int:
+    """Say what is waiting to be removed: how many of each kind, and each entry. Returns the
+    number to type.
+    """
     counts = removals.summary(entries)
     total = sum(count for _, count in counts)
     for label, count in counts:
         command.stdout.write(f"  {label}: {count}")
+    lines = [entry.described() for entry in entries]
+    written = list_fd is not None and _write_list(list_fd, lines)
+    shown = lines[:SHOWN] if written else lines
+    for line in shown:
+        command.stdout.write(f"  {line}")
+    if len(lines) > len(shown):
+        command.stdout.write(f"  ... and {len(lines) - len(shown)} more.")
+    if written:
+        command.stdout.write(f"All of these are also in a file: sudo cat {list_path}")
+    elif list_fd is not None:
+        command.stdout.write("They couldn't be written to a file, so they are all above.")
     if lost:
         command.stdout.write(
             f"Also, the list lacks {lost} that should be on it: tell whoever writes the program."
@@ -63,6 +88,18 @@ def describe_waiting(command, entries, lost=0) -> int:
         "wrote the program."
     )
     return total
+
+
+def _write_list(list_fd, lines) -> bool:
+    """Add the lines, under the time, to the file open as `list_fd`. False if that fails."""
+    head = f"== {datetime.now(UTC):%Y-%m-%d %H:%M} UTC, waiting to be removed"
+    data = "".join(f"{line}\n" for line in (head, *lines)).encode(errors="backslashreplace")
+    try:
+        while data:
+            data = data[os.write(list_fd, data) :]
+    except OSError:
+        return False
+    return True
 
 
 class Command(BaseCommand):
