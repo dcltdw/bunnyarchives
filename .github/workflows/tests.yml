@@ -1,7 +1,8 @@
 name: tests
 
-# On the server's own kind of Linux, with the web server the server runs (deploy/versions.env).
-# mac.yml runs the same commands on a Mac, once a week, without it.
+# On the server's own kind of Linux, with the web server and the backup program that the server
+# runs (deploy/versions.env). mac.yml runs the same commands on a Mac, once a week, without the
+# web server.
 on:
   pull_request:
   push:
@@ -39,6 +40,18 @@ jobs:
           echo "${CADDY_LINUX_ARM64_SHA256}  caddy.tar.gz" | sha256sum --check --strict
           tar -xzf caddy.tar.gz caddy
           echo "$PWD" >> "$GITHUB_PATH"
+      - name: Install the pinned restic, checksum checked
+        run: |
+          set -euo pipefail
+          source deploy/versions.env
+          mkdir "$RUNNER_TEMP/restic"
+          cd "$RUNNER_TEMP/restic"
+          curl --fail --silent --show-error --location --proto '=https' --retry 3 --output restic.bz2 \
+            "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_arm64.bz2"
+          echo "${RESTIC_LINUX_ARM64_SHA256}  restic.bz2" | sha256sum --check --strict
+          bzip2 --decompress restic.bz2
+          chmod 755 restic
+          echo "$PWD" >> "$GITHUB_PATH"
       - name: Check the shell scripts
         run: |
           set -euo pipefail
@@ -52,7 +65,7 @@ jobs:
           shellcheck -- "${scripts[@]}"
       - run: python manage.py test
         env:
-          BUNNY_NEED_TOOLS: "1"  # the tests that need Caddy fail without it, rather than skip
+          BUNNY_NEED_TOOLS: "1"  # tests that need Caddy or restic fail without it, rather than skip
       - run: python manage.py check
       - run: python manage.py makemigrations --check
 
@@ -83,3 +96,16 @@ jobs:
           persist-credentials: false
       - name: Turn this machine into a server, and test it
         run: sudo env BUNNY_THROWAWAY=1 bash deploy/tests/test_server.sh
+
+  # What a server already built goes through: the version on main is installed, and updated to
+  # this one with the "bunny" it has.
+  upgrade:
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0  # main as well as this version
+      - name: Turn this machine into the server there is, and update it
+        run: sudo env BUNNY_THROWAWAY=1 bash deploy/tests/test_server.sh upgrade

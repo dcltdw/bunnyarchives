@@ -13,6 +13,14 @@ starts a fresh one.
 
 ### Added
 
+- Hourly backups. The server sends the database, still encrypted, with the settings file and the
+  `Caddyfile`, to the backups bucket, a new set each day, where nobody can remove them for 30
+  days. A backup counts as good only once it is listed, and the first of each day only once the
+  day before's can be fetched and opened. Nothing is backed up until the site has been set up,
+  so that a server built again doesn't store its empty database. On a server already built they
+  start by themselves with `sudo bunny update`. After that `bunny update` also makes one first,
+  `sudo bunny backup` makes one by hand, and `sudo bunny status` says when the last good one
+  was. `docs/running/server.md` says what to do.
 - The server's install script, `deploy/install.sh`, and `bunny`, which updates it, runs the
   site's commands and says how it is. An update copies the database first, and if the new version
   fails, or the update is cut off by a power cut or otherwise, the old version and the data are
