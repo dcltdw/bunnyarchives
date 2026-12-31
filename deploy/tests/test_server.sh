@@ -66,9 +66,10 @@
 #     .timer, bunnyarchives-backup.service and .timer, bunnyarchives-health.service and .timer.
 #     The site and Caddy are restarted if they stop. The health timer runs every 5 minutes, and a
 #     minute after it is started. Its unit never starts the keys' unit, and each run prints its
-#     figures as "Name: number", with one decimal. The backup timer runs hourly, and a minute after it is started, and status says when
-#     the last good backup was. Until the site is set up nothing is backed up, and a run says
-#     "isn't set up yet" without failing. The backup unit never starts the keys' unit.
+#     figures as "Name: number", with one decimal. The backup timer runs hourly, and a minute
+#     after it is started, and status says when the last good backup was. Until the site is set
+#     up nothing is backed up, and a run says "isn't set up yet" without failing. The backup unit
+#     never starts the keys' unit.
 #     The site must stop quickly even while a new version hangs as it starts, or the old one
 #     can't be back within a minute. The tidy service asks
 #     "timedatectl show --property=NTPSynchronized --value", and tidies only on "yes".
@@ -942,13 +943,26 @@ health_after_backups() {
     step "After a backup, its age is what is reported"
     expect_good_report 0 30
     expect_private_data
-    HEALTH_HAD=$(health_reports) # nothing but the timer starts it from here to health_repeats
     pass "reported"
 }
 
+no_report_is_running() {
+    [[ $(systemctl show bunnyarchives-health.service --property=ActiveState --value) != activating ]]
+}
+
+# A timer that has just been started runs the unit a minute later whatever its schedule says, and
+# so does one enabled again. Only the schedule makes a second run of it. Nothing but the timer may
+# start the unit meanwhile, or have systemd read the units again.
 health_repeats() {
-    step "The timer goes on reporting, every 5 minutes"
-    health_reports_by_itself "$HEALTH_HAD"
+    step "The timer goes on reporting, by its 5-minute schedule"
+    local had
+    systemctl is-enabled --quiet bunnyarchives-health.timer || fail "not started at boot"
+    systemctl stop bunnyarchives-health.timer
+    wait_for 60 "a report under way to end" no_report_is_running
+    had=$(health_reports)
+    systemctl start bunnyarchives-health.timer || fail "the timer didn't start"
+    wait_for 480 "two reports from a timer just started, the second on its schedule" \
+        health_reported_more_than $((had + 1))
     pass "again"
 }
 
@@ -1670,11 +1684,11 @@ main() {
     backups_by_hand
     health_after_backups
     installing_again
+    stop_automatic_updates # before the next, which counts what the timer alone starts
     health_repeats
     it_comes_back_by_itself
     keys_that_cannot_be_had_are_tried_again
 
-    stop_automatic_updates
     ordinary_updates
     hold_the_backups # for the updates that are cut off
     a_version_that_fails_its_check
