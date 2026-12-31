@@ -318,6 +318,12 @@ class BunnyTestCase(SimpleTestCase):
         with open(self.release(sha) / "deploy" / name, "a") as file:
             file.write(text)
 
+    def end_left_behind(self, group):
+        try:
+            os.killpg(group, signal.SIGKILL)  # the group this test started, and only it
+        except (ProcessLookupError, PermissionError):
+            pass
+
     def up(self, unit):
         """There while the unit runs."""
         return self.folder / f"up-{unit}"
@@ -501,12 +507,6 @@ class BunnyTests(BunnyTestCase):
             for _ in range(100):  # until whoever adopted it has reaped it
                 os.kill(change, 0)
                 time.sleep(0.05)
-
-    def end_left_behind(self, group):
-        try:
-            os.killpg(group, signal.SIGKILL)  # the group this test started, and only it
-        except (ProcessLookupError, PermissionError):
-            pass
 
     def test_a_note_that_cannot_be_acted_on_keeps_the_site_stopped(self):
         self.kill_an_update()
@@ -1366,12 +1366,30 @@ class BackupTests(BunnyTestCase):
                 (self.opt / "current").symlink_to(f"releases/{OLD}")
 
     def test_an_update_does_not_wait_long_for_a_backup(self):
-        self.restic_first("exec sleep 60")
-        started = time.monotonic()
-        done = self.bunny('UPDATE_BACKUP_SECONDS=3\nmain update "$NEW"')
-        self.assertEqual(done.returncode, 0, done.output)
-        self.assertIn("WARNING: THE BACKUP BEFORE THIS UPDATE FAILED", done.output)
-        self.assertLess(time.monotonic() - started, 45)
+        # The backup hangs for twice as long as the update is waited for, which is itself many
+        # times what an update takes: being on a busy computer doesn't fail this, but a limit that
+        # doesn't work does.
+        self.restic_first("exec sleep 600")
+        log = self.folder / "update.log"
+        with open(log, "wb") as output:
+            process = subprocess.Popen(
+                self.command('UPDATE_BACKUP_SECONDS=3\nmain update "$NEW"'),
+                env=self.environment,
+                cwd=self.folder,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,  # so that all it started can be ended
+            )
+        self.addCleanup(process.wait, timeout=30)  # runs second, as cleanups run last first
+        self.addCleanup(self.end_left_behind, process.pid)
+        try:
+            process.wait(timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail(f"the update is still waiting for the backup:\n{log.read_text()}")
+        said = log.read_text()
+        self.assertEqual(process.returncode, 0, said)
+        self.assertIn("WARNING: THE BACKUP BEFORE THIS UPDATE FAILED", said)
+        self.assertIn("Gave up waiting for restic", said)
         self.assertEqual(self.current(), NEW)
 
     def test_an_update_where_there_are_no_backups_raises_no_alarm(self):
