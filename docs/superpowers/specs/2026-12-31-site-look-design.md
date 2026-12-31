@@ -5,8 +5,8 @@
 **Issues:** #96, #95, #94, #125. Left for later: #124
 **Requirements:** §22 (server settings)
 
-Points marked **(call)** were filled in while writing this up, and weren't discussed one by one. They were
-approved with the design as a whole.
+Points marked **(call)** were filled in while writing this up, and weren't discussed one by one.
+They were approved with the design as a whole.
 
 ## Why
 
