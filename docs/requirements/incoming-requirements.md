@@ -196,7 +196,7 @@ A registration is always in one of these states:
 - **These are repeated after any restore, before the site reopens**: deletions, purges of personal data, bans, removals of tags and Roles, removals from wiki groups, and, on the wikis, take-downs, moderator removals and updates to published pages (§25).
 - **They are therefore recorded separately from the database**, at the moment they happen, and copied to where the backups are kept. The record says what was removed, but doesn't hold the removed content.
 - **Erased personal data stays in backups until they expire, about 30 days later** (§20). **There is an exception: a copy of the backups as they were at an earlier time**, which the volunteers make only on purpose, to recover from damage. Nobody can remove such a copy for 30 days after it is made, so erased data can then stay for about 60 days. Either way, AWS can take a few days more to remove a backup or a copy.
-- **The delete-account screen says both**, in words like these: *"We erase your personal details 7 days after you delete your account. They then stay in our backups for about 30 days more. If we have to go back to older backups to repair the site, that makes a new copy of them, which nobody can delete for 30 days. Your details can then stay for about 60 days after they are erased."*
+- **The delete-account screen says both**, in words like these: *"Apart from what is kept, we erase your personal details 7 days after you delete your account. They then stay in our backups for about 30 days more. If we have to go back to older backups to repair the site, that makes a new copy of those backups, which nobody can delete for 30 days. Those details can then stay for about 60 days after we erase them."*
 
 ### Bans
 
