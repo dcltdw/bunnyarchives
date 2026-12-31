@@ -35,8 +35,8 @@
 #     and makes none.
 #     Its apt settings must win over files in /etc/apt/apt.conf.d whose names start 21.
 #
-#   bunny update <full commit id> | manage <command> ... | status | recover | backup
-#   bunny restore [--replace] | open                                               as root
+#   bunny update <full commit id> | manage <command> ... | status | recover
+#   bunny backup [--confirm] | restore [--replace] | open                          as root
 #     In PATH, and restic is too. "status" prints the commit that is running. A command that
 #     fails exits with something other than 0.
 #     update fetches, and takes only a commit on the repository's main: else it says "main".
@@ -66,6 +66,10 @@
 #     While /var/lib/bunnyarchives/restore-unfinished is there, as when a restore was cut off,
 #     the site and Caddy stay stopped, commands say "sudo bunny restore", which finishes it, and
 #     the backup and removals units do nothing without failing.
+#     A server that holds no record of having made or restored from what is stored, as one built
+#     again, writes nothing there and says "nothing was written", as "status" then does, until a
+#     restore, or "backup --confirm" with "back up here" typed. One that was backing up already
+#     carries on.
 #
 #   /opt/bunnyarchives/releases/<commit>/ is the repository at that commit, with its packages,
 #     and /opt/bunnyarchives/current links to the one in use. The site's process works in it.
@@ -893,7 +897,7 @@ nothing_is_backed_up_before_setup() {
     pass "nothing stored"
 }
 
-backups_run_by_themselves() {
+backups_run_by_themselves() { # how many are stored already, if any
     step "A set-up server is backed up by itself, every hour, and soon after its timer starts"
     systemctl is-enabled --quiet bunnyarchives-backup.timer || fail "not started at boot"
     systemctl is-active --quiet bunnyarchives-backup.timer || fail "the timer isn't running"
@@ -902,7 +906,7 @@ backups_run_by_themselves() {
     [[ $(systemctl show bunnyarchives-backup.timer --property=Persistent --value) == yes ]] ||
         fail "one missed while the server is off isn't made up"
     # A minute and systemd's slack, in theory; on GitHub it has taken three.
-    wait_for 420 "the timer's first backup" backed_up_more_than 0
+    wait_for 420 "a backup that the timer makes" backed_up_more_than "${1:-0}"
     wait_for 60 "it to end" no_backup_is_running
     pass "backed up"
 }
@@ -1114,6 +1118,24 @@ expect_closed() {
     answers || fail "/up/ doesn't answer while the site is closed"
 }
 
+# Every file in storage, and what is in it: for seeing that nothing at all was written.
+storage_now() { find "$BACKUPS" -type f -exec sha256sum {} + | sort; }
+
+# As a server built again: it has no record that what is stored is its own.
+forget_that_the_backups_are_ours() { rm -rf -- "$DATA/backup"; }
+
+# A backup that is refused, as the server is built again, and writes nothing.
+expect_a_backup_to_be_refused() { # what is typed, and what bunny is given besides "backup"
+    local typed=$1 out status=0 before
+    shift
+    before=$(storage_now)
+    out=$(timeout 600 bunny backup "$@" <<<"$typed" 2>&1) || status=$?
+    echo "$out"
+    ((status != 0 && status != 124)) || fail "it backed up over another server's backups"
+    grep -qF "nothing was written" <<<"$out" || fail "it didn't say nothing was written: $out"
+    [[ $(storage_now) == "$before" ]] || fail "something was written to storage"
+}
+
 # "bunny restore $@", answering what it asks: the word, and, as there is one removal to carry
 # out again, "remove" with that number.
 restore_works() {
@@ -1142,6 +1164,14 @@ from core.save import SYSTEM, Update, save, versions
 role = Role.objects.get(name='servertest-restore')
 save(Update(role, {'tags': ['LetterReader']}, versions(role)), by=SYSTEM)
 " || fail "couldn't take the tag away"
+
+    # The restore is done as on a server built again, which may not back up until it has.
+    forget_that_the_backups_are_ours
+    expect_a_backup_to_be_refused ""
+    out=$(bunny status) || fail "bunny status failed: $out"
+    grep -qF "nothing was written" <<<"$out" || fail "status doesn't say why none is made: $out"
+    systemctl start bunnyarchives-backup.service && fail "the unit didn't fail"
+    systemctl reset-failed bunnyarchives-backup.service
 
     status=0
     timeout 600 bunny restore >"$WORK/restore.log" 2>&1 || status=$?
@@ -1219,6 +1249,16 @@ print('ANSWER', Role.objects.get(name='servertest-restore').tags,
     grep -qF "Backed up" <<<"$out" || fail "backups didn't begin again: $out"
     expect_no_secrets
     pass "open"
+
+    step "Other than by a restore, only typed words let it back up over another's backups"
+    forget_that_the_backups_are_ours
+    expect_a_backup_to_be_refused "yes" --confirm
+    out=$(timeout 600 bunny backup --confirm <<<"back up here" 2>&1) || fail "confirming failed: $out"
+    echo "$out"
+    grep -qF "Backed up" <<<"$out" || fail "confirmed, it made no backup: $out"
+    out=$(timeout 600 bunny backup 2>&1) || fail "bunny backup failed after confirming: $out"
+    grep -qF "Backed up" <<<"$out" || fail "it asked again: $out"
+    pass "confirmed"
 }
 
 # ---------------------------------------------------------------- a server already built
@@ -1230,27 +1270,37 @@ upgrade_from_main() {
     on_site "from first_run.testing import set_up_site; set_up_site()" || fail "no setup"
     add_person ada@example.org
     stop_automatic_updates
-    local data out before had_backups=1 had_health=1 had_removals=1 reports
+    local data out before stored had_backups=1 had_health=1 had_removals=1 reports
     data=$(data_now)
     [[ -e /etc/systemd/system/bunnyarchives-backup.timer ]] || had_backups=
     [[ -e /etc/systemd/system/bunnyarchives-health.timer ]] || had_health=
     [[ -e /etc/systemd/system/bunnyarchives-removals.timer ]] || had_removals=
     reports=$(health_reports)
+    if [[ -n $had_backups ]]; then
+        hold_the_backups
+        out=$(timeout 600 bunny backup 2>&1) || fail "bunny backup failed before the update: $out"
+        grep -qF "Backed up" <<<"$out" || fail "the version before made no backup: $out"
+    fi
 
     step "Update it to this version, with the bunny it has"
     git_ push --quiet "$SERVED" "$THIS:refs/heads/main"
     chmod -R go+rX "$SERVED"
     update_works "$THIS"
+    # Counted at once: the timer, just started, makes its first a minute later.
+    stored=$(stored_backups)
     expect_running "$THIS"
     expect_data_kept "$data"
     data=$(data_now) # with this version's database changes, for the next update to keep
     [[ -n $had_backups ]] || echo "The version before had no backups: they start now."
 
     # Nothing else is done to the server: the timer is there, and makes one.
-    backups_run_by_themselves
+    backups_run_by_themselves "$stored"
     hold_the_backups
     newest_backup_is_good
     status_says_when_the_last_backup_was
+    step "A server that was backing up already carries on, with nothing to confirm"
+    out=$(timeout 600 bunny backup 2>&1) || fail "bunny backup failed after the update: $out"
+    grep -qF "Backed up" <<<"$out" || fail "it didn't carry on: $out"
 
     step "And its health is reported, with nothing done by hand"
     [[ -n $had_health ]] || echo "The version before reported no health: it starts now."

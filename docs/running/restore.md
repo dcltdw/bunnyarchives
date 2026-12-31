@@ -172,9 +172,14 @@ It costs about $33 a month more, until one of the two is deleted.
    nothing, see [Check the server](server.md#8-check-the-server).
 
 > **Don't run the setup wizard, and don't run `start_setup`.** The new server has an empty
-> database, and the backup must be restored before anyone runs the setup page. An empty site that
-> has been set up is backed up within the hour, and would then be the newest backup. If somebody
-> has run it, stop, and ask whoever writes the program.
+> database, and the backup must be restored before anyone uses the site. If somebody has run the
+> wizard all the same, the real backups are safe: the server writes nothing over backups it
+> neither made nor restored from. Go on to step 2, which moves what they set up aside, and **don't
+> run `sudo bunny backup --confirm`**, which would put it ahead of the real backups.
+>
+> Until you have restored, `sudo bunny backup` on such a server says that *nothing was written to
+> the backups storage*, and so do the hourly run in its log and, after that, `sudo bunny status`.
+> On a server you have just built, that is as it should be.
 
 ## 2. Restore the backup
 
@@ -455,8 +460,9 @@ sudo bunny backup
 sudo bunny status
 ```
 
-You should see *Backed up.*, and a *Last good backup* of a moment ago. Then tell people what they
-need to do again.
+You should see *Backed up.*, and a *Last good backup* of a moment ago. There is nothing to
+confirm, on a new server too: having restored from the backups, it may
+[add to them](server.md#backups). Then tell people what they need to do again.
 
 **After moving to a new server**, it is the site's server: where other pages say
 `bunnyarchives-server` and Ohio, read the new name and its region. The alerts go on working, as
