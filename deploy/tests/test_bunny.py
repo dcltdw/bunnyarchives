@@ -20,11 +20,13 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import UTC, datetime
 from pathlib import Path
 
 from django.conf import settings
 from django.test import SimpleTestCase
 
+from bunnyarchives import asof
 from operations.tests.test_health import Listener
 
 BUNNY = settings.BASE_DIR / "deploy" / "bunny"
@@ -318,6 +320,12 @@ class BunnyTestCase(SimpleTestCase):
         with open(self.release(sha) / "deploy" / name, "a") as file:
             file.write(text)
 
+    def end_left_behind(self, group):
+        try:
+            os.killpg(group, signal.SIGKILL)  # the group this test started, and only it
+        except (ProcessLookupError, PermissionError):
+            pass
+
     def up(self, unit):
         """There while the unit runs."""
         return self.folder / f"up-{unit}"
@@ -501,12 +509,6 @@ class BunnyTests(BunnyTestCase):
             for _ in range(100):  # until whoever adopted it has reaped it
                 os.kill(change, 0)
                 time.sleep(0.05)
-
-    def end_left_behind(self, group):
-        try:
-            os.killpg(group, signal.SIGKILL)  # the group this test started, and only it
-        except (ProcessLookupError, PermissionError):
-            pass
 
     def test_a_note_that_cannot_be_acted_on_keeps_the_site_stopped(self):
         self.kill_an_update()
@@ -1382,12 +1384,30 @@ class BackupTests(BunnyTestCase):
                 (self.opt / "current").symlink_to(f"releases/{OLD}")
 
     def test_an_update_does_not_wait_long_for_a_backup(self):
-        self.restic_first("exec sleep 60")
-        started = time.monotonic()
-        done = self.bunny('UPDATE_BACKUP_SECONDS=3\nmain update "$NEW"')
-        self.assertEqual(done.returncode, 0, done.output)
-        self.assertIn("WARNING: THE BACKUP BEFORE THIS UPDATE FAILED", done.output)
-        self.assertLess(time.monotonic() - started, 45)
+        # The backup hangs for twice as long as the update is waited for, which is itself many
+        # times what an update takes: being on a busy computer doesn't fail this, but a limit that
+        # doesn't work does.
+        self.restic_first("exec sleep 600")
+        log = self.folder / "update.log"
+        with open(log, "wb") as output:
+            process = subprocess.Popen(
+                self.command('UPDATE_BACKUP_SECONDS=3\nmain update "$NEW"'),
+                env=self.environment,
+                cwd=self.folder,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,  # so that all it started can be ended
+            )
+        self.addCleanup(process.wait, timeout=30)  # runs second, as cleanups run last first
+        self.addCleanup(self.end_left_behind, process.pid)
+        try:
+            process.wait(timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail(f"the update is still waiting for the backup:\n{log.read_text()}")
+        said = log.read_text()
+        self.assertEqual(process.returncode, 0, said)
+        self.assertIn("WARNING: THE BACKUP BEFORE THIS UPDATE FAILED", said)
+        self.assertIn("Gave up waiting for restic", said)
         self.assertEqual(self.current(), NEW)
 
     def test_an_update_where_there_are_no_backups_raises_no_alarm(self):
@@ -1667,6 +1687,65 @@ class RestoreTests(BunnyTestCase):
         for suffix in ("", "-wal", "-shm"):
             Path(f"{self.database}{suffix}").unlink(missing_ok=True)
         self.assert_restored(self.restore(arguments=""))
+
+    def a_copy(self):
+        """As deploy/backups_as_of.py makes one, beside the folder that is written to. Returns
+        its name.
+        """
+        now = datetime.now(UTC)  # as the backup: a copy is looked through from its own time
+        name = asof.folder_name(now, now)
+        shutil.copytree(self.storage, self.folder / name)
+        (self.folder / name / "copy-is-whole").write_text('{"as_of": "2026-03-01T12:00:00+00:00"}')
+        return name
+
+    def test_it_restores_from_a_copy_of_the_backups(self):
+        self.a_backup_and_then_a_removal()
+        name = self.a_copy()
+        shutil.rmtree(self.storage)  # only the copy has the backup
+        for arguments in (f"--replace --from {name}", f"--from {name} --replace"):
+            with self.subTest(arguments):
+                done = self.restore(arguments=arguments)
+                self.assert_restored(done)
+                self.assertIn(f"the copy {name}", done.output)
+
+    def test_a_name_that_no_copy_has_is_turned_down_before_anything_is_stopped(self):
+        self.a_backup_and_then_a_removal()
+        for arguments in (
+            "--replace --from daily",
+            "--replace --from ../daily",
+            "--replace --from 'as-of-20260301-1200-made-20260305-1015 --replace'",
+            "--replace --from",
+            "--from --replace",
+            "--replace --form as-of-20260301-1200-made-20260305-1015",
+        ):
+            with self.subTest(arguments):
+                done = self.restore(arguments=arguments)
+                self.assertNotEqual(done.returncode, 0, done.output)
+                self.assertIn("--from", done.output)
+                self.assertEqual(self.calls(), [])
+                self.assertEqual(self.look(), (0, 1))
+
+    def test_an_existing_database_is_replaced_from_a_copy_only_when_told_to(self):
+        self.a_backup_and_then_a_removal()
+        name = self.a_copy()
+        done = self.restore(arguments=f"--from {name}")
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn(f"sudo bunny restore --from {name} --replace", done.output)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_cut_off_restore_from_a_copy_is_finished_from_it(self):
+        self.a_backup_and_then_a_removal()
+        name = self.a_copy()
+        shutil.rmtree(self.storage)
+        cut = (
+            'eval "whole_$(declare -f manage_in)"\n'
+            'manage_in() { if [[ $2 == migrate ]]; then return 1; fi; whole_manage_in "$@"; }'
+        )
+        done = self.restore(cut, arguments=f"--replace --from {name}")
+        self.assertNotEqual(done.returncode, 0, done.output)
+        done = self.restore(arguments="")  # as every message says to
+        self.assert_restored(done)
+        self.assertIn(f"was from the copy {name}", done.output)
 
     def test_a_data_folder_the_notes_would_not_be_seen_in_is_refused(self):
         self.setting(f"BUNNY_DATA_DIR={self.folder / 'elsewhere'}")

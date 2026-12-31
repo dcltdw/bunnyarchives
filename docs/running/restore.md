@@ -4,7 +4,8 @@ For the volunteers who look after the site. You don't need to have built it. Rea
 once before you start. How to sign in to the server and to AWS is in
 [Looking after the server](server.md).
 
-A restore puts the database back as it was at the last backup, and then removes again whatever
+A restore puts the database back as it was at the last backup (or, if need be,
+[at an earlier time](#going-back-to-an-earlier-time)), and then removes again whatever
 had been removed since: deleted accounts, tags and Roles taken away, changed passwords and the
 rest. The site stays closed to everyone but root until you have checked it and opened it.
 
@@ -17,7 +18,8 @@ rest. The site stays closed to everyone but root until you have checked it and o
 7. [Check the site](#7-check-the-site)
 8. [Open the site](#8-open-the-site)
 
-Also: [emails to expect](#emails-to-expect), [if it stops part way](#if-it-stops-part-way) and
+Also: [going back to an earlier time](#going-back-to-an-earlier-time),
+[emails to expect](#emails-to-expect), [if it stops part way](#if-it-stops-part-way) and
 [the practice restore](#the-practice-restore).
 
 In the commands, where you see a word between `<` and `>`, type yours, without the `<` and `>`.
@@ -39,7 +41,8 @@ removals are done again.
 - **Something on the site is wrong**, such as things changed or lost by mistake: ask whoever
   writes the program first. A restore may well not help:
   - it brings back the **newest** good backup, and the server makes one every hour, so a mistake
-    more than a few minutes old is probably in it already. It can't yet go back to an earlier time.
+    more than a few minutes old is probably in it already. There is a way to
+    [go back to an earlier time](#going-back-to-an-earlier-time).
   - anything **deleted or taken away** since that backup is deleted or taken away again, whether
     or not that was a mistake.
 - **If you are going to restore because of a change that has only just been made**, don't let it
@@ -56,6 +59,179 @@ removals are done again.
   sudo systemctl start bunnyarchives-backup.timer
   ```
 - **The server is gone or broken**, and can't be put right: restore onto a new one.
+
+## Going back to an earlier time
+
+A restore takes the **newest** good backup. That is no help when the newest ones already hold the
+damage: a fault in the program spoiled things on the site hours or days ago, or a server that was
+broken into has written over the backups or filled the storage. Then you make a **copy of the
+backups as they were at an earlier time**, and restore from the copy. The storage keeps what was
+there, even what has since been written over or removed.
+
+**Ask the other volunteer and whoever writes the program first.** Know before you start:
+
+- **It doesn't bring back anything removed since.** A restore carries out every removal on the
+  list again, however old the backup, **including ones made by mistake**. Deleted accounts stay
+  deleted, and tags and Roles taken away stay taken away.
+- **Everything else saved after that time is lost.**
+- **It goes back 30 days at most.** The storage removes what is older.
+- **The copy can't be removed by anyone for 30 days**, not by you, the account's owner or AWS. It
+  is paid for like the backups, until AWS removes it by itself.
+- **So it can keep personal data that has been erased from the site for longer than the usual 30
+  days: up to about 60**, when the copy is of a time long past.
+
+**If the server may have been broken into**, do
+[these two things first](#if-the-server-may-have-been-broken-into), and restore onto a new one.
+Otherwise, if you will use the same server, stop its hourly backups:
+
+```sh
+sudo systemctl stop bunnyarchives-backup.timer
+```
+
+**If you then decide not to restore**, start them again with
+`sudo systemctl start bunnyarchives-backup.timer`.
+
+### If the server may have been broken into
+
+Before you make the copy:
+
+1. **Stop the old server**: steps 3 and 4 of
+   [Deal with the old server first](#deal-with-the-old-server-first).
+2. **End its sign-in to the storage.** First wait until **Instance state** says **Stopped**, as a
+   server that is still shutting down could sign in again afterwards. Whoever broke in may have
+   copied that sign-in out of the server, and stopping the server doesn't end a copy of it. On the
+   AWS website, choose the old server's region at the top right, then:
+   1. **CloudFormation**, **Stacks**, the stack the old server was made from
+      (`bunnyarchives-server`, unless it was itself a restored one), the **Resources** tab.
+   2. On the line **Role**, press the link under **Physical ID**. It opens the server's *role*,
+      which is what the server signs in as.
+   3. The **Revoke sessions** tab, **Revoke active sessions**. Tick *I acknowledge that I am
+      revoking all active sessions for this role*, and press **Revoke active sessions**.
+
+   AWS adds a rule named `AWSRevokeOlderSessions` to the role. Wait a few minutes before you go on.
+
+**Don't start the old server again**: a server that starts gets a new sign-in, which works.
+
+### Choose the time
+
+Choose a time **from before anything went wrong**, and give it some room: if you aren't sure when
+it began, go further back. Times here are **in UTC**, which may not be yours. A backup is made
+about once an hour, so a time of 14:30 gives you, as its newest, the backup of about 14:00.
+
+### Make the copy
+
+On the AWS website, not on the server:
+
+1. Sign in as yourself, choose **US West (Oregon)** at the top right, where the backups are, and
+   press the **CloudShell** button (`>_`).
+2. Get the newest version of the program:
+
+   ```sh
+   cd ~
+   git clone https://github.com/dcltdw/bunnyarchives.git
+   cd ~/bunnyarchives
+   git checkout main
+   git pull
+   ```
+
+   If the second line says that the folder is there already, that is fine.
+3. Find the name of the backups bucket:
+
+   ```sh
+   aws cloudformation describe-stacks --region us-west-2 --stack-name bunnyarchives-storage \
+       --query 'Stacks[0].Parameters' --output table
+   ```
+
+   The value beside **BackupsBucketName** is `<BACKUPS>`.
+4. Make the copy, with your date and time, in UTC, inside the quotes:
+
+   ```sh
+   python3 -m deploy.backups_as_of <BACKUPS> "2026-03-01 14:30"
+   ```
+
+It first shows what it would copy, and has changed nothing yet:
+
+```text
+The backups as they were at 2026-03-01 14:30 UTC:
+
+  <date>: 24 backups, 98 files, 3.1 MB
+  2026-03-01: 15 backups, 61 files, 2.0 MB
+
+In all 30 days, 708 backups, 2900 files, 92.5 MB. The newest backup in it was stored at <date> <time> UTC.
+
+They are copied into a new folder of the same bucket: as-of-20260301-1430-made-20260305-1015
+Nothing is removed or changed. Nobody can remove the copy for 30 days: ...
+
+Type "copy" to make the copy, or anything else to stop:
+```
+
+**Read it.** Is the newest backup from when you expected? To go on, type `copy` and press Enter.
+Anything else stops, and nothing is copied.
+
+It can take some minutes. **Press a key in the window now and then**: CloudShell closes a window
+that nobody has touched for 20 to 30 minutes, and doesn't count a program that is running. It is
+finished when it says:
+
+```text
+Done. The copy is whole: 2900 files in the folder as-of-20260301-1430-made-20260305-1015
+```
+
+**Note that name**: it is `<NAME>` below. Instead, it may say:
+
+| It says | What to do |
+|---|---|
+| *The copy stopped part way*, or the window closed before *Done* | The copy isn't whole, and a restore won't take it. Wait a minute and run the same command again: it makes a new folder. |
+| *There is nothing to copy* | No backup had been made by that time. Check that it is in UTC, and the year. |
+| *keeps each file for 30 days* | The time is too long ago. It says how far back you can ask for. |
+| *hasn't come yet* | The time is in the future: perhaps it isn't in UTC. |
+| *already holds something* | Wait a minute, and run it again. |
+| *The storage couldn't be looked at* | Check that you are signed in to the site's AWS account, and the bucket's name. |
+
+### Restore from the copy
+
+Choose the server as in [step 1](#1-choose-the-server). Then do [step 2](#2-restore-the-backup)
+with the copy's name:
+
+```sh
+sudo bunny restore --from <NAME> --replace
+```
+
+**Type `--from` first, as here.** A server with an older version then does nothing, and only
+prints a line beginning *Use:* or *Usage:*. Typed the other way round, it might leave the name off
+and restore the newest backup. If you see that line, either:
+
+- [build a new server](#build-a-new-server), which has the newest version and backs up nothing
+  before the restore, or
+- [update this one](server.md#update-the-site), and **straight afterwards** run
+  `sudo systemctl stop bunnyarchives-backup.timer` again: an update first makes a backup of what
+  is on the server, and then starts the hourly backups again, the first of them a minute later.
+  The copy is not changed by that.
+
+Before it asks anything, it says *The backup is taken from the copy*, and the time the copy is of.
+**See that the backup it offers is from before the damage.** The older it is, the more removals
+it lists: [check the number](#2-restore-the-backup) all the same. Then go on with steps
+[3](#3-move-the-web-address) to [8](#8-open-the-site) as usual.
+
+Once you have opened the site, backups go to their usual place, not into the copy.
+
+**Until a new backup has been made there, a restore without `--from` takes the damaged one.** If
+you restore again, for example because the time was wrong, give `--from` again.
+
+### Backups after going back
+
+After damage or a break-in, **backups may go on failing for days**, because what is damaged is
+still in the usual place until its 30 days are over (days go by UTC):
+
+- If **yesterday's** stored backups are damaged, today's are stored but don't count as good:
+  `sudo bunny backup` says that the newest backup of yesterday *couldn't be fetched and opened*.
+- If **today's** are damaged, none may be made for the rest of the day, and the next day's don't
+  count either.
+- A server that was broken into may also have stored rubbish for **days that haven't come yet**,
+  which can stop backups on each of those days, for weeks.
+
+**Run `sudo bunny status` every day until it shows a good backup made that day.** After a
+break-in, go on looking for 30 days. **The first day it doesn't, tell whoever writes the
+program**: until backups work again, what is saved on the site can be lost.
 
 ## 1. Choose the server
 
@@ -291,9 +467,10 @@ Instead, it may say:
 | It says | What to do |
 |---|---|
 | *There is a database here already, so nothing was done* | You left out `--replace`. |
+| *There is no whole copy called*, or *isn't the name of a copy* | Check the name after `--from`. A copy that stopped part way, or one over 30 days old, can't be used: [make a new one](#make-the-copy). |
 | *removals made on this server haven't reached the removal list yet* | Restoring now would bring back what they removed, and the list can't be reached. Try again later. |
 | *There is no backup in storage* | Ask whoever writes the program. Change nothing. |
-| *Not one backup could be used* | The keys may be wrong: see [If only one region has the keys](server.md#if-only-one-region-has-the-keys), and ask whoever writes the program. |
+| *Not one backup could be used* | The keys may be wrong: see [If only one region has the keys](server.md#if-only-one-region-has-the-keys), and ask whoever writes the program. If the keys are right, the backups may be damaged: see [Going back to an earlier time](#going-back-to-an-earlier-time). |
 | *Try again later*, *restic failed*, or *Gave up waiting for restic* | The storage couldn't be read. Nothing was replaced. Try again later. |
 | *The disk has too little room* | See [If the disk is full](server.md#if-the-disk-is-full), then restore again. |
 | *so it was made by a newer version* | If it says *sudo bunny update*, update first, with the newest version, then restore again. If it says *build a new server*, see [If it stops part way](#if-it-stops-part-way). |
@@ -473,8 +650,9 @@ sudo bunny backup
 sudo bunny status
 ```
 
-You should see *Backed up.*, and a *Last good backup* of a moment ago. There is nothing to
-confirm, on a new server too: having restored from the backups, it may
+You should see *Backed up.*, and a *Last good backup* of a moment ago. (After going back to an
+earlier time, you may not: see [Backups after going back](#backups-after-going-back).) There is
+nothing to confirm, on a new server too: having restored from the backups, it may
 [add to them](server.md#backups). Then tell people what they need to do again.
 
 **After moving to a new server**, it is the site's server: where other pages say
@@ -510,11 +688,13 @@ sudo bunny status
 
 - *A restore isn't finished, so the site is kept stopped*: run `sudo bunny restore`, without
   `--replace`. It starts the restore over, and asks its questions again. Don't delete any file
-  to get the site started.
+  to get the site started. A restore [from a copy](#going-back-to-an-earlier-time) is finished
+  from the same copy, and says so: you needn't give `--from` again.
 - *The site is closed to all but root mode*, and nothing about an unfinished restore, though the
   restore never said *Restored*:
   - if it had not said *The backup is in place*, nothing was replaced. Run
-    `sudo bunny restore --replace` again, or `sudo bunny open` to open the site as it was.
+    `sudo bunny restore --replace` again (`sudo bunny restore --from <NAME> --replace` if it was
+    from a copy), or `sudo bunny open` to open the site as it was.
   - if it had, the restore finished. Go on with [step 3](#3-move-the-web-address).
 - Neither: nothing was replaced.
 
