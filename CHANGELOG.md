@@ -294,10 +294,12 @@ starts a fresh one.
 
 ### Fixed
 
-- The restore guide now warns, where it says to update a server while undoing damage, that an
-  update removes older copies of the database kept on the server, perhaps one from before the
-  damage. It gives the commands to set them aside first, and to delete what was set aside, which
-  nothing does by itself, within the usual 30 days.
+- The restore and server guides now warn, before an update made while something on the site is
+  damaged or lost, that it removes older copies of the database kept on the server, perhaps one
+  from before the damage. They give the commands to set the copies aside first, and to delete
+  what was set aside, which nothing does by itself: within the usual 30 days, unless the site is
+  still closed after a restore or its database is damaged, when whoever writes the program is
+  asked first.
 - The daily tidy no longer deletes old copies of the database while the database in use is
   damaged, when they may be the only good data left. Before deleting any, it checks the database;
   if the check fails or can't be run, every copy is kept, and `sudo bunny tidy` and the log of the

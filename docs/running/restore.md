@@ -79,6 +79,8 @@ there, even what has since been written over or removed.
   is paid for like the backups, until AWS removes it by itself.
 - **So it can keep personal data that has been erased from the site for longer than the usual 30
   days: up to about 60**, when the copy is of a time long past.
+- **Copies of the database you [set aside on the server](#set-the-database-copies-aside)** must
+  be deleted by their last day, even if you give up on the restore or move to a new server.
 
 **If the server may have been broken into**, do
 [these two things first](#if-the-server-may-have-been-broken-into), and restore onto a new one.
@@ -202,35 +204,16 @@ and restore the newest backup. If you see that line, either:
 
 - [build a new server](#build-a-new-server), which has the newest version and backs up nothing
   before the restore, or
-- update this one. **An update can remove an older copy of the database kept on the server**,
-  perhaps one from before the damage. So, in this order:
+- update this one, but **first
+  [set the database copies aside](#set-the-database-copies-aside)**: an update can remove one
+  from before the damage. Then:
 
-  1. Set those copies aside, and list what you now have:
-
-     ```sh
-     sudo cp -a /var/lib/bunnyarchives/before-update/. /var/lib/bunnyarchives/set-aside
-     sudo ls /var/lib/bunnyarchives/set-aside
-     ```
-
-     If it says *No such file or directory*, there were none: go on. If it shows any other
-     error, don't update: build a new server.
-  2. [Update the server](server.md#update-the-site).
-  3. **Straight afterwards** run `sudo systemctl stop bunnyarchives-backup.timer` again: an
+  1. [Update the server](server.md#update-the-site).
+  2. **Straight afterwards** run `sudo systemctl stop bunnyarchives-backup.timer` again: an
      update first makes a backup of what is on the server, and then starts the hourly backups
      again, the first of them a minute later. The copy you made on the AWS website is not changed
      by that.
-
-  **Nothing deletes the `set-aside` folder by itself**, and it can hold personal data that has
-  since been erased from the site. Delete it once the restored site is open and right. Whether or
-  not the trouble is sorted out by then, no copy may stay more than 30 days after the date at the
-  start of its name (`20260301T...` was made on 1 March 2026):
-
-  ```sh
-  sudo rm -rf /var/lib/bunnyarchives/set-aside
-  ```
-
-  To delete only one copy that has reached that age:
-  `sudo rm /var/lib/bunnyarchives/set-aside/<FILE>`.
+  3. Run `sudo bunny restore --from <NAME> --replace` again.
 
 Before it asks anything, it says *The backup is taken from the copy*, and the time the copy is of.
 **See that the backup it offers is from before the damage.** The older it is, the more removals
@@ -241,6 +224,42 @@ Once you have opened the site, backups go to their usual place, not into the cop
 
 **Until a new backup has been made there, a restore without `--from` takes the damaged one.** If
 you restore again, for example because the time was wrong, give `--from` again.
+
+### Set the database copies aside
+
+For when something on the site has been damaged or lost, and you are about to update the server.
+**An update can remove older copies of the database kept on the server**, perhaps the last one
+from before the damage. So, before you update:
+
+1. List them:
+
+   ```sh
+   sudo ls -A /var/lib/bunnyarchives/before-update
+   ```
+
+   If it shows nothing, or says *No such file or directory*, there are none to keep: go on to the
+   update.
+2. Otherwise copy them, and list the copy:
+
+   ```sh
+   sudo cp -a /var/lib/bunnyarchives/before-update/. /var/lib/bunnyarchives/set-aside
+   sudo ls -A /var/lib/bunnyarchives/set-aside
+   ```
+
+   **Check that every name in the first list is in the second.** If one is missing, or there is
+   an error, don't update: ask whoever writes the program, or build a new server. The copies are
+   still in `before-update`, as nothing has been updated.
+
+You can't restore from these copies yourself. If the restore doesn't bring back what is needed,
+tell whoever writes the program that you have them. **Never put one in place of the database by
+hand**: that would bring back what has been erased.
+
+**Don't delete `set-aside` yet.** Nothing deletes it by itself, and it can hold personal data
+that has since been erased from the site. [Step 8](#8-open-the-site) says when and how to delete
+it. **Now work out its last day**, 30 days after the date at the start of the oldest name
+(`20260301T...` was made on 1 March 2026), and put it in both volunteers' calendars. That day
+holds even if you give up on the restore or move to a new server. Don't start a server you have
+left to delete the folder: ask whoever writes the program to delete that server by then.
 
 ### Backups after going back
 
@@ -498,7 +517,7 @@ Instead, it may say:
 | *Not one backup could be used* | The keys may be wrong: see [If only one region has the keys](server.md#if-only-one-region-has-the-keys), and ask whoever writes the program. If the keys are right, the backups may be damaged: see [Going back to an earlier time](#going-back-to-an-earlier-time). |
 | *Try again later*, *restic failed*, or *Gave up waiting for restic* | The storage couldn't be read. Nothing was replaced. Try again later. |
 | *The disk has too little room* | See [If the disk is full](server.md#if-the-disk-is-full), then restore again. |
-| *so it was made by a newer version* | If it says *sudo bunny update*, update first, with the newest version, then restore again. If you are undoing damage, [set the database copies aside](#restore-from-the-copy) before you update. If it says *build a new server*, see [If it stops part way](#if-it-stops-part-way). |
+| *so it was made by a newer version* | If it says *sudo bunny update*: if you are undoing damage, first [set the database copies aside](#set-the-database-copies-aside). Update with the newest version, then restore again (with `--from`, if you used it). An update first backs up what is on the server and starts the hourly backups again, so if you are undoing damage, run `sudo systemctl stop bunnyarchives-backup.timer` straight after it, and check the time of the backup the restore offers. If it says *build a new server*, see [If it stops part way](#if-it-stops-part-way). |
 | *The database couldn't be changed* | The site is kept stopped. Run `sudo bunny restore` once more. If it says the same, see [If it stops part way](#if-it-stops-part-way). |
 | *What was removed hasn't all been repeated* | The same. |
 | *The removal list can't be read just now* | Nothing was replaced. Try again later. If a restore wasn't finished already, the site stays stopped until one is. |
@@ -613,14 +632,13 @@ holds root on the closed site, and can sign in and use it.
 | Why | What to do |
 |---|---|
 | *would leave fewer than ... people with root* | In root mode, **People's access**, give root to another person. `sudo bunny open` then does the removal. |
-| *doesn't know*, or *It may need: sudo bunny update* | Update the server: `sudo bunny update <COMMIT>`, with the newest version. Then `sudo bunny open`. |
+| *doesn't know*, or *It may need: sudo bunny update* | If you restored to undo damage, first [set the database copies aside](#set-the-database-copies-aside). Then update the server: `sudo bunny update <COMMIT>`, with the newest version, and `sudo bunny open`. |
 | *shares its id with another entry* | Two entries claim to be the same removal, which the program never writes: **one may be forged.** Ask the other volunteer and whoever writes the program. Skipping the wrong one of the two lets `sudo bunny open` do the other. |
 | Anything else | Ask whoever writes the program. |
 
 Updating while the site is closed still trims the copies of the database from before updates, as
 any update to another version that works does: it keeps only the one it has just made and the two
-newest before it, and removes what a copy that was cut off had left. **If you restored to undo
-damage, [set those copies aside](#restore-from-the-copy) before you update.**
+newest before it, and removes what a copy that was cut off had left.
 
 **Skipping one** means it is never done: what it was to remove stays on the site. Do it only when
 you are sure, or have been told to, for one entry at a time. On the server, with the ID or name
@@ -643,7 +661,8 @@ Until you open the site, the daily tidy keeps every old copy of the database on 
 those made before updates, and those that restores set aside. **Once it is opened, the next tidy
 deletes the ones over 30 days old.** If you think one may still be needed, because something is
 missing or wrong that the restore didn't put right, don't open the site yet: ask whoever writes
-the program.
+the program. (The copies **you** put in `/var/lib/bunnyarchives/set-aside` aren't among these:
+see the end of this step.)
 
 When everything above is right, on the server:
 
@@ -655,9 +674,6 @@ You should see *The site is open.* It reads the removal list once more first. If
 removed, such as something that has come onto the list since, it says how many of each kind,
 lists each entry as in [step 2](#2-restore-the-backup), and asks you to type `remove` and the
 total. If you type anything else, nothing is removed and the site stays closed.
-
-**If you set database copies aside** before an update, delete them once the site is right:
-[nothing else will](#restore-from-the-copy).
 
 **To leave one of them out**, type anything else, then skip it with the ID or name that follows
 the word *entry* (read [Skipping one](#if-a-removal-could-not-be-repeated) first), and run
@@ -683,6 +699,17 @@ You should see *Backed up.*, and a *Last good backup* of a moment ago. (After go
 earlier time, you may not: see [Backups after going back](#backups-after-going-back).) There is
 nothing to confirm, on a new server too: having restored from the backups, it may
 [add to them](server.md#backups). Then tell people what they need to do again.
+
+**If you [set database copies aside](#set-the-database-copies-aside)**, delete the copies
+**you** put in `/var/lib/bunnyarchives/set-aside` as soon as the restored site is open, right
+and backed up (`sudo bunny status` shows a good backup made since you opened it), and at the
+latest 30 days after the date at the start of the oldest name there. **Only if the site is still
+closed after a restore, or its database is damaged, on that day: don't delete yet. Ask whoever
+writes the program that same day**, and delete as soon as they say it isn't needed.
+
+```sh
+sudo rm -rf /var/lib/bunnyarchives/set-aside
+```
 
 **After moving to a new server**, it is the site's server: where other pages say
 `bunnyarchives-server` and Ohio, read the new name and its region. The alerts go on working, as
