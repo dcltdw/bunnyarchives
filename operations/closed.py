@@ -13,6 +13,9 @@ them:
 deploy/bunny looks for both by name.
 
 A third, `restore-agreed`, lists the removals a person has said may be carried out again.
+
+A fourth, `restore-from`, names the copy of the backups that the unfinished restore is from, if
+it is from one, so that running it again doesn't take the newest backup instead.
 """
 
 import json
@@ -22,13 +25,20 @@ from pathlib import Path
 
 from django.conf import settings
 
+from bunnyarchives import asof
+
 CLOSED = "closed"
 UNFINISHED = "restore-unfinished"
 AGREED = "restore-agreed"
+FROM = "restore-from"
 
 
 class Unfinished(Exception):
     """A restore isn't finished, so the site can't be opened."""
+
+
+class UnknownCopy(Exception):
+    """The unfinished restore was from a copy, and which can't be told."""
 
 
 def close() -> None:
@@ -52,10 +62,36 @@ def open_site() -> None:
     _remove(CLOSED)
 
 
-def begin_restore(backup_made_at: datetime) -> None:
-    """Close the site, and note that the database is about to be replaced."""
+def begin_restore(backup_made_at: datetime, copy: str | None = None) -> None:
+    """Close the site, and note that the database is about to be replaced, and from which copy
+    of the backups, if from one.
+    """
     close()
+    if copy is None:
+        _remove(FROM)
+    else:
+        _write(FROM, copy)
     _write(UNFINISHED, backup_made_at.isoformat())
+
+
+def restore_copy() -> str | None:
+    """The copy that the unfinished restore is from. None if none is unfinished, or it is from
+    the backups themselves. Raises UnknownCopy if the note of it can't be understood.
+    """
+    if not restore_unfinished():
+        return None
+    try:
+        name = _path(FROM).read_bytes().decode()
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        name = ""
+    if not asof.NAME.fullmatch(name):
+        raise UnknownCopy(
+            "The restore that isn't finished was from a copy of the backups, and which one can't "
+            "be read. Run it with the copy's name: sudo bunny restore --from NAME"
+        )
+    return name
 
 
 def restore_unfinished() -> bool:
@@ -88,6 +124,7 @@ def end_restore() -> datetime | None:
     made_at = backup_time()
     forget_agreed()
     _remove(UNFINISHED)
+    _remove(FROM)  # after: an unfinished restore never loses which copy it is from
     return made_at
 
 

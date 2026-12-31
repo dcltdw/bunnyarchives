@@ -115,6 +115,7 @@ except where they say that dcltdw decided them.
 | 10 | The server's processor can't borrow extra time at a cost (`CpuCredits: standard`) | The bill can't surprise anyone. A long busy spell would be slower instead |
 | 11 | Security updates install by themselves. Restarting the server for one is done by hand | A restart must never land during an event |
 | 12 | A server writes nothing to storage that holds backups it neither made nor restored from until a person confirms: dcltdw's decision, 2026-12-31 (#110). As built: `sudo bunny backup --confirm` confirms, and notes in the data folder, in no backup or settings file, name the storage that is the server's own | A rebuilt server starts with an empty database, and its backups would be newer than the real ones |
+| 13 | There is a way to bring the backups back as they were at a chosen time, and to restore from that: dcltdw's decision, 2026-12-31 (#112). As built: a volunteer runs `deploy/backups_as_of.py` in CloudShell with their own sign-in, which copies them into a new folder of the backups bucket, and `sudo bunny restore --from NAME` reads it. The server is given no new rights | The newest backups can already hold the damage (a fault, or a broken-into server overwriting or filling the storage), and a restore takes the newest good one |
 
 ## Files
 

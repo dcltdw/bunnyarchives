@@ -13,6 +13,13 @@ starts a fresh one.
 
 ### Added
 
+- Going back to an earlier time, for when the newest backups already hold the damage.
+  `python3 -m deploy.backups_as_of`, run in AWS CloudShell with your own sign-in, copies the
+  backups as they were at a chosen time, up to 30 days ago, into a new folder of the backups
+  bucket, and `sudo bunny restore --from NAME` restores from it. It shows what it will copy and
+  asks first, as the copy can't be removed for 30 days; it removes nothing, and a copy that stops
+  part way is not restored from. Removals made since that time are still carried out, ones made by
+  mistake too. `docs/running/restore.md` says more.
 - A guard for the backups. A server writes nothing to storage that holds backups it neither made
   nor restored from, so that a server built again, empty or set up as new, can't put its backups
   ahead of the real ones. It says what it found and how to go on: restore them, after which

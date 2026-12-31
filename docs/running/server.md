@@ -134,6 +134,9 @@ owner, not AWS support. AWS then removes them by itself. That is what keeps them
 thief or a mistake. It also means that whatever has been stored stays, and is paid for, for 30
 days, including what you have since removed from the site.
 
+A restore takes the newest backup. If the newest ones already hold the damage, you can restore
+[the backups as they were at an earlier time](restore.md#going-back-to-an-earlier-time).
+
 **A server never backs up over, or next to, backups it neither made nor restored from** until one
 of you says so. This protects the real backups when a server has been built again: its database is
 empty, or set up as new, and backups of it would be newer than the real ones, which a restore

@@ -36,7 +36,7 @@
 #     Its apt settings must win over files in /etc/apt/apt.conf.d whose names start 21.
 #
 #   bunny update <full commit id> | manage <command> ... | status | recover
-#   bunny backup [--confirm] | restore [--replace] | open                          as root
+#   bunny backup [--confirm] | restore [--from NAME] [--replace] | open            as root
 #     In PATH, and restic is too. "status" prints the commit that is running. A command that
 #     fails exits with something other than 0.
 #     update fetches, and takes only a commit on the repository's main: else it says "main".
@@ -56,6 +56,7 @@
 #     or "bunny recover", finishes it.
 #     status says to run recover when the site or Caddy is stopped, and, with no update to undo,
 #     recover starts them. manage runs manage.py as the user bunny, with site.env's settings.
+#     restore --from takes the backup from a copy of the backups, and only from a whole one
 #     restore puts the newest backup back and repeats what was removed since it was made. It
 #     replaces a database only with --replace, asks for the word "restore" first and then, if
 #     anything is to be removed, lists it and asks for "remove" and how many. What it listed is
@@ -1261,6 +1262,60 @@ print('ANSWER', Role.objects.get(name='servertest-restore').tags,
     pass "confirmed"
 }
 
+# The copy is made here as deploy/backups_as_of.py makes one in the bucket: beside the folder
+# that is written to, with the file that says it is whole.
+restore_from_a_copy() {
+    step "bunny restore --from takes the backup from a copy, and backups go on to the usual place"
+    local name now copy out status=0 had copied
+    hold_the_backups
+    out=$(timeout 600 bunny backup 2>&1) || fail "bunny backup failed: $out"
+    grep -qF "Backed up" <<<"$out" || fail "it made no backup: $out"
+    # A copy of now, as a restore looks through a copy from the time in its name.
+    now=$(date -u +%Y%m%d-%H%M)
+    name=as-of-$now-made-$now
+    copy=$(dirname "$BACKUPS")/$name
+    rm -rf -- "$copy"
+    cp -a -- "$BACKUPS" "$copy"
+    # What the copy is there to get round: a newer backup of something that is not wanted.
+    add_person the-damage@example.org
+    out=$(timeout 600 bunny backup 2>&1) || fail "bunny backup failed: $out"
+
+    # Not yet marked as whole, as a copy that stopped part way.
+    timeout 900 bunny restore --from "$name" --replace <<<restore >"$WORK/restore.log" 2>&1 ||
+        status=$?
+    cat "$WORK/restore.log"
+    ((status != 0 && status != 124)) || fail "it restored from a copy that isn't whole"
+    grep -qF "no whole copy" "$WORK/restore.log" || fail "it didn't say the copy isn't whole"
+    grep -qF "Nothing was replaced" "$WORK/restore.log" || fail "it didn't say nothing was replaced"
+    wait_for 60 "the site to answer" answers
+
+    printf '{"as_of": "2026-01-01T12:00:00+00:00"}' >"$copy/copy-is-whole"
+    chmod 644 "$copy/copy-is-whole"
+    copied=$(find "$copy" -type f -exec sha256sum {} + | sort)
+    timeout 900 bunny restore --from "$name" --replace <<<restore >"$WORK/restore.log" 2>&1 ||
+        status=failed
+    cat "$WORK/restore.log"
+    [[ $status != failed ]] || fail "bunny restore --from failed"
+    grep -qF "the copy $name" "$WORK/restore.log" || fail "it didn't say it used the copy"
+    expect_answer "0" "
+from people.models import Person
+print('ANSWER', Person.all_objects.filter(email='the-damage@example.org').count())
+"
+    sound
+    expect_private_data
+    expect_closed
+    timeout 600 bunny open || fail "bunny open failed"
+    had=$(stored_backups)
+    out=$(timeout 600 bunny backup 2>&1) || fail "bunny backup failed: $out"
+    grep -qF "Backed up" <<<"$out" || fail "backups didn't begin again: $out"
+    (($(stored_backups) > had)) || fail "the backup didn't go to the usual place"
+    [[ $(find "$copy" -type f -exec sha256sum {} + | sort) == "$copied" ]] ||
+        fail "something was written into the copy"
+    expect_no_secrets
+    rm -rf -- "$copy"
+    pass "restored from a copy"
+}
+
 # ---------------------------------------------------------------- a server already built
 
 upgrade_from_main() {
@@ -2080,6 +2135,7 @@ main() {
     stop_automatic_updates # before the next, which counts what the timer alone starts
     health_repeats
     restore_and_open
+    restore_from_a_copy
     it_comes_back_by_itself
     keys_that_cannot_be_had_are_tried_again
 

@@ -2,6 +2,9 @@
 
 "sudo bunny restore" runs it, with the site stopped, and then migrate and repeat_removals. The
 site is closed from the start, and stays closed until "sudo bunny open".
+
+With --from, the backup is taken from a copy of the backups as they were at a chosen time
+(deploy/backups_as_of.py). Everything else is the same, and backups still go to the usual place.
 """
 
 import shutil
@@ -40,9 +43,15 @@ class Command(BaseCommand):
             action="store_true",
             help="replace the database that is here, which is moved aside",
         )
+        parser.add_argument(
+            "--from",
+            dest="copy",
+            metavar="NAME",
+            help="take the backup from this copy of the backups as they were at an earlier time",
+        )
         add_list_arguments(parser)
 
-    def handle(self, *args, replace, list_fd, list_path, **options):
+    def handle(self, *args, replace, copy, list_fd, list_path, **options):
         self.list_to = {"list_fd": list_fd, "list_path": list_path}
         database = Path(connection.settings_dict["NAME"])
         data = Path(settings.DATA_DIR)
@@ -55,12 +64,15 @@ class Command(BaseCommand):
                 f"There is a database here already, and {UNCHANGED.lower()} To replace it, run "
                 "it again with --replace. It is moved aside, not deleted."
             )
+        if copy is None:
+            copy = self._copy_of_the_unfinished_restore()
         with _stopped_by_raising():
             was_closed = closed.is_closed()
             closed.close()
             work = data / restore.FETCHING
             try:
-                self._restore(database, there, work, data / restore.ASIDE)
+                with backup.reading_from(copy):
+                    self._restore(database, there, work, data / restore.ASIDE, copy)
             except restore.NeedsUpdate as newer:
                 raise CommandError(f"{newer} {_update_first()} {UNCHANGED}") from None
             except (
@@ -74,7 +86,21 @@ class Command(BaseCommand):
                 if not was_closed and not closed.restore_unfinished():
                     closed.open_site()
 
-    def _restore(self, database, there, work, aside):
+    def _copy_of_the_unfinished_restore(self):
+        """A restore that was cut off is run again without --from, as every message says to. It
+        is the same restore, so it takes the backup from the same place.
+        """
+        try:
+            copy = closed.restore_copy()
+        except closed.UnknownCopy as unknown:
+            raise CommandError(f"{unknown} {UNCHANGED}") from None
+        if copy:
+            self.stdout.write(
+                f"The restore that isn't finished was from the copy {copy}, so this one is too."
+            )
+        return copy
+
+    def _restore(self, database, there, work, aside, copy):
         if backup.practice_server():
             self.stdout.write(
                 "This is a practice server: it reads the real backups and removal list, and "
@@ -84,6 +110,12 @@ class Command(BaseCommand):
         connection.close()
         shutil.rmtree(work, ignore_errors=True)
         work.mkdir(mode=0o700)
+        if copy:
+            of = backup.copy_is_of(copy)  # no restore from one that stopped part way
+            self.stdout.write(
+                f"The backup is taken from the copy {copy}, of the backups as they were at "
+                f"{of:%Y-%m-%d %H:%M} UTC."
+            )
         self.stdout.write("Looking for the newest good backup. This can take a few minutes.")
         found = restore.find_backup(work, self._go_older)
         for why in found.skipped:
@@ -107,7 +139,7 @@ class Command(BaseCommand):
             self._confirm(f"remove {total}", f"to go on, and have {those} carried out")
         # repeat_removals does nothing that isn't in this.
         closed.agree(entry.name for entry in entries if entry.doable)
-        closed.begin_restore(made)
+        closed.begin_restore(made, copy)
         restore.put_in_place(found.folder / name, database, aside)
         self.stdout.write("The backup is in place.")
 
