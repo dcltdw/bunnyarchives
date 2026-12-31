@@ -113,7 +113,8 @@ writes the program. A copy of the database from before each of the last three up
 worked, still encrypted, is in `/var/lib/bunnyarchives/before-update`. **Each is deleted 30 days
 after it was made**, by the daily tidy, so that what has been purged doesn't stay on the server
 for good. What a copy that was cut off left there goes then too. The tidy deletes none of these
-while the database is damaged: see [If the tidy keeps old copies](#if-the-tidy-keeps-old-copies).
+while the database is damaged, or while the site is closed after a restore: see
+[If the tidy keeps old copies](#if-the-tidy-keeps-old-copies).
 
 ## Backups
 
@@ -508,9 +509,14 @@ starts.
 ## If the tidy keeps old copies
 
 Each day the tidy deletes old copies of the database that are past their 30 days: those made
-before updates, and those that a restore set aside. First it checks that the database in use is
-healthy. **If it is damaged, missing or can't be checked, every old copy is kept**, because they
-may be the only good data left.
+before updates, and those that a restore set aside. Twice it keeps every one of them, however
+old, because they may be needed:
+
+- **While the site is closed after a [restore](restore.md)**, until you open it with
+  `sudo bunny open`. The next daily tidy then deletes those past their time, so if one may still
+  be needed, ask whoever writes the program before you open the site.
+- **If the database in use is damaged, missing or can't be checked**: the old copies may be the
+  only good data left.
 
 The tidy emails nobody. A damaged database also stops the hourly backups, so the alert
 [Backups are too old](#backups-are-too-old) will most likely arrive if your alerts are on. You see
@@ -522,8 +528,9 @@ sudo journalctl -u bunnyarchives-tidy -n 30
 
 It says one of these:
 
-- *Nothing was deleted of the old ...*, followed by what was kept, where it is, and why. If the
-  reason is that the database *couldn't be checked*, it may only have been busy: run
+- *Nothing was deleted of the old ...*, followed by why, what was kept, and where it is. If the
+  reason is that the site is closed after a restore, that is as it should be: there is nothing
+  to report. If it is that the database *couldn't be checked*, it may only have been busy: run
   `sudo bunny tidy` again later.
 - *Tidying stopped on an error*, at the end of what it printed. It stopped before it got to the
   old copies, so none was deleted. Here too the database may only have been busy: run
@@ -531,7 +538,8 @@ It says one of these:
 
 **If it says it again, or says the database is damaged**: delete nothing, and tell whoever writes
 the program. Send them those lines. Ask them before you restore or change anything. Once the
-database is healthy again, the next daily tidy deletes the old copies that are past their time.
+database is healthy again, and the site is open, the next daily tidy deletes the old copies that
+are past their time.
 
 The tidy checks again each day, so there is nothing to switch back on.
 

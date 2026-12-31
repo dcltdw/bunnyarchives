@@ -206,6 +206,21 @@ class DamagedDatabaseTests(DamageCase):
             self.assertEqual([job(self.now - MONTH * 20) for job in JOBS], [0, 0])
         check.assert_not_called()
 
+    def test_while_the_site_is_closed_after_a_restore_every_copy_is_kept(self):
+        closed.close()
+        for said in self.refused_by_both():
+            for part in ("Nothing was deleted", "closed after a restore", "sudo bunny open"):
+                self.assertIn(part, said)
+            self.assertIn(ADVICE, said.lower())
+            self.assertNotIn("damaged", said)
+        closed.open_site()
+        self.assertEqual([job(self.now) for job in JOBS], [2, 2])
+        self.assertEqual([path for path in self.old if path.exists()], [])
+
+    def test_a_closed_site_with_nothing_due_says_nothing(self):
+        closed.close()
+        self.assertEqual([job(self.now - MONTH * 20) for job in JOBS], [0, 0])
+
     def test_an_unfinished_restore_still_keeps_them_without_a_word(self):
         closed.begin_restore(self.now - MONTH * 11)
         overwrite_page(self.database, 0)
@@ -249,6 +264,7 @@ class WholeTidyTests(DamageCase):
                 self.assert_all_kept(done.stdout)
                 self.assertIn(ADVICE, done.stdout.lower(), done.stdout)
                 self.assertIn("damaged", done.stdout, done.stdout)
+                self.assertIn(ADVICE, done.stdout.strip().splitlines()[-1].lower(), done.stdout)
 
     def test_a_database_that_cant_be_read_ends_with_the_plain_message(self):
         """The guide has a volunteer read the last lines of the log, so it must be there."""
@@ -303,6 +319,37 @@ class OtherJobsTests(DamageCase):
         self.assertIn("Old databases that restores set aside cleared: 0", said)
         self.assertIn("Old copies of the database from before updates cleared: 0", said)
         self.assert_all_kept(said)
+
+    def test_a_closed_site_keeps_the_copies_and_tidies_the_rest(self):
+        closed.close()
+        out = StringIO()
+        call_command("tidy", stdout=out)
+        said = out.getvalue()
+        self.assert_all_kept(said)
+        self.assertIn("Expired sign-ins cleared: 1", said)
+        # What was kept is said last, after the counts: one message of three lines a job.
+        last = "\n".join(said.strip().splitlines()[-6:])
+        self.assertEqual(last.count("closed after a restore"), 2, said)
+        self.assertEqual(last.count("Nothing was deleted"), 2, said)
+
+        closed.open_site()
+        out = StringIO()
+        call_command("tidy", stdout=out)
+        self.assertNotIn("Nothing was deleted", out.getvalue())
+        self.assertEqual([path for path in self.old if path.exists()], [])
+
+    def test_what_was_kept_is_said_even_if_a_later_job_fails(self):
+        def keeps(now):
+            raise tidy.Kept("made up, and kept")
+
+        def fails(now):
+            raise OSError("made up")
+
+        out = StringIO()
+        with mock.patch.object(tidy, "_file_jobs", {"one": keeps, "two": fails}):
+            with self.assertRaisesMessage(OSError, "made up"):
+                call_command("tidy", stdout=out)
+        self.assertIn("made up, and kept", out.getvalue())
 
     def test_saving_goes_on_while_the_database_is_checked(self):
         """The check must not hold the write lock: no one could save meanwhile."""

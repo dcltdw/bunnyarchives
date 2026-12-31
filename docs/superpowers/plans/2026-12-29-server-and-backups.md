@@ -388,6 +388,8 @@ def test_a_failed_copy_leaves_no_file_and_releases_the_lock(self): ...
      Before the tidy deletes any old database copy, here or among those a restore set aside, it
      checks the live database's health. If it is damaged, or can't be checked, everything is kept:
      the copies may be the only good data left (dcltdw's decision, 2026-12-31, issue #115).
+     Nor is any deleted while the site is closed after a restore: until it is opened, the restore
+     may prove to be the wrong one (dcltdw's decision, 2026-12-31, issue #115).
   3. Migrate, switch the link, start, and wait up to 30 seconds for `/up/`.
   4. If any of step 3 fails, put back the copy and the link, start the old version, and say so.
 - [ ] **Step 6: Write the units.** The site runs as `bunny` with `UMask=0077`, `ProtectSystem=strict`,

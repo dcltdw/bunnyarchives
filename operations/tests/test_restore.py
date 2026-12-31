@@ -1023,7 +1023,7 @@ class AsideTidyTests(BunnyTestCase):
         for parts in (
             ("db.sqlite3",),
             ("db.sqlite3-wal",),
-            ("closed",),
+            ("restore-agreed",),  # not "closed": that keeps everything
             ("before-update", "20260101T000000.000000000Z-abc.sqlite3"),
             ("before-restore", "a note.txt"),
             ("before-restore", "20260101T000000Z-abc_1234.txt"),
@@ -1060,6 +1060,10 @@ class AsideTidyTests(BunnyTestCase):
         self.assertEqual(restore.clear_aside(self.NOW), 0)
         self.assertEqual(self.everything(), before)
         closed.end_restore()
+        with self.assertRaises(tidy.Kept):  # until the site is opened
+            restore.clear_aside(self.NOW)
+        self.assertEqual(self.everything(), sorted(set(before) - {"restore-unfinished"}))
+        closed.open_site()
         self.assertEqual(restore.clear_aside(self.NOW), 2)
         self.assertFalse(old.exists())
 
@@ -1248,6 +1252,11 @@ class UpdateCopiesTidyTests(BunnyTestCase):
         self.assertTrue(old.exists())
         self.assertTrue(left.exists())
         closed.end_restore()
+        with self.assertRaises(tidy.Kept):  # until the site is opened
+            restore.clear_update_copies(self.NOW)
+        self.assertTrue(old.exists())
+        self.assertTrue(left.exists())
+        closed.open_site()
         self.assertEqual(restore.clear_update_copies(self.NOW), 2)
         self.assertFalse(old.exists())
         self.assertFalse(left.exists())

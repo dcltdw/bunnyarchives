@@ -194,7 +194,8 @@ empty one. It is moved into a folder of its own in `/var/lib/bunnyarchives/befor
 for the time it was set aside.
 
 Those folders are deleted after 30 days, as backups are, by the daily tidy, so that what has been
-purged doesn't stay on the server for good. (Not while the database is damaged: see
+purged doesn't stay on the server for good. (Not while the site is still closed after the
+restore, nor while the database is damaged: see
 [If the tidy keeps old copies](server.md#if-the-tidy-keeps-old-copies).) To keep one longer, give
 it another name:
 
@@ -430,6 +431,12 @@ from the list, which should never happen. Those can't be repeated. Tell whoever 
 program.
 
 ## 8. Open the site
+
+Until you open the site, the daily tidy keeps every old copy of the database on the server:
+those made before updates, and those that restores set aside. **Once it is opened, the next tidy
+deletes the ones over 30 days old.** If you think one may still be needed, because something is
+missing or wrong that the restore didn't put right, don't open the site yet: ask whoever writes
+the program.
 
 When everything above is right, on the server:
 

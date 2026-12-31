@@ -219,12 +219,13 @@ def run(
     now: datetime.datetime | None = None,
     say: Callable[[str], None] | None = None,
     stopped: Callable[[str], None] | None = None,
+    kept: Callable[[str], None] | None = None,
 ) -> list[tuple[str, int]]:
     """Clear away what is due. Returns what, and how many of each.
 
-    `say` is told, in words for whoever runs it, if the clock looks wrong, and if files that
-    were due are kept. If the database can't be tidied, no job for files is run, and the
-    error is raised once `stopped`, or else `say`, has been told that.
+    `say` is told, in words for whoever runs it, if the clock looks wrong. If files that were
+    due are kept, `kept`, or else `say`, is told. If the database can't be tidied, no job for
+    files is run, and the error is raised once `stopped`, or else `say`, has been told that.
     """
     now = now or timezone.now()
     say = say or (lambda message: None)
@@ -242,7 +243,7 @@ def run(
     for what, job in _file_jobs.items():
         try:
             done.append((what, job(now)))
-        except Kept as kept:
-            say(str(kept))
+        except Kept as why:
+            (kept or say)(str(why))
             done.append((what, 0))
     return done

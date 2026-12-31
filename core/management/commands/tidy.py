@@ -14,11 +14,12 @@ class Command(BaseCommand):
     requires_system_checks = []
 
     def handle(self, *args, **options):
-        stopped = []
+        stopped, kept = [], []
         try:
-            done = tidy.run(say=self.stdout.write, stopped=stopped.append)
+            done = tidy.run(say=self.stdout.write, stopped=stopped.append, kept=kept.append)
         except Exception as failed:
             if not stopped:
+                self._say_each(kept)
                 raise
             self._trace(failed)
             # Printed last, and with no traceback after it: whoever looks at the end of the
@@ -27,6 +28,12 @@ class Command(BaseCommand):
         # Counts only: what a command prints can end up in a log.
         for what, number in done:
             self.stdout.write(f"{what} cleared: {number}")
+        # Last, so that it is what is seen at the end of the server's log.
+        self._say_each(kept)
+
+    def _say_each(self, messages):
+        for message in messages:
+            self.stdout.write(message)
 
     def _trace(self, failed):
         """A few lines on what went wrong, for whoever writes the program."""

@@ -307,8 +307,8 @@ def clear_aside(now: datetime) -> int:
     The daily tidy does this (operations.apps). Only a folder with a name that put_in_place
     gave goes, and its age is read from the name: a database moved aside keeps the time it was
     last written, which can be far older. So a folder renamed stays for good. Nothing goes
-    while a restore is unfinished, nor unless the database passes its checks: tidy.Kept is
-    raised then, saying what was kept.
+    while a restore is unfinished. Nor while the site is closed after one, nor unless the
+    database passes its checks: tidy.Kept is raised then, saying what was kept.
     """
     if closed.restore_unfinished():
         return 0
@@ -327,7 +327,7 @@ def clear_aside(now: datetime) -> int:
         if folder.name == FETCHING:
             if now - datetime.fromtimestamp(folder.lstat().st_mtime, UTC) > KEEP_ASIDE:
                 due.append(folder)
-    _keep_unless_whole(due, "old databases that restores set aside or had fetched")
+    _keep_if_they_may_be_needed(due, "old databases that restores set aside or had fetched")
     for folder in due:
         shutil.rmtree(folder)
     return len(due)
@@ -341,9 +341,10 @@ def clear_update_copies(now: datetime) -> int:
     The daily tidy does this (operations.apps). Only a file with a name that deploy/bunny or
     deploy/install.sh gave goes, or a folder named for such a file as operations.copy names
     what it works in, and its age is read from the name. Links are not followed. Nothing goes
-    while a restore is unfinished. Nor unless the database passes its checks: while it is
-    damaged, missing or empty the copies may be all that is left, and their being there stops
-    deploy/install.sh from making a new one. tidy.Kept is raised then, saying what was kept.
+    while a restore is unfinished. Nor while the site is closed after one, nor unless the
+    database passes its checks: while it is damaged, missing or empty the copies may be all
+    that is left, and their being there stops deploy/install.sh from making a new one.
+    tidy.Kept is raised then, saying what was kept.
 
     The copy that an unfinished update has to go back to is kept by deploy/bunny, which runs
     no tidy while there is a note of one. That note is root's, so it can't be read here.
@@ -370,7 +371,7 @@ def clear_update_copies(now: datetime) -> int:
                     found.append(Path(entry.path))
     except FileNotFoundError:
         return 0
-    _keep_unless_whole(copies + left, "old copies of the database from before updates")
+    _keep_if_they_may_be_needed(copies + left, "old copies of the database from before updates")
     for copy in copies:
         copy.unlink()
     for folder in left:
@@ -378,22 +379,34 @@ def clear_update_copies(now: datetime) -> int:
     return len(copies) + len(left)
 
 
-def _keep_unless_whole(due: list[Path], what: str) -> None:
-    """Raise tidy.Kept, so that nothing in `due` is deleted, unless the database passes its
-    checks now. They take a while on a big one, so nothing is checked while nothing is due.
+def _keep_if_they_may_be_needed(due: list[Path], what: str) -> None:
+    """Raise tidy.Kept, so that nothing in `due` is deleted, while the site is closed after a
+    restore, which may yet prove to be the wrong one, or unless the database passes its checks
+    now. Those take a while on a big one, so nothing is checked while nothing is due.
     """
     if not due:
         return
-    try:
-        check_live(connection.settings_dict["NAME"])
-    except BadCopy as failed:
-        data = Path(settings.DATA_DIR)
-        names = ", ".join(sorted(str(path.relative_to(data)) for path in due))
-        raise tidy.Kept(
-            f"Nothing was deleted of the {what}. Kept, though past 30 days ({len(due)} in "
-            f"{data}): {names}. They may be the only good data left. Why: {failed} "
-            "Delete nothing, and tell whoever writes the program."
-        ) from None
+    if closed.is_closed():
+        why = "the site is closed after a restore, and until it is opened they may be needed."
+        then = (
+            "Check the restored site. Once it is opened (sudo bunny open), the next daily tidy "
+            "deletes them. If one may still be needed, tell whoever writes the program first."
+        )
+    else:
+        try:
+            check_live(connection.settings_dict["NAME"])
+        except BadCopy as failed:
+            why = f"they may be the only good data left. {failed}"
+            then = "Delete nothing, and tell whoever writes the program."
+        else:
+            return
+    data = Path(settings.DATA_DIR)
+    names = ", ".join(sorted(str(path.relative_to(data)) for path in due))
+    raise tidy.Kept(
+        f"Nothing was deleted of the {what}: {why}\n"
+        f"Kept, though past 30 days ({len(due)} in {data}): {names}\n"
+        f"{then}"
+    )
 
 
 def _folders(folder: Path) -> list[Path]:

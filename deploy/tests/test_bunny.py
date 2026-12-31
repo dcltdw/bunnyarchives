@@ -1632,6 +1632,27 @@ class RestoreTests(BunnyTestCase):
         self.assertEqual(done.returncode, 0, done.output)
         self.assertFalse(self.closed.exists())
 
+    def test_the_tidy_keeps_every_old_copy_until_the_restored_site_is_opened(self):
+        self.a_backup_and_then_a_removal()
+        self.assert_restored(self.restore())
+        copies = [
+            self.data / "before-update" / "20260101T000000.000000001Z-aaaaaaaaaaaa.sqlite3",
+            self.data / "before-restore" / "20260101T000000Z-abc_1234" / "bunnyarchives.sqlite3",
+        ]
+        for copy in copies:
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            copy.write_bytes(b"made up")
+        done = self.bunny("main tidy")  # as the timer runs it
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertEqual([copy.exists() for copy in copies], [True, True], done.output)
+        last = "\n".join(done.output.strip().splitlines()[-6:])
+        self.assertEqual(last.count("closed after a restore"), 2, done.output)
+        done = self.bunny("main open")
+        self.assertEqual(done.returncode, 0, done.output)
+        done = self.bunny("main tidy")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertEqual([copy.exists() for copy in copies], [False, False], done.output)
+
     def test_a_database_is_only_replaced_when_told_to(self):
         self.a_backup_and_then_a_removal()
         done = self.restore(arguments="")
