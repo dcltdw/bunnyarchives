@@ -1,11 +1,12 @@
 # The site's look: logo, header and colours (design)
 
 **Date:** 2026-12-31
-**Status:** waiting for dcltdw's approval
+**Status:** approved 2026-12-31; not yet built
 **Issues:** #96, #95, #94, #125. Left for later: #124
 **Requirements:** §22 (server settings)
 
-Points marked **(call)** were filled in while writing this up, and haven't been discussed one by one.
+Points marked **(call)** were filled in while writing this up, and weren't discussed one by one. They were
+approved with the design as a whole.
 
 ## Why
 
@@ -111,7 +112,7 @@ name, set once at the top of `static/site.css`:
 | `soft` | Less important text | `#595959` | `#b8b8b8` |
 | `line` | Lines, and the edges of buttons and boxes | `#767676` | `#8a8a8a` |
 | `panel` | Menus, buttons and boxes to type in | `#f2f2f2` | `#262626` |
-| `link` | Links in the text, visited or not | `#0000ee` | `#9ec1ff` |
+| `link` | Links in the text, visited or not | `#0000ee` | `#4ade80` |
 
 Light and dark are chosen with `prefers-color-scheme`, not `light-dark()`, which older phones don't
 know **(call)**.
@@ -126,7 +127,8 @@ A new server setting, **Colours**, on the Server settings page: a list of the se
 works like the site's name: the same people may change it, the change is logged in the same way,
 and an edit of something changed since is kept as Awaiting Merge.
 
-Two sets to start with. **Plain** is the default. **Library** is dark wood, parchment and amber:
+Two sets to start with. **Plain** is the default. **Library** is dark wood, parchment and amber.
+dcltdw chose green links for it, and for Plain in dark, so that they stand out from the text:
 
 | Name | Light | Dark |
 |---|---|---|
@@ -135,7 +137,7 @@ Two sets to start with. **Plain** is the default. **Library** is dark wood, parc
 | `soft` | `#5f4a35` | `#c9b596` |
 | `line` | `#8a5a2b` | `#a8743a` |
 | `panel` | `#ebdcc0` | `#2b201a` |
-| `link` | `#7a3b00` | `#e8b36a` |
+| `link` | `#0a5a1c` | `#6fdc8c` |
 
 - Every set is in `static/site.css`. The page says which one is in use with an attribute on
   `<html>`, so no style is written into a page, and the content security policy stays as it is.
@@ -143,9 +145,9 @@ Two sets to start with. **Plain** is the default. **Library** is dark wood, parc
   update that drops it, pages use Plain. They also do if the database can't be read.
 - **A test reads the colours from the stylesheet and checks every set, light and dark.** Text and
   links need a contrast of at least 4.5 to 1 on the page, on panels and on every tint, and `soft`
-  the same on the page and on panels. The `line` colour needs 3 to 1 on those two. All the colours above pass: the lowest is 5.6 for
-  text and links, and 3.9 for lines. #96 brings this test in for Plain, so that a set added later
-  can't skip it.
+  the same on the page and on panels. The `line` colour needs 3 to 1 on those two.
+  All the colours above pass: the lowest is 5.6 for words, and 3.9 for lines. #96 brings this test
+  in for Plain, so that a set added later can't skip it.
 
 ## 3. An installation's own logo (#94)
 
