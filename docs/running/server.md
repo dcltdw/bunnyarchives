@@ -55,7 +55,8 @@ version before it does the updating: they start by themselves a few minutes late
 
 The new version is fetched and checked while the old one goes on running. The site is then
 closed to everyone, from *Stopping the site* until the end, so pick a quiet time, and never
-during an event.
+during an event. If it is closed for more than about 3 minutes, you are both emailed that
+[the site doesn't answer](#the-site-doesnt-answer), and again when it does.
 
 **If it says *WARNING: THE BACKUP BEFORE THIS UPDATE FAILED***, the update goes on all the same:
 it keeps its own copy of the database on the server, and the new version may be what puts backups
@@ -102,13 +103,16 @@ Last good backup: <date> <time> UTC, 12 minutes ago.
 ```
 
 If it says *Something is stopped*, run `sudo bunny recover`: it starts the site and the web
-server.
+server. If it says *A restore isn't finished*, see
+[If it stops part way](restore.md#if-it-stops-part-way).
 
 **You can't go back to an older version** this way once the database has been changed: it says
 that the older version *doesn't know a database change already made here*, and changes nothing.
 Going back after an update that worked would also lose whatever was saved since, so ask whoever
 writes the program. A copy of the database from before each of the last three updates that
-worked, still encrypted, is in `/var/lib/bunnyarchives/before-update`.
+worked, still encrypted, is in `/var/lib/bunnyarchives/before-update`. **Each is deleted 30 days
+after it was made**, by the daily tidy, so that what has been purged doesn't stay on the server
+for good. What a copy that was cut off left there goes then too.
 
 ## Backups
 
@@ -174,6 +178,7 @@ is copied. Instead, it may say:
 | *An update is running. The backup is made when it has finished.* | Leave the window open. After 15 minutes it gives up, and says so. |
 | *This is a practice server, so it makes no backups.* | As it says. |
 | *The site isn't set up yet, so there is nothing to back up.* | Nothing is wrong, and nothing was stored. [Finish setting the site up](#9-run-the-setup-wizard). |
+| *The site is closed while a restore is checked, so no backup is made.* | A [restore](restore.md) hasn't been opened yet. Backups begin again after `sudo bunny open`. |
 | *Backups aren't set up here* | This shouldn't happen on the site's server: tell whoever writes the program. |
 | *CommandError:* and then why | This backup was not made, or doesn't count. The earlier ones are still there. |
 
@@ -199,8 +204,203 @@ the version in use, then `sudo bunny update <ID>` with that ID: it switches the 
 | *No space left on device* | See [If the disk is full](#if-the-disk-is-full). |
 | Anything else | Tell whoever writes the program, with the lines from the log. |
 
-**Getting a backup back** has steps of its own, which are still being written. Until then, ask
-whoever writes the program, and don't try it on the server yourself.
+**Getting a backup back** has a page of its own: [Restoring the site](restore.md). Read it first:
+a restore loses whatever was saved after the backup.
+
+## What each alert means, and what to do
+
+You are both emailed when something is wrong, and again when it is over, but not in between: an
+alert that stays on sends nothing more. Each email names its alert. To see which are on: on the AWS
+website, at the top right, choose **US East (N. Virginia)**, then search for **CloudWatch** and open
+it, then **All alarms**. The alerts are set up once: see [Turn on the alerts](#10-turn-on-the-alerts).
+
+Amazon asks the site whether it is up. The other four go by figures that the server sends every
+5 minutes, and **a figure that stops arriving turns its alert on too**, after about half an hour,
+so that a server that is off can't look healthy. To see the figures now,
+[sign in to the server](#sign-in-to-the-server) and type:
+
+```sh
+sudo bunny manage report_health
+```
+
+You should see four lines, then *Sent.*:
+
+```text
+BackupAgeMinutes: 23.0
+CertificateDaysLeft: 71.4
+DiskFreePercent: 82.1
+RemovalsWaitingMinutes: 0.0
+Sent.
+```
+
+A practice server sends nothing, so it can't hide trouble on the real one.
+
+### The site doesn't answer
+
+`bunnyarchives-site-down`: for 3 minutes, Amazon has had no good answer from
+`https://<ADDRESS>/up/`. An update or a restart that takes that long does this too, and the second
+email soon follows.
+
+1. Open the site in your browser. If it works, wait for the second email.
+2. If not, [sign in to the server](#sign-in-to-the-server) and type `sudo bunny status`. If it
+   says *Something is stopped*, run `sudo bunny recover`. If it says *A restore isn't finished*,
+   see [If it stops part way](restore.md#if-it-stops-part-way).
+3. If it says *Answers: yes* and you still can't open the site, the trouble is in front of it:
+   `sudo journalctl -u caddy -n 30` shows what the web server says, and the address's record in
+   Cloudflare should still be [as it was made](#7-point-the-address-at-the-server).
+4. If you can't sign in to the server either: **first ask the other volunteer whether the site is
+   being [restored](restore.md) or moved.** A server that has been replaced must stay stopped, as
+   does any whose name says `OLD-DO-NOT-START`: started, it would store backups of old data. If
+   not: on the AWS website, in Ohio, **EC2**, **Instances**. If it is stopped, tick it,
+   **Instance state**, **Start instance**. If it is
+   running, **Instance state**, **Reboot instance**. **Never *Terminate instance*.**
+
+If it still doesn't answer, tell whoever writes the program.
+
+### Backups are too old
+
+`bunnyarchives-backup-too-old`: the last good backup is more than 90 minutes old, or the server has
+stopped saying. `sudo bunny status` on the server says when it was, and
+[If backups are failing](#if-backups-are-failing) says what to do.
+
+**Until the site has been set up, this one is on**, as nothing is backed up before then: nothing is
+wrong. [Finish setting it up](#9-run-the-setup-wizard).
+
+### The certificate is running out
+
+`bunnyarchives-certificate-running-out`: the certificate that makes `https` work has less than 14
+days left, or couldn't be read. The web server renews it by itself, weeks before it runs out, so
+this means that has stopped working. Once it runs out, browsers refuse to open the site.
+
+1. If the site doesn't answer either, [start there](#the-site-doesnt-answer).
+2. On the server, `sudo bunny manage report_health`. If *CertificateDaysLeft* is 0, a line above
+   says why it couldn't be read.
+3. `sudo journalctl -u caddy -n 50` shows what the web server says about renewing it.
+4. See that the address's record in Cloudflare is still **DNS only**, with a grey cloud, and
+   leads to the server ([step 7](#7-point-the-address-at-the-server)).
+5. `sudo systemctl restart caddy`, which makes it try again.
+
+If it is still on a day later, tell whoever writes the program, and don't leave it: once the
+certificate has run out, nobody can open the site.
+
+### The disk is nearly full
+
+`bunnyarchives-disk-nearly-full`: less than 15% of the server's disk is free. See
+[If the disk is full](#if-the-disk-is-full). Don't leave it: with no room, nothing can be saved.
+
+### Removals are waiting
+
+`bunnyarchives-removals-waiting`: something removed on the site has waited more than 15 minutes to
+be added to the removal list, or the server has stopped saying. The removal list is a second record
+of what has been removed, kept in the removals bucket, so that getting back an older backup can't
+bring those things back. **What was removed stays removed on the site all the same.** But until the
+list has it, restoring a backup could bring it back. On the server:
+
+```sh
+sudo bunny manage send_removals
+sudo systemctl list-timers bunnyarchives-removals.timer
+sudo journalctl -u bunnyarchives-removals -n 30
+```
+
+The first sends what waits, and says how many it sent and how many still wait, or nothing at all
+when none do. The server does the same every minute by itself, so there is nothing more to do once
+none wait: the alert goes off by itself.
+
+| The first or the last says | What to do |
+|---|---|
+| *Storage couldn't be reached* | AWS or the network may be in trouble. It is tried again every minute: look again later. If it is still so after a day, tell whoever writes the program. |
+| *Storage answered, and didn't do it* | Tell whoever writes the program, with that line. |
+| *already has a different entry* | **Don't leave this one.** Nothing was written over, but this removal can't get onto the list by itself, so restoring a backup could bring it back. The alert stays on for good and sends no more emails, so it can't tell you if another removal gets stuck. Tell whoever writes the program the same day, with that line. |
+| Anything else | Tell whoever writes the program, with what it says. |
+
+**If the second lists no timer**, `sudo bunny status` shows the version in use: run
+`sudo bunny update <ID>` with that ID, which switches it on again.
+
+**If `sudo bunny manage report_health` shows no *RemovalsWaitingMinutes*,** the server can't read
+the database to count them. A line above says why. Run `sudo bunny status`.
+
+### All four of the server's alerts at once
+
+The server's figures have stopped arriving. It is off, stuck, not allowed to send, or can't reach
+AWS. These emails come 25 to 30 minutes after the figures stop. If the site doesn't answer,
+[start there](#the-site-doesnt-answer). If it works, then on the server:
+
+```sh
+sudo systemctl list-timers bunnyarchives-health.timer
+sudo journalctl -u bunnyarchives-health -n 30
+sudo bunny manage report_health
+```
+
+**The likeliest cause:** if what the last says has *AccessDenied* in it, the server's stack hasn't
+been updated, so the server may not send. Do step 2 of
+[Add the alerts to a server built before them](#add-the-alerts-to-a-server-built-before-them).
+
+**If the first lists no timer**, `sudo bunny status` shows the version in use: run
+`sudo bunny update <ID>` with that ID, which switches it on again. The other two say why the
+figures can't be sent. If the last still doesn't end with *Sent.*, tell whoever writes the program,
+with what it says.
+
+### Once a month
+
+No email tells you any of these, so look.
+
+1. **Are you both still told?** See [Who gets the alerts](#who-gets-the-alerts): there must be two
+   lines.
+2. **Is an alert on that you have forgotten, or never heard of?** In CloudShell:
+
+   ```sh
+   aws cloudwatch describe-alarms --region us-east-1 \
+       --query 'MetricAlarms[].[AlarmName,StateValue]' --output table
+   ```
+
+   All five should say `OK`. For any that doesn't, see above what it means.
+3. **Does the server need a restart?** Some security updates take effect only after one, and Ubuntu
+   leaves a file behind to say so. On the server:
+
+   ```sh
+   test -e /var/run/reboot-required && echo "A restart is needed" || echo "No restart is needed"
+   ```
+
+   If one is needed, [restart the server](#restart-the-server) at a quiet time: **never during an
+   event, or within three days of one**.
+
+## Who gets the alerts
+
+An address can stop getting them, or never start, **and nothing says so**: AWS deletes an address
+that hasn't been confirmed within two days, and every alert email has a link that stops them for
+that address, which asks for no sign-in.
+
+To see who is told, type this in CloudShell, on the AWS website:
+
+```sh
+topic=$(aws cloudformation describe-stack-resource --region us-east-1 \
+    --stack-name bunnyarchives-alerts --logical-resource-id Topic \
+    --query StackResourceDetail.PhysicalResourceId --output text)
+aws sns list-subscriptions-by-topic --region us-east-1 --topic-arn "$topic" \
+    --query 'Subscriptions[].[Endpoint,SubscriptionArn]' --output text
+```
+
+**There must be two lines, one for each of you**: the address, then a long name that starts
+`arn:aws:sns:`. A line without such a name hasn't been confirmed.
+
+**To put an address back**, or to add a new volunteer's, with it in place of `<EMAIL>`:
+
+```sh
+topic=$(aws cloudformation describe-stack-resource --region us-east-1 \
+    --stack-name bunnyarchives-alerts --logical-resource-id Topic \
+    --query StackResourceDetail.PhysicalResourceId --output text)
+aws sns subscribe --region us-east-1 --topic-arn "$topic" \
+    --protocol email --notification-endpoint <EMAIL>
+```
+
+An email from AWS arrives: press the link in it within two days. Then look at the list again.
+
+**When a volunteer leaves**, add their successor as above, and remove their own address, with the
+long name from its line in place of `<NAME>`:
+
+```sh
+aws sns unsubscribe --region us-east-1 --subscription-arn <NAME>
+```
 
 ## The settings file
 
@@ -292,8 +492,9 @@ month.
 
 ## Restart the server
 
-Security updates install themselves, and nothing restarts the server but you. Pick a quiet time,
-and never during an event:
+Security updates install themselves, and nothing restarts the server but you
+([check once a month](#once-a-month)). Pick a quiet time: never
+during an event, or within three days of one.
 
 ```sh
 sudo reboot
@@ -321,19 +522,22 @@ instance type**, choose one whose name starts `t4g.` or another with an ARM proc
 | Never | Because |
 |---|---|
 | Change **AmiId**, **Commit**, **SiteAddress** or **Practice** of the server's stack | AWS would replace or restart the server, and a new server has an empty disk. The stack is set up to refuse. Don't choose to override its *stack policy*. |
-| Delete either stack, or turn off **termination protection** | It protects the server, its disk and its address. |
+| Delete any of the stacks, or turn off **termination protection** | It protects the server, its disk and its address. Without the alerts, nobody is told of trouble. |
 | **Terminate** the server, or **release** its address (*Elastic IP*) | The database is on its disk, and the web address points at that number. |
 | Change or delete the parameter `/bunnyarchives/keys`, in either region | The database and the backups can only be opened with the keys they were made with. |
 | Add a **lifecycle rule** to the removals bucket (its **Management** tab) | Such a rule deletes by itself, whatever the bucket's policy says. A restore needs every entry: one lost can bring back what was removed. |
 | Edit or delete the removals bucket's **bucket policy** (its **Permissions** tab) | The policy is what stops an entry being written over or deleted. |
+| Press an *unsubscribe* link in an alert email | That address gets no more alerts, and nothing says so. [Put it back](#who-gets-the-alerts). |
 | Turn on session logging | See the top of this page. |
 | Make an **access key** for any sign-in | Nothing here needs one, and whoever finds one can use the account. |
 
 To install a new version of the program, use [`bunny update`](#update-the-site), never the
 stack.
 
-**If the server's stack ever has to be updated**, because a new version says so, start from the
-template the stack was made with, not the newest one. The AWS website shows it
+**If the server's stack ever has to be updated**, because a new version says so, and this page has
+no steps of its own for it (as it has for
+[the alerts](#add-the-alerts-to-a-server-built-before-them)), start from the template the stack was
+made with, not the newest one. The AWS website shows it
 (**CloudFormation**, the stack, the **Template** tab), or in CloudShell:
 
 ```sh
@@ -791,3 +995,197 @@ sudo bunny status
 
 The first should say *Backed up.*, and the second should end with the time of the *Last good
 backup* (see [Backups](#backups)).
+
+### 10. Turn on the alerts
+
+Both of you are then emailed when the site or the server is in trouble
+([What each alert means](#what-each-alert-means-and-what-to-do)). It adds about $3 a month. Do it
+for the site's server only, not for a practice one. For a server made before there were alerts, do
+[the two steps below](#add-the-alerts-to-a-server-built-before-them) first.
+
+`<EMAIL1>` and `<EMAIL2>` are your two email addresses. Don't use ones on the site's own domain:
+if the domain stopped working, the email telling you so would not arrive. In CloudShell, in Ohio:
+
+```sh
+cd ~/bunnyarchives
+aws cloudformation create-stack --region us-east-1 \
+    --stack-name bunnyarchives-alerts \
+    --template-body file://deploy/aws/alerts.yaml \
+    --enable-termination-protection \
+    --parameters \
+        ParameterKey=SiteAddress,ParameterValue=<ADDRESS> \
+        ParameterKey=FirstEmail,ParameterValue=<EMAIL1> \
+        ParameterKey=SecondEmail,ParameterValue=<EMAIL2>
+aws cloudformation wait stack-create-complete --region us-east-1 \
+    --stack-name bunnyarchives-alerts
+aws cloudformation describe-stacks --region us-east-1 --stack-name bunnyarchives-alerts \
+    --query 'Stacks[0].StackStatus' --output text
+```
+
+If the first line fails, there is no copy of the program there: type
+`cd ~ && git clone https://github.com/dcltdw/bunnyarchives.git`, then run the commands again.
+
+The last should print `CREATE_COMPLETE`. If it doesn't, look at the stack's **Events** as in step
+5, in **N. Virginia**, delete the stack as there, and run the commands again.
+
+**Now each of you has an email from AWS asking you to confirm. Press the link in it within two
+days**: until you have, that address is told nothing, and after two days AWS deletes it. Look in
+your spam. Then look at [Who gets the alerts](#who-gets-the-alerts): **there must be two lines, one
+for each of you**. That section also says how to put back an address that is missing.
+
+On the server, `sudo bunny manage report_health` should end with *Sent.*, and
+*CertificateDaysLeft* should be more than 14 ([what the figures look
+like](#what-each-alert-means-and-what-to-do)). About 20 minutes later, all five alerts should be
+`OK`:
+
+```sh
+aws cloudwatch describe-alarms --region us-east-1 \
+    --query 'MetricAlarms[].[AlarmName,StateValue]' --output table
+```
+
+Any that say otherwise: [see what it means](#what-each-alert-means-and-what-to-do). Until the site
+has been set up (step 9) it is never backed up, so `bunnyarchives-backup-too-old` stays on.
+
+**Try them**, when nobody is using the site. On the server, stop the web server, which closes the
+site:
+
+```sh
+sudo systemctl stop caddy
+```
+
+Leave it stopped until you both have the email that the site is down. That can take more than five
+minutes: give it up to about ten. Then start it again, whether or not the email has come, and a
+second email follows:
+
+```sh
+sudo systemctl start caddy
+```
+
+For the other four, in CloudShell, tell AWS to take each to be on. You should both get an email
+for each, and, within a few minutes, another as it goes off again by itself:
+
+```sh
+for alert in backup-too-old certificate-running-out disk-nearly-full removals-waiting; do
+    aws cloudwatch set-alarm-state --region us-east-1 --alarm-name "bunnyarchives-$alert" \
+        --state-value ALARM --state-reason "Trying the alert"
+done
+```
+
+## Add the alerts to a server built before them
+
+Two steps, once, then [Turn on the alerts](#10-turn-on-the-alerts). Neither restarts the server.
+
+1. [Update the site](#update-the-site) to a version that has the alerts. The server starts
+   measuring by itself, but isn't yet allowed to send what it measures.
+2. **Update the server's stack**, which allows it. In CloudShell, in Ohio, with the full ID of
+   the same version in place of `<ID>`:
+
+   ```sh
+   cd ~/bunnyarchives
+   git fetch
+   git checkout <ID>
+   ```
+
+   If the first line fails, there is no copy of the program there: type
+   `cd ~ && git clone https://github.com/dcltdw/bunnyarchives.git`, then the three lines again.
+   Then:
+
+   ```sh
+   aws cloudformation update-stack --region us-east-2 \
+       --stack-name bunnyarchives-server \
+       --template-body file://deploy/aws/server.yaml \
+       --capabilities CAPABILITY_IAM \
+       --parameters \
+           ParameterKey=SiteAddress,UsePreviousValue=true \
+           ParameterKey=Commit,UsePreviousValue=true \
+           ParameterKey=AmiId,UsePreviousValue=true \
+           ParameterKey=Practice,UsePreviousValue=true \
+           ParameterKey=BackupsBucketName,UsePreviousValue=true \
+           ParameterKey=RemovalsBucketName,UsePreviousValue=true
+   ```
+
+   Type the lines that say `UsePreviousValue=true` as they are: every value stays as it was,
+   `Commit` too, which is the version the server was *first* made with. **It should print a
+   `StackId`. If it prints an error, stop here**, and tell whoever writes the program. Otherwise:
+
+   ```sh
+   aws cloudformation wait stack-update-complete --region us-east-2 \
+       --stack-name bunnyarchives-server
+   aws cloudformation describe-stacks --region us-east-2 --stack-name bunnyarchives-server \
+       --query 'Stacks[0].StackStatus' --output text
+   ```
+
+   The last should print `UPDATE_COMPLETE`. If it prints anything else, tell whoever writes the
+   program, and don't choose to override the *stack policy*.
+
+Then, on the server, `sudo bunny manage report_health` should end with *Sent.*, and
+*CertificateDaysLeft* should be more than 14.
+
+## Add the alert for removals to alerts made before it
+
+Once, if you turned on the alerts before the site had a removal list. Do the steps in this order:
+an alert made before its figure arrives is on at once. If the alerts aren't on at all yet, do
+[Turn on the alerts](#10-turn-on-the-alerts) instead: it makes all of them.
+
+1. [Update the site](#update-the-site) to a version that has the removal list.
+2. **See that the server sends the figure.** On the server:
+
+   ```sh
+   sudo bunny manage report_health
+   ```
+
+   There should be a line *RemovalsWaitingMinutes: 0.0*, and *Sent.* at the end. If there isn't,
+   or the figure isn't 0, see [Removals are waiting](#removals-are-waiting) first. Then wait
+   15 minutes, so that AWS has had the figure a few times.
+3. **Update the alerts' stack**, which adds the alert. In CloudShell, in Ohio, with the full ID of
+   the same version in place of `<ID>`:
+
+   ```sh
+   cd ~/bunnyarchives
+   git fetch
+   git checkout <ID>
+   ```
+
+   If the first line fails, there is no copy of the program there: type
+   `cd ~ && git clone https://github.com/dcltdw/bunnyarchives.git`, then the three lines again.
+   Then:
+
+   ```sh
+   aws cloudformation update-stack --region us-east-1 \
+       --stack-name bunnyarchives-alerts \
+       --template-body file://deploy/aws/alerts.yaml \
+       --parameters \
+           ParameterKey=SiteAddress,UsePreviousValue=true \
+           ParameterKey=FirstEmail,UsePreviousValue=true \
+           ParameterKey=SecondEmail,UsePreviousValue=true
+   ```
+
+   **Type the lines that say `UsePreviousValue=true` as they are, with no addresses of your own.**
+   Who is told then stays as it is. Typing addresses there could take off one of you who was put
+   in by hand ([Who gets the alerts](#who-gets-the-alerts)). **It should print a `StackId`. If it
+   prints an error, stop here**, and tell whoever writes the program. Otherwise:
+
+   ```sh
+   aws cloudformation wait stack-update-complete --region us-east-1 \
+       --stack-name bunnyarchives-alerts
+   aws cloudformation describe-stacks --region us-east-1 --stack-name bunnyarchives-alerts \
+       --query 'Stacks[0].StackStatus' --output text
+   ```
+
+   The last should print `UPDATE_COMPLETE`. If it prints anything else, tell whoever writes the
+   program.
+
+About 20 minutes later, all five alerts should be `OK`:
+
+```sh
+aws cloudwatch describe-alarms --region us-east-1 \
+    --query 'MetricAlarms[].[AlarmName,StateValue]' --output table
+```
+
+**Try the new one.** You should both get an email, and, within a few minutes, another as it goes
+off again by itself:
+
+```sh
+aws cloudwatch set-alarm-state --region us-east-1 --alarm-name bunnyarchives-removals-waiting \
+    --state-value ALARM --state-reason "Trying the alert"
+```

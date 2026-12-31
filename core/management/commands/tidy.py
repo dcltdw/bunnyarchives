@@ -6,7 +6,7 @@ from core import tidy
 
 
 class Command(BaseCommand):
-    help = "Clear old change log lines, run-out sign-ins and old sign-in counts."
+    help = "Clear old change log lines, run-out sign-ins and whatever else is past its time."
 
     def handle(self, *args, **options):
         # Counts only: what a command prints can end up in a log.

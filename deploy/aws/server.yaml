@@ -114,6 +114,18 @@ Resources:
                   Resource:
                     - !Sub "arn:${AWS::Partition}:s3:::${BackupsBucketName}/*"
                     - !Sub "arn:${AWS::Partition}:s3:::${RemovalsBucketName}/*"
+              # The figures that the alerts watch (operations/health.py, alerts.yaml). AWS has
+              # no way to keep this to them but by the name they are sent under.
+              - !If
+                - IsPractice
+                - !Ref AWS::NoValue
+                - Sid: SendTheHealthFigures
+                  Effect: Allow
+                  Action: cloudwatch:PutMetricData
+                  Resource: "*"
+                  Condition:
+                    StringEquals:
+                      "cloudwatch:namespace": bunnyarchives
               # The backup program removes its own lock files. Nothing else may be deleted.
               - !If
                 - IsPractice

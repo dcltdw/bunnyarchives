@@ -10,7 +10,11 @@
 # has: what a server already built goes through. Each needs a fresh machine.
 #
 # Everything here is made up. The commits it installs are HEAD of this checkout, plus changes of
-# its own, in a repository of its own. Backups go to a folder (BUNNY_BACKUPS), never to AWS.
+# its own, in a repository of its own. Backups go to a folder (BUNNY_BACKUPS), and so does the
+# removal list (BUNNY_REMOVALS): neither ever to AWS.
+# Health figures are measured and not sent: site.env names no AWS region (BUNNY_REGION), and
+# nothing here may write one there. The test's certificate is one this machine is made to trust,
+# and its address leads to this machine, so that the figure for the certificate is a real one.
 #
 # What it expects of install.sh and bunny. The tests are about behaviour; these are the names.
 #
@@ -31,7 +35,8 @@
 #     and makes none.
 #     Its apt settings must win over files in /etc/apt/apt.conf.d whose names start 21.
 #
-#   bunny update <full commit id> | manage <command> ... | status | recover | backup    as root
+#   bunny update <full commit id> | manage <command> ... | status | recover | backup
+#   bunny restore [--replace] | open                                               as root
 #     In PATH, and restic is too. "status" prints the commit that is running. A command that
 #     fails exits with something other than 0.
 #     update fetches, and takes only a commit on the repository's main: else it says "main".
@@ -51,6 +56,16 @@
 #     or "bunny recover", finishes it.
 #     status says to run recover when the site or Caddy is stopped, and, with no update to undo,
 #     recover starts them. manage runs manage.py as the user bunny, with site.env's settings.
+#     restore puts the newest backup back and repeats what was removed since it was made. It
+#     replaces a database only with --replace, asks for the word "restore" first and then, if
+#     anything is to be removed, lists it and asks for "remove" and how many. What it listed is
+#     also added to /var/lib/bunnyarchives-update/to-be-removed.txt, for root. It starts the site
+#     closed: every page but signing in refuses, and nothing is backed up until "bunny open".
+#     What it removed again is kept in /var/lib/bunnyarchives-update/removed-again.txt, for
+#     root. "open" says nothing is open while the site doesn't answer.
+#     While /var/lib/bunnyarchives/restore-unfinished is there, as when a restore was cut off,
+#     the site and Caddy stay stopped, commands say "sudo bunny restore", which finishes it, and
+#     the backup and removals units do nothing without failing.
 #
 #   /opt/bunnyarchives/releases/<commit>/ is the repository at that commit, with its packages,
 #     and /opt/bunnyarchives/current links to the one in use. The site's process works in it.
@@ -60,10 +75,16 @@
 #     that last part fails, the new version stays in use, and it says how to finish.
 #   Units: bunnyarchives.service, bunnyarchives-keys.service, bunnyarchives-recover.service,
 #     caddy.service, bunnyarchives-keys-retry.service and .timer, bunnyarchives-tidy.service and
-#     .timer, bunnyarchives-backup.service and .timer. The site and Caddy are restarted if they
-#     stop. The backup timer runs hourly, and a minute after it is started, and status says when
-#     the last good backup was. Until the site is set up nothing is backed up, and a run says
-#     "isn't set up yet" without failing. The backup unit never starts the keys' unit.
+#     .timer, bunnyarchives-backup.service and .timer, bunnyarchives-health.service and .timer,
+#     bunnyarchives-removals.service and .timer.
+#     The site and Caddy are restarted if they stop. The health timer runs every 5 minutes, and a
+#     minute after it is started. Its unit never starts the keys' unit, and each run prints its
+#     figures as "Name: number", with one decimal. The backup timer runs hourly, and a minute
+#     after it is started, and status says when the last good backup was. Until the site is set
+#     up nothing is backed up, and a run says "isn't set up yet" without failing. The backup unit
+#     never starts the keys' unit. The removals timer runs every minute; "bunny send-removals"
+#     does nothing, without failing or waiting, while an update has the data, and its unit never
+#     starts the keys' unit.
 #     The site must stop quickly even while a new version hangs as it starts, or the old one
 #     can't be back within a minute. The tidy service asks
 #     "timedatectl show --property=NTPSynchronized --value", and tidies only on "yes".
@@ -85,6 +106,7 @@ KEYS=/run/bunnyarchives-keys/keys.json
 NOTE=/var/lib/bunnyarchives-update/update-in-progress
 # In place of the storage in AWS. Not under /srv, where bunny may write nothing.
 BACKUPS=/var/bunnyarchives-test-backups
+REMOVALS=/var/bunnyarchives-test-removals
 UPDATE_SECONDS=900 # far longer than an update takes, so that a stuck one ends the test
 UPDATER=           # an update running in the background
 WATCHER=
@@ -107,7 +129,7 @@ guard() {
     fi
     # Whatever BUNNY_THROWAWAY says, a machine that is a server already is left alone.
     local there
-    for there in /etc/bunnyarchives "$DATA" "$OPT" "$WORK" "$BACKUPS"; do
+    for there in /etc/bunnyarchives "$DATA" "$OPT" "$WORK" "$BACKUPS" "$REMOVALS"; do
         if [[ -e $there ]]; then
             echo "$there is already here, so this is not a fresh machine. Nothing was done." >&2
             exit 2
@@ -136,7 +158,8 @@ at_exit() {
         systemctl --no-pager status bunnyarchives bunnyarchives-keys bunnyarchives-recover caddy
         ss --listening --tcp --numeric --processes
         journalctl --no-pager -n 150 -u bunnyarchives -u bunnyarchives-keys -u bunnyarchives-recover -u caddy \
-            -u bunnyarchives-tidy -u bunnyarchives-keys-retry -u bunnyarchives-backup
+            -u bunnyarchives-tidy -u bunnyarchives-keys-retry -u bunnyarchives-backup \
+            -u bunnyarchives-health -u bunnyarchives-removals
     fi
     if ((status)) && [[ -n $FAILURE ]]; then printf '\nFAIL: %s\n' "$FAILURE" >&2; fi
 }
@@ -231,6 +254,19 @@ before: $1
 now:    $now"
 }
 
+# For after the update from the version before, which may bring database changes of its own:
+# the same accounts and test tables, and every change there was still there.
+expect_data_kept() { # what data_now said before
+    local now
+    now=$(data_now)
+    python3 -I -c 'import ast, sys
+before, now = (ast.literal_eval("(" + said.replace("] [", "], [") + ")") for said in sys.argv[1:])
+sys.exit(not (now[:2] == before[:2] and set(before[2]) <= set(now[2])))' "$1" "$now" ||
+        fail "the data changed.
+before: $1
+now:    $now"
+}
+
 sound() {
     expect_answer "[('ok',)] []" "
 from django.db import connection
@@ -314,7 +350,7 @@ expect_private_data() {
 expect_no_secrets() {
     local found
     found=$(grep -rlF --devices=skip --no-messages -f "$WORK/key-patterns" /etc "$OPT" "$DATA" \
-        "$BACKUPS" /usr/local/etc /usr/local/bin /usr/local/sbin /var/log /var/tmp /tmp /root || true)
+        "$BACKUPS" "$REMOVALS" /usr/local/etc /usr/local/bin /usr/local/sbin /var/log /var/tmp /tmp /root || true)
     [[ -z $found ]] || fail "a key is in: $found"
     journalctl --sync
     journalctl --no-pager -o cat >"$WORK/journal"
@@ -619,9 +655,15 @@ BUNNY_REPOSITORY=$SERVED
 BUNNY_TEST_KEYS_FILE=$WORK/keys.json
 BUNNY_CADDY_TLS=$WORK/tls.conf
 BUNNY_BACKUPS=$BACKUPS
+BUNNY_REMOVALS=folder:$REMOVALS
 EOF
-    # Before the install makes the user bunny, which the backups are written by.
-    install -d -m 1777 "$BACKUPS"
+    # Before the install makes the user bunny, which both are written by.
+    install -d -m 1777 "$BACKUPS" "$REMOVALS"
+    # For the health report, which connects to the site's address and checks the certificate as
+    # a browser would, with the machine's own list of whom to trust.
+    echo "127.0.0.1 $ADDRESS" >>/etc/hosts
+    install -m 644 "$WORK/cert.pem" /usr/local/share/ca-certificates/bunny-test.crt
+    update-ca-certificates
 }
 
 # How often apt has upgraded by itself, by its history.
@@ -911,6 +953,274 @@ hold_the_backups() {
     systemctl stop bunnyarchives-backup.timer bunnyarchives-backup.service
 }
 
+# ---------------------------------------------------------------- the health figures
+
+# How many times the unit has reported.
+health_reports() {
+    journalctl --sync
+    journalctl --no-pager -o cat -u bunnyarchives-health.service | grep -c '^BackupAgeMinutes: ' ||
+        true
+}
+health_reported_more_than() { (($(health_reports) > $1)); }
+
+# Starts the unit, and puts what that run said in REPORTED. A run of the timer's own that is
+# under way is joined rather than followed, so it may need asking a second time.
+report_now() {
+    local from
+    for _ in 1 2; do
+        from=$(journal_cursor)
+        systemctl start bunnyarchives-health.service || fail "the health unit failed"
+        journalctl --sync
+        REPORTED=$(journalctl --no-pager -o cat -u bunnyarchives-health.service \
+            --after-cursor="$from")
+        [[ $REPORTED != *BackupAgeMinutes* ]] || break
+    done
+    echo "$REPORTED"
+}
+
+expect_figure() { # name, at least, at most
+    local value
+    value=$(sed -n "s/^$1: //p" <<<"$REPORTED" | tail -n 1) # the timer may have run too
+    [[ $value =~ ^[0-9]+\.[0-9]$ ]] || fail "there is no figure for $1 in: $REPORTED"
+    awk -v v="$value" -v low="$2" -v high="$3" 'BEGIN { exit !(v >= low && v <= high) }' ||
+        fail "$1 is $value, not from $2 to $3"
+}
+
+# What the unit says of a server with a certificate made for 2 days, and nothing sent.
+expect_good_report() { # the oldest the backup may be, and the youngest
+    report_now
+    expect_figure BackupAgeMinutes "$1" "$2"
+    expect_figure CertificateDaysLeft 1 2 # read from Caddy
+    expect_figure DiskFreePercent 1 99
+    expect_figure RemovalsWaitingMinutes 0 0
+    grep -qF "isn't a server in AWS" <<<"$REPORTED" || fail "it didn't say nothing was sent"
+    if grep -qxF "Sent." <<<"$REPORTED"; then fail "it sent the figures from here"; fi
+}
+
+health_reports_by_itself() {
+    systemctl is-enabled --quiet bunnyarchives-health.timer || fail "not started at boot"
+    systemctl is-active --quiet bunnyarchives-health.timer || fail "the timer isn't running"
+    wait_for 420 "a report that the timer starts" health_reported_more_than "$1"
+}
+
+health_before_setup() {
+    step "The health figures are reported by themselves, and an unset-up site has a very old backup"
+    health_reports_by_itself 0
+    expect_good_report 525600 525600
+    pass "reported"
+}
+
+health_after_backups() {
+    step "After a backup, its age is what is reported"
+    expect_good_report 0 30
+    expect_private_data
+    pass "reported"
+}
+
+no_report_is_running() {
+    [[ $(systemctl show bunnyarchives-health.service --property=ActiveState --value) != activating ]]
+}
+
+# A timer that has just been started runs the unit a minute later whatever its schedule says, and
+# so does one enabled again. Only the schedule makes a second run of it. Nothing but the timer may
+# start the unit meanwhile, or have systemd read the units again.
+health_repeats() {
+    step "The timer goes on reporting, by its 5-minute schedule"
+    local had
+    systemctl is-enabled --quiet bunnyarchives-health.timer || fail "not started at boot"
+    systemctl stop bunnyarchives-health.timer
+    wait_for 60 "a report under way to end" no_report_is_running
+    had=$(health_reports)
+    systemctl start bunnyarchives-health.timer || fail "the timer didn't start"
+    wait_for 480 "two reports from a timer just started, the second on its schedule" \
+        health_reported_more_than $((had + 1))
+    pass "again"
+}
+
+# ---------------------------------------------------------------- the removal list
+
+removals_listed() { find "$REMOVALS" -name '*.json' -type f | wc -l; }
+listed_more_than() { (($(removals_listed) > $1)); }
+no_removals_run() {
+    [[ $(systemctl show bunnyarchives-removals.service --property=ActiveState --value) != activating ]]
+}
+
+# Something for the list: a Role made and deleted.
+remove_a_role() { # name
+    on_site "
+from core.models import Role
+from core.save import SYSTEM, Create, Delete, save
+role = Role(name='$1')
+save(Create(role), by=SYSTEM)
+save(Delete(role), by=SYSTEM)
+" || fail "couldn't make and delete a role"
+}
+
+# One that can't be sent as it is made: the list's folder isn't there just then. The timer is
+# stopped, so that what the test asks next is all that sends it.
+remove_with_the_list_away() { # name
+    systemctl stop bunnyarchives-removals.timer
+    wait_for 60 "a run under way to end" no_removals_run
+    mv -- "$REMOVALS" "$REMOVALS.away"
+    remove_a_role "$1"
+}
+bring_back_the_list() { mv -- "$REMOVALS.away" "$REMOVALS"; }
+
+removals_are_sent() {
+    step "What is removed goes on the removal list, at once or by the timer"
+    systemctl is-enabled --quiet bunnyarchives-removals.timer || fail "not started at boot"
+    systemctl is-active --quiet bunnyarchives-removals.timer || fail "the timer isn't running"
+    local had
+    had=$(removals_listed)
+    remove_a_role servertest-sent-at-once
+    (($(removals_listed) == had + 1)) || fail "it wasn't sent as it was removed"
+
+    remove_with_the_list_away servertest-waits
+    report_now
+    expect_figure RemovalsWaitingMinutes 1 30
+    bring_back_the_list
+    (($(removals_listed) == had + 1)) || fail "something sent it with the timer stopped"
+    systemctl start bunnyarchives-removals.timer || fail "the timer didn't start"
+    wait_for 240 "the timer to send it" listed_more_than $((had + 1))
+    wait_for 60 "it to end" no_removals_run
+    report_now
+    expect_figure RemovalsWaitingMinutes 0 0
+
+    step "While an update has the data, nothing is sent, and it isn't waited for"
+    remove_with_the_list_away servertest-held
+    bring_back_the_list
+    flock --exclusive /run/bunnyarchives-update/data.lock timeout 60 bunny send-removals ||
+        fail "with the data held, send-removals failed or waited"
+    (($(removals_listed) == had + 2)) || fail "it sent while the data was held"
+    timeout 600 bunny send-removals || fail "bunny send-removals failed"
+    (($(removals_listed) == had + 3)) || fail "it wasn't sent"
+    systemctl start bunnyarchives-removals.timer || fail "the timer didn't start"
+    expect_private_data
+    pass "listed"
+}
+
+# ---------------------------------------------------------------- restoring
+
+# The HTTP status of a page, which is left in $WORK/page.
+page_status() { # path
+    curl --silent --output "$WORK/page" --write-out '%{http_code}' --max-time 10 \
+        --resolve "$ADDRESS:443:127.0.0.1" --cacert "$WORK/cert.pem" "https://$ADDRESS$1" || true
+}
+
+expect_closed() {
+    [[ $(page_status /) == 403 ]] || fail "the home page isn't refused while the site is closed"
+    grep -qF "Closed while it is restored" "$WORK/page" || fail "it isn't the closed page"
+    [[ $(page_status /sign-in/) == 200 ]] || fail "nobody can sign in while it is closed"
+    answers || fail "/up/ doesn't answer while the site is closed"
+}
+
+# "bunny restore $@", answering what it asks: the word, and, as there is one removal to carry
+# out again, "remove" with that number.
+restore_works() {
+    local status=0
+    timeout 900 bunny restore "$@" <<<$'restore\nremove 1' >"$WORK/restore.log" 2>&1 || status=$?
+    cat "$WORK/restore.log"
+    ((status == 0)) || fail "bunny restore failed with $status"
+}
+
+restore_and_open() {
+    step "bunny restore puts a backup back, removes again what was removed, and starts closed"
+    local out status had command unit
+    on_site "
+from core.models import Role
+from core.save import SYSTEM, Create, save
+save(Create(Role(name='servertest-restore', tags=['Committer', 'LetterReader'])), by=SYSTEM)
+" || fail "couldn't make a role"
+    hold_the_backups
+    out=$(timeout 600 bunny backup 2>&1) || fail "bunny backup failed: $out"
+    grep -qF "Backed up" <<<"$out" || fail "it made no backup: $out"
+    # Since the backup: an account, which restoring loses, and a tag taken away, which it mustn't.
+    add_person after-the-backup@example.org
+    on_site "
+from core.models import Role
+from core.save import SYSTEM, Update, save, versions
+role = Role.objects.get(name='servertest-restore')
+save(Update(role, {'tags': ['LetterReader']}, versions(role)), by=SYSTEM)
+" || fail "couldn't take the tag away"
+
+    status=0
+    timeout 600 bunny restore >"$WORK/restore.log" 2>&1 || status=$?
+    cat "$WORK/restore.log"
+    ((status != 0 && status != 124)) || fail "it replaced a database without --replace"
+    grep -qF -- --replace "$WORK/restore.log" || fail "it didn't say how to replace it"
+    answers || fail "the site was stopped"
+
+    # Answering only the first question: what it would remove is said, and nothing changes.
+    status=0
+    timeout 900 bunny restore --replace <<<restore >"$WORK/restore.log" 2>&1 || status=$?
+    cat "$WORK/restore.log"
+    ((status != 0 && status != 124)) || fail "it restored without being told to remove"
+    grep -qF "Roles with tags taken out: 1" "$WORK/restore.log" || fail "it didn't say what it would remove"
+    grep -qF "Nothing was replaced" "$WORK/restore.log" || fail "it didn't say nothing was replaced"
+    # The program, which isn't root, is handed this file open.
+    local listed=/var/lib/bunnyarchives-update/to-be-removed.txt
+    [[ $(stat -c '%U %a' "$listed") == "root 600" ]] || fail "$listed isn't root's alone"
+    grep -qF "tags-dropped (role " "$listed" || fail "what it would remove isn't listed in $listed"
+    wait_for 60 "the site to answer" answers
+
+    restore_works --replace
+    grep -qF "Repeated 1 removal" "$WORK/restore.log" || fail "it didn't say what it repeated"
+    local kept=/var/lib/bunnyarchives-update/removed-again.txt
+    [[ $(stat -c '%U %a' "$kept") == "root 600" ]] || fail "$kept isn't root's alone"
+    grep -qF "Repeated 1 removal" "$kept" || fail "what was removed again isn't kept in $kept"
+    expect_answer "['LetterReader'] 0" "
+from core.models import Role
+from people.models import Person
+print('ANSWER', Role.objects.get(name='servertest-restore').tags,
+      Person.all_objects.filter(email='after-the-backup@example.org').count())
+"
+    sound
+    expect_private_data
+    expect_closed
+    out=$(bunny status) || fail "bunny status failed: $out"
+    grep -qF "sudo bunny open" <<<"$out" || fail "status doesn't say the site is closed: $out"
+    had=$(stored_backups)
+    timeout 600 bunny backup || fail "bunny backup failed on a closed site"
+    (($(stored_backups) == had)) || fail "a backup was made while the site was closed"
+    pass "restored, and closed"
+
+    step "A restart leaves it closed, and a restore that isn't finished keeps it stopped"
+    restart_the_machine || fail "the units don't start on a closed site"
+    wait_for 60 "the site to answer" answers
+    expect_closed
+    # As a restore that was cut off after it replaced the database leaves it, with a note
+    # that says nothing sensible: that it is there is what counts.
+    runuser -u bunny -- sh -c "echo garbage >$DATA/restore-unfinished"
+    if restart_the_machine; then fail "the units started on a half restored database"; fi
+    if systemctl is-active --quiet bunnyarchives; then fail "the site was started"; fi
+    if systemctl is-active --quiet caddy; then fail "the web server was started"; fi
+    for command in status "manage check" recover open; do
+        status=0
+        # shellcheck disable=SC2086 # the words of the command
+        out=$(timeout 600 bunny $command 2>&1) || status=$?
+        echo "$out"
+        ((status != 0 && status != 124)) || fail "bunny $command went on"
+        grep -qF "sudo bunny restore" <<<"$out" || fail "bunny $command didn't say to restore"
+    done
+    for unit in backup removals; do
+        systemctl start "bunnyarchives-$unit.service" || fail "the $unit unit failed"
+    done
+    (($(stored_backups) == had)) || fail "a backup was made of an unfinished restore"
+    restore_works
+    wait_for 60 "the site to answer" answers
+    systemctl is-active --quiet caddy || fail "the web server isn't running"
+    expect_closed
+    pass "finished"
+
+    step "bunny open lets everyone back in"
+    timeout 600 bunny open || fail "bunny open failed"
+    [[ $(page_status /) == 200 ]] || fail "the site isn't open"
+    out=$(timeout 600 bunny backup 2>&1) || fail "bunny backup failed: $out"
+    grep -qF "Backed up" <<<"$out" || fail "backups didn't begin again: $out"
+    expect_no_secrets
+    pass "open"
+}
+
 # ---------------------------------------------------------------- a server already built
 
 upgrade_from_main() {
@@ -920,16 +1230,20 @@ upgrade_from_main() {
     on_site "from first_run.testing import set_up_site; set_up_site()" || fail "no setup"
     add_person ada@example.org
     stop_automatic_updates
-    local data out before had_backups=1
+    local data out before had_backups=1 had_health=1 had_removals=1 reports
     data=$(data_now)
     [[ -e /etc/systemd/system/bunnyarchives-backup.timer ]] || had_backups=
+    [[ -e /etc/systemd/system/bunnyarchives-health.timer ]] || had_health=
+    [[ -e /etc/systemd/system/bunnyarchives-removals.timer ]] || had_removals=
+    reports=$(health_reports)
 
     step "Update it to this version, with the bunny it has"
     git_ push --quiet "$SERVED" "$THIS:refs/heads/main"
     chmod -R go+rX "$SERVED"
     update_works "$THIS"
     expect_running "$THIS"
-    expect_same_data "$data"
+    expect_data_kept "$data"
+    data=$(data_now) # with this version's database changes, for the next update to keep
     [[ -n $had_backups ]] || echo "The version before had no backups: they start now."
 
     # Nothing else is done to the server: the timer is there, and makes one.
@@ -938,6 +1252,23 @@ upgrade_from_main() {
     newest_backup_is_good
     status_says_when_the_last_backup_was
 
+    step "And its health is reported, with nothing done by hand"
+    [[ -n $had_health ]] || echo "The version before reported no health: it starts now."
+    health_reports_by_itself "$reports"
+    expect_good_report 0 30
+
+    [[ -n $had_removals ]] || echo "The version before had no removal list: it starts now."
+    removals_are_sent
+    # With the region that a server's first start writes, it would send. Asked without writing
+    # that to the settings, as the timer would then really try.
+    expect_answer False "from operations.health import sends; print('ANSWER', sends())"
+    expect_answer True "
+import os
+os.environ['BUNNY_REGION'] = 'us-east-2'
+from operations.health import sends
+print('ANSWER', sends())
+"
+
     step "Its settings name a bucket and no folder, as a built server's do: where they would go"
     sed -i '/^BUNNY_BACKUPS=/d' "$SITE_ENV"
     expect_answer "s3:s3.us-west-2.amazonaws.com/made-up-bunnyarchives-test/daily" "
@@ -945,6 +1276,14 @@ from operations.backup import destination
 print('ANSWER', destination())
 "
     echo "BUNNY_BACKUPS=$BACKUPS" >>"$SITE_ENV"
+    # The removal list's likewise. Asked without taking the folder out of the settings, as the
+    # timer would then really try to send there.
+    expect_answer "s3://made-up-bunnyarchives-test-removals" "
+import os
+del os.environ['BUNNY_REMOVALS']
+from operations.removals import destination
+print('ANSWER', destination())
+"
 
     step "The next update makes a backup before it starts"
     before=$(stored_backups)
@@ -972,7 +1311,8 @@ it_comes_back_by_itself() {
     step "The units are started at boot, and restarted if they stop"
     local unit
     for unit in bunnyarchives.service bunnyarchives-keys.service bunnyarchives-keys-retry.timer \
-        bunnyarchives-tidy.timer bunnyarchives-backup.timer caddy.service; do
+        bunnyarchives-tidy.timer bunnyarchives-backup.timer bunnyarchives-health.timer \
+        bunnyarchives-removals.timer caddy.service; do
         systemctl is-enabled --quiet "$unit" || fail "$unit isn't started at boot"
     done
     [[ $(systemctl show caddy --property=MemoryMax --value) =~ ^[0-9]+$ ]] ||
@@ -1016,6 +1356,20 @@ keys_that_cannot_be_had_are_tried_again() {
         fail "it wasn't passed over for want of the keys"
     [[ ! -e $KEYS ]] || fail "the backup fetched the keys"
     (($(stored_backups) == before)) || fail "a backup was made with no keys"
+
+    # Nor must the removal list's, which its timer runs every minute.
+    systemctl start bunnyarchives-removals.service || fail "with no keys, the removals unit failed"
+    systemctl is-failed --quiet bunnyarchives-keys || fail "sending removals started the keys' unit"
+    [[ ! -e $KEYS ]] || fail "sending removals fetched the keys"
+
+    # The health report goes on without the keys: with the web server stopped there is no
+    # certificate to read. It must not fetch them either. Without them it can't count the
+    # removals that wait, and says nothing of them rather than 0.
+    report_now
+    expect_figure CertificateDaysLeft 0 0
+    if grep -q '^RemovalsWaitingMinutes: ' <<<"$REPORTED"; then fail "it counted with no keys"; fi
+    systemctl is-failed --quiet bunnyarchives-keys || fail "the report started the keys' unit"
+    [[ ! -e $KEYS ]] || fail "the report fetched the keys"
 
     # What the timer runs, so as not to wait for it.
     systemctl start bunnyarchives-keys-retry.service || fail "trying again failed"
@@ -1106,7 +1460,9 @@ installing_again() {
         readlink -f "$OPT/current"
         cat "$SITE_ENV"
         systemctl cat bunnyarchives.service bunnyarchives-keys.service caddy.service \
-            bunnyarchives-tidy.service bunnyarchives-tidy.timer
+            bunnyarchives-tidy.service bunnyarchives-tidy.timer \
+            bunnyarchives-health.service bunnyarchives-health.timer \
+            bunnyarchives-removals.service bunnyarchives-removals.timer
         systemctl show bunnyarchives caddy --property=MainPID
         ls "$OPT/releases"
         sha256sum "$KEYS"
@@ -1146,7 +1502,10 @@ $(diff <(echo "$before") <(echo "$after") || true)"
 }
 
 hide_the_database() {
-    systemctl stop bunnyarchives
+    # The removals timer too: a send under way as the files are moved closes the database, and
+    # the -wal and -shm files beside it can then go between being listed and being moved.
+    systemctl stop bunnyarchives bunnyarchives-removals.timer
+    wait_for 60 "a send under way to end" no_removals_run
     mkdir -p "$WORK/hidden"
     mv -- "$DB"* "$WORK/hidden/"
 }
@@ -1155,7 +1514,7 @@ bring_back_the_database() {
     rm -f -- "$DB"*
     mv -- "$WORK/hidden/"* "$DATA/"
     systemctl reset-failed bunnyarchives 2>/dev/null || true
-    systemctl start bunnyarchives
+    systemctl start bunnyarchives bunnyarchives-removals.timer
 }
 
 # Nothing apt runs by itself is running, or waiting to.
@@ -1635,7 +1994,8 @@ main() {
         fixtures make_upgrade_commits
         prepare_machine
         # As the first start of a server writes them. The folder named above wins.
-        printf '%s\n' BUNNY_PRACTICE=0 BUNNY_BACKUPS_BUCKET=made-up-bunnyarchives-test >>"$SITE_ENV"
+        printf '%s\n' BUNNY_PRACTICE=0 BUNNY_BACKUPS_BUCKET=made-up-bunnyarchives-test \
+            BUNNY_REMOVALS_BUCKET=made-up-bunnyarchives-test-removals >>"$SITE_ENV"
         upgrade_from_main
         echo
         echo "The upgrade test passed."
@@ -1652,6 +2012,7 @@ main() {
     wrong_checksums_are_refused
     install_it
     nothing_is_backed_up_before_setup
+    health_before_setup
     site_answers_through_caddy # which sets the site up
     systemctl restart bunnyarchives-backup.timer # a minute from now, rather than at the hour
     backups_run_by_themselves
@@ -1663,11 +2024,15 @@ main() {
     security_updates
     tidy_needs_a_right_clock
     backups_by_hand
+    health_after_backups
+    removals_are_sent
     installing_again
+    stop_automatic_updates # before the next, which counts what the timer alone starts
+    health_repeats
+    restore_and_open
     it_comes_back_by_itself
     keys_that_cannot_be_had_are_tried_again
 
-    stop_automatic_updates
     ordinary_updates
     hold_the_backups # for the updates that are cut off
     a_version_that_fails_its_check

@@ -1,0 +1,12 @@
+[Unit]
+Description=bunnyarchives: report the server's health every 5 minutes
+
+[Timer]
+OnCalendar=*:0/5
+# Else systemd may put it off by up to a minute, and leave one 5 minutes without a figure.
+AccuracySec=10s
+# And one soon after this starts, so that a server just updated or restarted doesn't wait.
+OnActiveSec=1min
+
+[Install]
+WantedBy=timers.target

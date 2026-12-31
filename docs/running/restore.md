@@ -1,0 +1,559 @@
+# Restoring the site
+
+For the volunteers who look after the site. You don't need to have built it. Read the whole page
+once before you start. How to sign in to the server and to AWS is in
+[Looking after the server](server.md).
+
+A restore puts the database back as it was at the last backup, and then removes again whatever
+had been removed since: deleted accounts, tags and Roles taken away, changed passwords and the
+rest. The site stays closed to everyone but root until you have checked it and opened it.
+
+1. [Restore, or wait?](#restore-or-wait)
+2. [Choose the server](#1-choose-the-server), building a new one if need be
+3. [Restore the backup](#2-restore-the-backup)
+4. [Move the web address](#3-move-the-web-address), for a new server
+5. [Get a root holder in](#4-get-a-root-holder-in)
+6. [Payments from Stripe](#5-payments-from-stripe) and [the event laptop](#6-the-event-laptop)
+7. [Check the site](#7-check-the-site)
+8. [Open the site](#8-open-the-site)
+
+Also: [emails to expect](#emails-to-expect), [if it stops part way](#if-it-stops-part-way) and
+[the practice restore](#the-practice-restore).
+
+In the commands, where you see a word between `<` and `>`, type yours, without the `<` and `>`.
+
+## Restore, or wait?
+
+**If the server may have been broken into, stop, and ask the other volunteer and whoever wrote
+the program first:** a restore carries out every removal on the list, forged ones included.
+
+**A restore loses whatever was saved after the backup**, up to about an hour of work. Only the
+removals are done again.
+
+- **AWS itself is having a major outage** (see its
+  [status page](https://health.aws.amazon.com/health/status)): wait first. Move the site to the
+  other region only if the outage looks likely to last past the end of the next day, or if an
+  event is within three days.
+- **Oregon is having trouble:** wait. The backups and the removal list are kept there, and a
+  restore can't work without them.
+- **Something on the site is wrong**, such as things changed or lost by mistake: ask whoever
+  writes the program first. A restore may well not help:
+  - it brings back the **newest** good backup, and the server makes one every hour, so a mistake
+    more than a few minutes old is probably in it already. It can't yet go back to an earlier time.
+  - anything **deleted or taken away** since that backup is deleted or taken away again, whether
+    or not that was a mistake.
+- **If you are going to restore because of a change that has only just been made**, don't let it
+  be backed up: stop the hourly backups first, on the server:
+
+  ```sh
+  sudo systemctl stop bunnyarchives-backup.timer
+  ```
+
+  They are started again in [step 8](#8-open-the-site). **If you then decide not to restore**, or
+  the restore stops with nothing replaced, start them again yourself:
+
+  ```sh
+  sudo systemctl start bunnyarchives-backup.timer
+  ```
+- **The server is gone or broken**, and can't be put right: restore onto a new one.
+
+## 1. Choose the server
+
+**If you can sign in to the server and it works**, and the trouble is in what is on it, use it:
+go on to [step 2](#2-restore-the-backup).
+
+**Otherwise build a new one**, in Ohio or, if Ohio is down, in Oregon.
+
+### Deal with the old server first
+
+A replaced server that is started again goes on storing backups of its old data, and a later
+restore would take the newest of them. So, in this order:
+
+1. **Tell the other volunteer** that you are moving the site, and that the old server must stay
+   stopped. The alert that the site is down reaches them too, and they would otherwise start it.
+2. If you can still sign in to it, and what is on it is right (the trouble is the machine, not
+   the data), make a last backup, send what waits to the removal list, and switch its hourly
+   backups off for good:
+
+   ```sh
+   sudo bunny backup
+   sudo bunny manage send_removals
+   sudo systemctl disable --now bunnyarchives-backup.timer
+   ```
+
+   **If you can sign in but the data is wrong**, don't back it up. Do still send what waits to the
+   removal list, before you switch the backups off: type the last two of those, in that order.
+   What was removed is then not brought back by the restore. If the server may have been broken
+   into, ask first, as what waits could be false.
+3. **Stop it**: on the AWS website, in Ohio, **EC2**, **Instances**, tick
+   **bunnyarchives-server**, **Instance state**, **Stop instance**. **Never *Terminate
+   instance*.**
+4. **Rename it**, so that nobody starts it by mistake: with it ticked, open the **Tags** tab
+   below, **Manage tags**, change the value of **Name** to `OLD-DO-NOT-START`, and save.
+
+**If it can't be reached just now, stop and rename it as soon as it can be**, the same day. If it
+turns out that you must go back to using it, switch its backups on again with
+`sudo systemctl enable --now bunnyarchives-backup.timer`.
+
+### Build a new server
+
+It costs about $33 a month more, until one of the two is deleted.
+
+1. On the AWS website, at the top right, choose **US East (Ohio)** or **US West (Oregon)**, where
+   the new server is to be. Below, `<REGION>` is `us-east-2` for Ohio and `us-west-2` for Oregon.
+2. Press the **CloudShell** button (`>_`), and get the newest version of the program:
+
+   ```sh
+   cd ~
+   git clone https://github.com/dcltdw/bunnyarchives.git
+   cd ~/bunnyarchives
+   git checkout main
+   git pull
+   git rev-parse HEAD
+   ```
+
+   If the second line says that the folder is there already, that is fine. The last prints 40
+   letters and digits: that is `<COMMIT>`.
+3. Find the names of the two buckets:
+
+   ```sh
+   aws cloudformation describe-stacks --region us-west-2 --stack-name bunnyarchives-storage \
+       --query 'Stacks[0].Parameters' --output table
+   ```
+
+   The values beside **BackupsBucketName** and **RemovalsBucketName** are `<BACKUPS>` and
+   `<REMOVALS>`.
+4. Find Ubuntu's picture:
+
+   ```sh
+   aws ssm get-parameter --region <REGION> \
+       --name /aws/service/canonical/ubuntu/server/26.04/stable/current/arm64/hvm/ebs-gp3/ami-id \
+       --query Parameter.Value --output text
+   ```
+
+   It prints something like `ami-0123456789abcdef0`: that is `<AMI>`.
+5. Make the server. `<ADDRESS>` is **the site's own web address**, as before, without
+   `https://`, such as `larp.example.org`:
+
+   ```sh
+   cd ~/bunnyarchives
+   aws cloudformation create-stack --region <REGION> \
+       --stack-name bunnyarchives-restored \
+       --template-body file://deploy/aws/server.yaml \
+       --stack-policy-body file://deploy/aws/server-policy.json \
+       --enable-termination-protection \
+       --capabilities CAPABILITY_IAM \
+       --parameters \
+           ParameterKey=SiteAddress,ParameterValue=<ADDRESS> \
+           ParameterKey=Commit,ParameterValue=<COMMIT> \
+           ParameterKey=AmiId,ParameterValue=<AMI> \
+           ParameterKey=Practice,ParameterValue=false \
+           ParameterKey=BackupsBucketName,ParameterValue=<BACKUPS> \
+           ParameterKey=RemovalsBucketName,ParameterValue=<REMOVALS>
+   aws cloudformation wait stack-create-complete --region <REGION> \
+       --stack-name bunnyarchives-restored
+   aws cloudformation describe-stacks --region <REGION> --stack-name bunnyarchives-restored \
+       --query 'Stacks[0].Outputs' --output table
+   ```
+
+   After a few minutes you see a table with **Address**, four numbers with dots between them.
+   **Note them**: they are needed in step 3. If it fails, see
+   [Make the server](server.md#6-make-the-server). If there is a `bunnyarchives-restored` from an
+   earlier time, use `bunnyarchives-restored-2`.
+6. Wait ten minutes, then sign in to the new server: **EC2** in that region, **Instances**, tick
+   **bunnyarchives-restored**, **Connect**, the **Session Manager** tab, **Connect**. There,
+   type:
+
+   ```sh
+   sudo grep 'is installed, and the site is at' /var/log/cloud-init-output.log
+   ```
+
+   It should print `<COMMIT> is installed, and the site is at https://<ADDRESS>/`. If it prints
+   nothing, see [Check the server](server.md#8-check-the-server).
+
+> **Don't run the setup wizard, and don't run `start_setup`.** The new server has an empty
+> database, and the backup must be restored before anyone runs the setup page. An empty site that
+> has been set up is backed up within the hour, and would then be the newest backup. If somebody
+> has run it, stop, and ask whoever writes the program.
+
+## 2. Restore the backup
+
+On the server:
+
+```sh
+sudo bunny restore --replace
+```
+
+`--replace` says that the database that is there may be replaced. On a new server that is the
+empty one. It is moved into a folder of its own in `/var/lib/bunnyarchives/before-restore`, named
+for the time it was set aside.
+
+Those folders are deleted after 30 days, as backups are, by the daily tidy, so that what has been
+purged doesn't stay on the server for good. To keep one longer, give it another name:
+
+```sh
+sudo ls /var/lib/bunnyarchives/before-restore
+sudo mv /var/lib/bunnyarchives/before-restore/<FOLDER> /var/lib/bunnyarchives/before-restore/keep-<FOLDER>
+```
+
+A folder you have renamed stays until you delete it yourself.
+
+If you have to sign in again while it runs, see [If it stops part way](#if-it-stops-part-way).
+
+You should see something like:
+
+```text
+Stopping the site.
+Looking for the newest good backup. This can take a few minutes.
+The backup to be restored was made <date> <time> UTC, 25 minutes ago. It holds 96 accounts, last changed <date> <time> UTC.
+The database here now holds 0 accounts, with nothing ever changed. It is moved aside, not deleted.
+2 removals on the list aren't in that backup. They are carried out once it is in place, except where it says not. Some may be about things newer than the backup.
+  accounts deleted: 1
+  tags or Roles taken from people: 1
+  entry <id>: deleted (person <id>)
+  entry <id>: taken-away (grant <id>), the Role '<name>', of the person <id>
+All of these are also in a file: sudo cat /var/lib/bunnyarchives-update/to-be-removed.txt
+If that is far more than you expect, stop, and ask the other volunteer and whoever wrote the program.
+Type "restore" to restore that backup, or anything else to stop:
+```
+
+**Read it before you type.** Is that the time you expected, and about the right number of
+accounts? Lines that start *Passed over:* name newer backups that couldn't be used, and why, so
+the one offered is older than it might have been.
+
+**Then look at what is to be removed.** The removal list holds what has been deleted or taken
+away, so that a restore doesn't bring it back. A backup that is up to an hour old lacks only the
+removals of the last hour or so, which is usually a handful or none; an older one lacks more. A
+server that has been broken into could have added false ones, which would remove real people's
+accounts and roles.
+
+**If a number is far larger than you expect, stop** (press Enter), and ask the other volunteer and
+whoever wrote the program. Saying no changes nothing on the server, and it doesn't take false
+entries off the list: they are still there the next time.
+
+Under the numbers is a line for each entry, starting with *entry*; only the first 20 are on the
+screen if there are more. All of them are also added to a file, which whoever looks after the
+program can work from. After you have stopped, you can read it. Unless a restore was already
+unfinished, you can also see who a person in it is, if the server's database has them:
+
+```sh
+sudo cat /var/lib/bunnyarchives-update/to-be-removed.txt
+sudo bunny manage who_is <ID>
+```
+
+**If it asks you to type `older`**, a newer backup is there and couldn't be fetched or listed,
+though it was tried three times. That is often a passing trouble. **Press Enter to stop, and try
+again later.** Type `older` only if it has gone on failing and you accept losing what it says
+will be lost. It is a separate question from the one above, which still follows.
+
+To go on, type `restore` and press Enter. If anything is to be removed, it then asks you to type
+`remove` and the total, such as `remove 2`. Anything else, at either question, stops: *Nothing was
+replaced*, and the site is started again as it was.
+
+**If it says the removal list can't be read just now**, it stops by itself, *Nothing was
+replaced*: it couldn't tell you what would be removed, and a restore can't be finished without the
+list. Try again later.
+
+You then see:
+
+```text
+The backup is in place.
+Changing the database to suit this version.
+Repeating what was removed since the backup.
+Everyone is signed out.
+Repeated 2 removals made since the backup.
+  entry <id>: ...
+  entry <id>: ...
+Among them may be things that had been put back after they were removed: ...
+The database is as it was <date> <time> UTC, 25 minutes ago, apart from the removals. Anything else done since then has to be done again.
+This is also kept in /var/lib/bunnyarchives-update/removed-again.txt
+Starting the site, closed to all but root mode.
+Restored. The site is running, closed to everyone but root.
+Check it as docs/running/restore.md says, then let everyone back in with: sudo bunny open
+```
+
+**You need the lines from *Repeated* down in [step 7](#7-check-the-site).** To see them again:
+
+```sh
+sudo cat /var/lib/bunnyarchives-update/removed-again.txt
+```
+
+Instead, it may say:
+
+| It says | What to do |
+|---|---|
+| *There is a database here already, so nothing was done* | You left out `--replace`. |
+| *removals made on this server haven't reached the removal list yet* | Restoring now would bring back what they removed, and the list can't be reached. Try again later. |
+| *There is no backup in storage* | Ask whoever writes the program. Change nothing. |
+| *Not one backup could be used* | The keys may be wrong: see [If only one region has the keys](server.md#if-only-one-region-has-the-keys), and ask whoever writes the program. |
+| *Try again later*, *restic failed*, or *Gave up waiting for restic* | The storage couldn't be read. Nothing was replaced. Try again later. |
+| *The disk has too little room* | See [If the disk is full](server.md#if-the-disk-is-full), then restore again. |
+| *so it was made by a newer version* | If it says *sudo bunny update*, update first, with the newest version, then restore again. If it says *build a new server*, see [If it stops part way](#if-it-stops-part-way). |
+| *The database couldn't be changed* | The site is kept stopped. Run `sudo bunny restore` once more. If it says the same, see [If it stops part way](#if-it-stops-part-way). |
+| *What was removed hasn't all been repeated* | The same. |
+| *The removal list can't be read just now* | Nothing was replaced. Try again later. If a restore wasn't finished already, the site stays stopped until one is. |
+| *The removal list couldn't be read, so the restore isn't finished* | The site is kept stopped. Run `sudo bunny restore` again later. |
+| *removals on the list haven't been agreed to* | More has come onto the list since you were asked. Run `sudo bunny restore` again: it shows the new total. |
+| *These could not be repeated* | The restore is done. See [If a removal could not be repeated](#if-a-removal-could-not-be-repeated). |
+
+## 3. Move the web address
+
+**Only for a new server.** Do it now: nobody can sign in to the new server until the address
+leads to it. The site is closed, so visitors only see that.
+
+1. Open the domain's **DNS Records** page in Cloudflare:
+   <https://dash.cloudflare.com/?to=/:account/:zone/dns/records>.
+2. Find the **A** record with your host name, such as `larp`, and select **Edit**.
+3. In **IPv4 address**, type the four numbers of the new server. Leave **Proxy status** at
+   **DNS only**, with a grey cloud. Select **Save**, and change nothing else.
+4. Wait five minutes, then on the new server:
+
+   ```sh
+   sudo systemctl restart caddy
+   ```
+
+   This makes it get its certificate.
+
+Open `https://<ADDRESS>/` in your browser. You should see a page headed *Closed while it is
+restored*. If the browser warns about the certificate, wait a few minutes and do step 4 again.
+
+## 4. Get a root holder in
+
+Open `https://<ADDRESS>/sign-in/`, and sign in with your password and the code from your
+authenticator app, as they were at the time of the backup. Then press **Switch to root mode** at
+the top, and give your password again. A banner says that the site is closed to everyone else.
+
+**If your password was changed since the backup**, it no longer works: the list of removals
+holds no passwords, so the old one is emptied rather than brought back. **If your authenticator
+app was reset or replaced since then**, the old one is removed again, and signing in asks you to
+set an app up.
+
+If you can't sign in, whether it is the password or the app, type this on the server, with your
+email address:
+
+```sh
+sudo bunny manage reset_sign_in <EMAIL>
+```
+
+You should see:
+
+```text
+Their sign-in has been reset: any authenticator app they had is removed, and they have been signed out everywhere.
+Temporary password (shown only now): ...
+```
+
+Sign in with that password, hyphens included, choose your own, and set up the app again.
+
+## 5. Payments from Stripe
+
+*Nothing to do yet: the site takes no payments. The piece that adds them (piece 19) writes this
+step: fetching the payments that the restored database doesn't know about.*
+
+## 6. The event laptop
+
+*Nothing to do yet: there is no event laptop. The piece that adds it (piece 36) writes this step:
+having the laptop send its changes again.*
+
+## 7. Check the site
+
+Go through all of these: on the site in root mode, and on the server.
+
+1. **Read the lines under *Repeated*.** Each is something removed after the backup, which has
+   been removed again:
+
+   | In the line | What was done again |
+   |---|---|
+   | *deleted* | Something was deleted. The word after it says what, such as `role` or `person`. |
+   | *purged* | Content was removed for good, such as a name and email address. |
+   | *taken-away* | A Role or tag was taken from a person. |
+   | *tags-dropped* | Tags were taken out of a Role. |
+   | *password-changed* | Someone's password was changed. It is now empty. |
+
+   **Look for things that had been put back**: a Role that was taken away by mistake and then
+   given back, say, is taken away again. Put back what should be there, or ask whoever writes the
+   program if you can't.
+2. **To see who a person is**, deleted or not, take the long ID after *person* and, on the
+   server:
+
+   ```sh
+   sudo bunny manage who_is <ID>
+   ```
+
+   It gives their name and email address, unless those have been removed for good.
+3. **Everyone in a *password-changed* line can't sign in** until they are given a new password:
+   **People**, at the top of the site, then **Set a temporary password** beside their name. Note
+   who they are, to do it and tell them.
+4. **Everything else saved after the backup is gone**: new accounts, edits, things given to
+   people. Make again what matters.
+5. Open **People's access**: the right people hold root and the other Roles.
+6. Look at something that you know was changed lately, and see that it is as you expect.
+7. On the server, `sudo bunny status` should say *Site: active*, *Web server: active*,
+   *Answers: yes* and that the site is closed. A new server says *Last good backup: none yet*:
+   nothing is backed up while the site is closed.
+
+### If a removal could not be repeated
+
+The restore printed *These could not be repeated*, and a line for each, with why. **The site
+can't be opened until each one has been done or skipped.** Each line starts with *entry* and
+either a long ID or a name such as `2026/01/<ID>.json`.
+
+**Deal first with one that would take root from somebody**: until it is done, that person still
+holds root on the closed site, and can sign in and use it.
+
+| Why | What to do |
+|---|---|
+| *would leave fewer than ... people with root* | In root mode, **People's access**, give root to another person. `sudo bunny open` then does the removal. |
+| *doesn't know*, or *It may need: sudo bunny update* | Update the server: `sudo bunny update <COMMIT>`, with the newest version. Then `sudo bunny open`. |
+| *shares its id with another entry* | Two entries claim to be the same removal, which the program never writes: **one may be forged.** Ask the other volunteer and whoever writes the program. Skipping the wrong one of the two lets `sudo bunny open` do the other. |
+| Anything else | Ask whoever writes the program. |
+
+**Skipping one** means it is never done: what it was to remove stays on the site. Do it only when
+you are sure, or have been told to, for one entry at a time. On the server, with the ID or name
+that follows the word *entry*:
+
+```sh
+sudo bunny manage repeat_removals --skip <ID or name>
+```
+
+It shows the entry again, and asks you to type `skip` and a few characters of its ID. It then says
+*Skipped entry*. If what it named should still be gone, remove it by hand on the site.
+
+**If it says that removals this database says are on the list aren't there**, something has gone
+from the list, which should never happen. Those can't be repeated. Tell whoever writes the
+program.
+
+## 8. Open the site
+
+When everything above is right, on the server:
+
+```sh
+sudo bunny open
+```
+
+You should see *The site is open.* It reads the removal list once more first. If more is to be
+removed, such as something that has come onto the list since, it says how many of each kind,
+lists each entry as in [step 2](#2-restore-the-backup), and asks you to type `remove` and the
+total. If you type anything else, nothing is removed and the site stays closed.
+
+**To leave one of them out**, type anything else, then skip it with the ID or name that follows
+the word *entry* (read [Skipping one](#if-a-removal-could-not-be-repeated) first), and run
+`sudo bunny open` again:
+
+```sh
+sudo bunny manage repeat_removals --skip <ID or name>
+```
+
+If it says the list couldn't be read, try again later. If it
+says *The site doesn't answer, so nothing was changed*, run `sudo bunny recover`, then
+`sudo bunny open` again.
+
+Then start the backups again, make one, and see that it worked:
+
+```sh
+sudo systemctl start bunnyarchives-backup.timer
+sudo bunny backup
+sudo bunny status
+```
+
+You should see *Backed up.*, and a *Last good backup* of a moment ago. Then tell people what they
+need to do again.
+
+**After moving to a new server**, it is the site's server: where other pages say
+`bunnyarchives-server` and Ohio, read the new name and its region. The alerts go on working, as
+they go by the web address. Leave the old server stopped, and ask whoever writes the program
+about deleting it.
+
+## Emails to expect
+
+Both of you may get [alerts](server.md#what-each-alert-means-and-what-to-do) while restoring.
+Each sends a second email when it is over.
+
+| Alert | Why | It ends |
+|---|---|---|
+| `bunnyarchives-site-down` | The site is stopped for more than a few minutes, or the address doesn't yet lead to a server with a certificate. | When the site answers at the address. |
+| `bunnyarchives-backup-too-old` | **No backup is made while the site is closed**, so that a half restored or unchecked database can't become the newest one. A new server has none at all. | After `sudo bunny open` and the next backup. |
+| `bunnyarchives-certificate-running-out` | A new server has no certificate until the address leads to it. | A few minutes after step 3. |
+| `bunnyarchives-disk-nearly-full` and `bunnyarchives-removals-waiting` | Only if no server has sent its figures for half an hour. | When one does. |
+
+While the site is closed, what you do in root mode is saved, and removals are still added to the
+removal list, but **nothing is backed up until it is opened**. So don't leave it closed for long,
+and do no more in it than the checks need.
+
+## If it stops part way
+
+A dropped connection, a power cut or a failure can stop a restore. **Once the database has begun
+to be replaced, the site is kept stopped** until the restore is finished, so that it is never open
+with removed things back. Sign in again and type:
+
+```sh
+sudo bunny status
+```
+
+- *A restore isn't finished, so the site is kept stopped*: run `sudo bunny restore`, without
+  `--replace`. It starts the restore over, and asks its questions again. Don't delete any file
+  to get the site started.
+- *The site is closed to all but root mode*, and nothing about an unfinished restore, though the
+  restore never said *Restored*:
+  - if it had not said *The backup is in place*, nothing was replaced. Run
+    `sudo bunny restore --replace` again, or `sudo bunny open` to open the site as it was.
+  - if it had, the restore finished. Go on with [step 3](#3-move-the-web-address).
+- Neither: nothing was replaced.
+
+**If it stops the same way again**, the fault may be the program's. A server with an unfinished
+restore can't be updated: `sudo bunny update` refuses. Once the program has been fixed, or a newer
+version is wanted, [build a new server](#build-a-new-server) with that version, stop and rename
+this one as in [Deal with the old server first](#deal-with-the-old-server-first), and restore on
+the new one. Tell whoever writes the program what it said.
+
+## The practice restore
+
+Do one before the site opens, and then once a year, using only this page. It restores onto a
+second server in Oregon, which reads the real backups and the real removal list and **can write
+nothing to them**. The real site goes on running, and no alerts are sent for the practice one. It
+costs about a dollar.
+
+**The practice server holds a real copy of everyone's data: delete it the same day.**
+
+1. Do steps 1 to 4 of [Build a new server](#build-a-new-server), choosing **US West (Oregon)**.
+   Don't stop or back up the real server.
+2. Choose a spare web address that nothing uses yet, such as `practice.example.org`, which is
+   `<SPARE>` below. Then make the server:
+
+   ```sh
+   cd ~/bunnyarchives
+   aws cloudformation create-stack --region us-west-2 \
+       --stack-name bunnyarchives-practice \
+       --template-body file://deploy/aws/server.yaml \
+       --capabilities CAPABILITY_IAM \
+       --parameters \
+           ParameterKey=SiteAddress,ParameterValue=<SPARE> \
+           ParameterKey=Commit,ParameterValue=<COMMIT> \
+           ParameterKey=AmiId,ParameterValue=<AMI> \
+           ParameterKey=Practice,ParameterValue=true \
+           ParameterKey=BackupsBucketName,ParameterValue=<BACKUPS> \
+           ParameterKey=RemovalsBucketName,ParameterValue=<REMOVALS>
+   aws cloudformation wait stack-create-complete --region us-west-2 \
+       --stack-name bunnyarchives-practice
+   aws cloudformation describe-stacks --region us-west-2 --stack-name bunnyarchives-practice \
+       --query 'Stacks[0].Outputs' --output table
+   ```
+
+3. In Cloudflare, **add** a new **A** record for the spare address, with the four numbers from the
+   table, **DNS only**. Don't touch the real site's record.
+4. Wait ten minutes, sign in to **bunnyarchives-practice** as in step 6 of
+   [Build a new server](#build-a-new-server), and do [step 2](#2-restore-the-backup). It also
+   says that this is a practice server.
+5. Run `sudo systemctl restart caddy`, then do steps [4](#4-get-a-root-holder-in),
+   [7](#7-check-the-site) and, with `sudo bunny open` alone, [8](#8-open-the-site), at the spare
+   address. It makes no backups.
+6. Write down how long it took, and anything on this page that was unclear or wrong.
+7. **Delete it**, in CloudShell, in Oregon:
+
+   ```sh
+   aws cloudformation delete-stack --region us-west-2 --stack-name bunnyarchives-practice
+   aws cloudformation wait stack-delete-complete --region us-west-2 \
+       --stack-name bunnyarchives-practice
+   ```
+
+   The second waits, and prints nothing. In **EC2** in Oregon, the server should show as
+   *Terminated*. Delete the spare address's record in Cloudflare.

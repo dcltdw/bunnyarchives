@@ -289,7 +289,11 @@ This clears what is past its time, and says how many of each:
 - lines written while **Audit logging enabled** was off, except what is always logged: root mode,
   tags, Roles and policies, accounts deleted or restored, and one person (or a command or the setup
   wizard) setting another's password;
-- sign-ins that have run out, and old counts of wrong tries and used codes.
+- sign-ins that have run out, and old counts of wrong tries and used codes;
+- on a server, the copies of the database from before updates, 30 days after each was made, and
+  what a copy that was cut off had copied that long ago;
+- on a server, the databases that restores have set aside, 30 days after that was done, and what
+  a restore that was cut off had fetched that long ago.
 
 It never touches the root log. **What it clears can't be got back**, so it is wary of the clock:
 
@@ -303,9 +307,10 @@ It never touches the root log. **What it clears can't be got back**, so it is wa
 If the clock looks wrong, the command says so; check the machine's date. These guards are only
 partial: a clock that was wrong when things were written can still lose history, so keep it right.
 
-It deletes a little at a time, so others can use the site while it runs. A real server will run it
-once a day; setting that up isn't written yet. To try it, turn audit logging off, change a Role's
-name, and run it.
+It deletes a little at a time, so others can use the site while it runs. A server runs it once a
+day by itself. To run it there by hand, type `sudo bunny tidy`, which does nothing unless the
+server's clock is synchronised. To try it on your own computer, turn audit logging off, change a
+Role's name, and run it.
 
 ### Settings
 

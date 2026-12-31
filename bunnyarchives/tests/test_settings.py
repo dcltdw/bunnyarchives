@@ -150,18 +150,25 @@ class SettingsTests(SimpleTestCase):
 
     def test_the_tests_run_where_databases_must_exist(self):
         # As in a shell on the server, or one that has the server's settings. The tests make
-        # databases of their own, here and in other processes.
+        # databases of their own, here and in other processes, and see no real storage.
+        # Only tests that show those things: the whole of operations takes minutes.
         done = subprocess.run(
             [
                 sys.executable,
                 "manage.py",
                 "test",
-                "operations",
+                "operations.tests.test_up",
+                "operations.tests.test_removals.RunnerTests",
                 "cipherdb.tests.test_base.NewDatabaseTests"
                 ".test_several_processes_can_open_a_new_database_at_once",
             ],
             cwd=settings.BASE_DIR,
-            env={**os.environ, "BUNNY_DATABASE_MUST_EXIST": "1"},
+            env={
+                **os.environ,
+                "BUNNY_DATABASE_MUST_EXIST": "1",
+                "BUNNY_REMOVALS": "folder:/nowhere",
+                "BUNNY_REMOVALS_BUCKET": "made-up-bunnyarchives-removals",
+            },
             capture_output=True,
             text=True,
             timeout=300,

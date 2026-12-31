@@ -380,6 +380,9 @@ def test_a_failed_copy_leaves_no_file_and_releases_the_lock(self): ...
   `/opt/bunnyarchives/releases/<commit>`, and a link names the current one.
   1. Fetch and install the new version beside the old one, and run `manage.py check`.
   2. Stop the site. Copy the database to `before-update/`, keeping the last three.
+     The daily tidy also deletes each copy 30 days after it was made, like backups: kept longer,
+     it would hold what was purged later (dcltdw's decision, 2026-12-31). What a copy that was
+     cut off left there goes at the same age.
   3. Migrate, switch the link, start, and wait up to 30 seconds for `/up/`.
   4. If any of step 3 fails, put back the copy and the link, start the old version, and say so.
 - [ ] **Step 6: Write the units.** The site runs as `bunny` with `UMask=0077`, `ProtectSystem=strict`,
@@ -640,9 +643,16 @@ def test_if_the_removal_list_cannot_be_read_the_site_stays_closed(self): ...
   `password-changed` empties the password. Nothing here deletes an entry: the storage refuses it
   (dcltdw's decision, see Task 8).
 
-  > **To settle in this task, from review on 2026-12-30; no design change made yet.** An unknown or
-  > refused entry stops a restore, and entries can't be deleted. So `restore.md` and the code need a
-  > way to skip one entry, named by its id, after a person confirms it.
+  An unknown or refused entry stops a restore, and entries can't be deleted. So a person can skip
+  one named entry, by its id, after typing a confirmation (dcltdw's decision, 2026-12-30). Its row is
+  saved as skipped, so that no later restore of that database stops on it.
+  The databases that a restore sets aside are deleted after 30 days, like backups, by the daily
+  tidy: kept for good, they would hold what was purged later (dcltdw's decision, 2026-12-31).
+  A server that has been broken into could add false entries, so restore asks before it carries
+  any out: it says how many the backup lacks, by kind, and the number is typed (dcltdw's decision,
+  2026-12-31).
+  The owner accepts that a restore may blank passwords that were only re-scrambled by a stronger
+  method: password upgrades stay on the list (dcltdw's decision, 2026-12-31).
 - [ ] **Step 3: Implement `bunny restore`:** close the site, fetch the newest copy that passes
   `check_copy`, put it in place, migrate, end all sign-ins, repeat the removals, and start. It ends with
   what it did, how old the backup was, and what to do next. `bunny open` refuses while a removal is

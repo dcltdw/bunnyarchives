@@ -13,6 +13,40 @@ starts a fresh one.
 
 ### Added
 
+- Restoring. `sudo bunny restore` puts the newest good backup back, moving the database that was
+  there aside, removes again whatever the removal list says was removed since, signs everyone out,
+  and starts the site closed to all but root mode. `sudo bunny open` lets everyone back in. A
+  damaged backup is passed over, and said; one that can't be fetched or listed is tried again, and
+  an older one is used only after a separate typed word. A restore that is cut off keeps the site
+  stopped until it is run again. The databases that restores set aside are deleted after 30 days,
+  like backups. What was removed again is also kept in a file for root, and
+  `sudo bunny manage who_is <id>` says who an id is, deleted or not. No backup is made while the
+  site is closed. A removal that can't be repeated keeps the site closed until it is put right, or
+  skipped by its ID after a typed confirmation (`sudo bunny manage repeat_removals --skip <ID>`). A
+  server already built gets all this with `sudo bunny update`. `docs/running/restore.md` says how,
+  including a practice restore in Oregon that writes nothing. Before anything is removed, it says
+  how many removals the backup lacks, by kind, lists them, in a file for root too, and has the
+  number typed, as a server that has been broken into could add to the list; `sudo bunny open` asks
+  the same about anything that has come onto the list since. No restore is begun while the removal
+  list can't be read.
+- The removal list, so that restoring a backup can't bring back what was removed. Deletions,
+  purges of personal data (a reset authenticator app among them), Roles and tags taken away from
+  people, tags taken out of a Role, and changed passwords are added to the removals bucket as they
+  are saved, as IDs only, where nothing can delete them. One that can't be sent takes effect all
+  the same, and is sent by the minute until it gets there; a new alert,
+  `bunnyarchives-removals-waiting`, emails 25 to 30 minutes after a removal that is still waiting.
+  On a server already built the list starts by itself with `sudo bunny update`, and alerts already
+  on need their stack updated: `docs/running/server.md` says how. Removals made before this version
+  aren't on the list.
+- Alerts by email. Both volunteers are told when the site doesn't answer for 3 minutes, when the
+  last good backup is more than 90 minutes old, when the certificate has less than 14 days left,
+  or when less than 15% of the disk is free, and again when it is over. The server measures the
+  last three every 5 minutes and sends them to AWS, and a figure that stops arriving counts as
+  bad, so a dead server can't look healthy. A practice server sends nothing.
+  `deploy/aws/alerts.yaml` is a new stack, and `deploy/aws/server.yaml` now lets the server send
+  its figures. A server already built starts measuring with `sudo bunny update`; its stack then
+  has to be updated, and the alerts stack made. `docs/running/server.md` says how, what each
+  alert means, and to check once a month whether the server needs a restart.
 - Hourly backups. The server sends the database, still encrypted, with the settings file and the
   `Caddyfile`, to the backups bucket, a new set each day, where nobody can remove them for 30
   days. A backup counts as good only once it is listed, and the first of each day only once the
@@ -260,6 +294,11 @@ starts a fresh one.
 
 ### Changed
 
+- The copies of the database that updates and installs keep on the server, in
+  `/var/lib/bunnyarchives/before-update`, are now deleted 30 days after they were made, so that
+  what has been purged since doesn't stay there. No more than the last three are kept, as before.
+  What a copy that was cut off left there goes at the same age. `sudo bunny manage tidy` is now
+  refused, as it didn't check the server's clock first: use `sudo bunny tidy`.
 - Where the warning about access suggests resetting someone's sign-in, it now says there is no need
   to do it again if you have already reset it and they have told you they chose their own password.
 - A new database file, and the files SQLite keeps beside it, can be read only by their owner.

@@ -17,15 +17,6 @@ NOT_SET_UP = "Backups aren't set up here (BUNNY_BACKUPS isn't set)."
 PRACTICE = "This is a practice server, so it makes no backups."
 
 
-def _how_long_ago(when):
-    minutes = int((datetime.now(UTC) - when).total_seconds() // 60)
-    if minutes < 120:
-        return f"{minutes} minute{'' if minutes == 1 else 's'} ago"
-    if minutes < 48 * 60:
-        return f"{minutes // 60} hours ago"
-    return f"{minutes // (24 * 60)} days ago"
-
-
 def _last():
     when = backup.last_good()
     if when is None:
@@ -33,7 +24,7 @@ def _last():
     made = f"Last good backup: {when:%Y-%m-%d %H:%M} UTC"
     if when > datetime.now(UTC):
         return f"{made}, which is in the future by this server's clock. Check the clock."
-    return f"{made}, {_how_long_ago(when)}."
+    return f"{made}, {backup.how_long_ago(when)}."
 
 
 class Command(BaseCommand):
@@ -63,7 +54,7 @@ class Command(BaseCommand):
                 self.stdout.write(_last())
             else:
                 self._back_up(within, lock_fd)
-        except backup.NotSetUp as why:
+        except (backup.NotSetUp, backup.Closed) as why:
             self.stdout.write(str(why))
         except backup.AlreadyRunning:
             self.stdout.write("A backup is already running, so this one was left to it.")

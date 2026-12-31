@@ -30,6 +30,7 @@ that core.tidy can clear it.
 
 import datetime
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -136,6 +137,7 @@ class Refusal(Exception):
 
 
 _checks = []  # (kinds, check, before)
+_saved_hooks = []
 
 
 def after_save(*kinds: str, before=None):
@@ -165,6 +167,17 @@ def after_save(*kinds: str, before=None):
         return check
 
     return register
+
+
+def on_saved(hook: Callable[[tuple[Change, ...]], None]) -> None:
+    """Run `hook(changes)` in every save, with every line it wrote.
+
+    It runs inside the save's transaction, after every check has passed, so what it writes is
+    saved or undone along with the change. Like a check, it also runs for a change that is
+    only tried: whatever isn't in the database must wait for transaction.on_commit.
+    """
+    if hook not in _saved_hooks:
+        _saved_hooks.append(hook)
 
 
 def _check_id(record):
@@ -658,6 +671,8 @@ def save(*ops, by: Actor, made_at: datetime.datetime | None = None) -> Saved:
                             check(ops, by, stood)
                         else:
                             check(ops, by)
+                for hook in _saved_hooks:
+                    hook(tuple(action.changes))
         if not too_early:
             break
         made_at = action.replaced + datetime.timedelta(microseconds=1)
