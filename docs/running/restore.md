@@ -97,9 +97,10 @@ Before you make the copy:
 
 1. **Stop the old server**: steps 3 and 4 of
    [Deal with the old server first](#deal-with-the-old-server-first).
-2. **End its sign-in to the storage.** Whoever broke in may have copied that sign-in out of the
-   server, and stopping the server doesn't end a copy of it. On the AWS website, choose the old
-   server's region at the top right, then:
+2. **End its sign-in to the storage.** First wait until **Instance state** says **Stopped**, as a
+   server that is still shutting down could sign in again afterwards. Whoever broke in may have
+   copied that sign-in out of the server, and stopping the server doesn't end a copy of it. On the
+   AWS website, choose the old server's region at the top right, then:
    1. **CloudFormation**, **Stacks**, the stack the old server was made from
       (`bunnyarchives-server`, unless it was itself a restored one), the **Resources** tab.
    2. On the line **Role**, press the link under **Physical ID**. It opens the server's *role*,
@@ -107,7 +108,7 @@ Before you make the copy:
    3. The **Revoke sessions** tab, **Revoke active sessions**. Tick *I acknowledge that I am
       revoking all active sessions for this role*, and press **Revoke active sessions**.
 
-   AWS adds a rule named `AWSRevokeOlderSessions` to the role. Wait a minute before you go on.
+   AWS adds a rule named `AWSRevokeOlderSessions` to the role. Wait a few minutes before you go on.
 
 **Don't start the old server again**: a server that starts gets a new sign-in, which works.
 
