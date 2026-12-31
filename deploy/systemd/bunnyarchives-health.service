@@ -1,0 +1,31 @@
+# Measures the figures that AWS watches, and sends them: see operations/health.py. The timer beside
+# this runs it every 5 minutes.
+#
+# It only reads: no database, no keys, and none of bunny's locks, so it never waits, and it goes on
+# reporting while the site is stopped. It isn't run through bunny, so it needs nothing of the bunny
+# that is installed: an update puts this file in place while the bunny before it is still there.
+# Only the newer one enables the timer.
+#
+# Nothing here may start bunnyarchives-keys.service: see bunnyarchives-backup.service. Nor is it
+# ordered after the site or the web server: their start can be waiting for a running update.
+[Unit]
+Description=bunnyarchives: report the server's health
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=bunny
+Group=bunny
+EnvironmentFile=/etc/bunnyarchives/site.env
+# So that no AWS sign-in left in a folder is used instead of the server's own.
+Environment=HOME=/nonexistent
+ExecStart=/opt/bunnyarchives/current/.venv/bin/python /opt/bunnyarchives/current/manage.py report_health
+# Every connection it makes gives up by itself sooner. Whatever hangs, this ends it, so that
+# the next one can run. A run that is still going is never joined by a second.
+TimeoutStartSec=2min
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

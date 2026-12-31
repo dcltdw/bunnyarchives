@@ -675,6 +675,7 @@ class BunnyTests(BunnyTestCase):
             )
         for timer in (
             "bunnyarchives-backup.timer",
+            "bunnyarchives-health.timer",
             "bunnyarchives-tidy.timer",
             "bunnyarchives-keys-retry.timer",
         ):

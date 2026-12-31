@@ -13,6 +13,15 @@ starts a fresh one.
 
 ### Added
 
+- Alerts by email. Both volunteers are told when the site doesn't answer for 3 minutes, when the
+  last good backup is more than 90 minutes old, when the certificate has less than 14 days left,
+  or when less than 15% of the disk is free, and again when it is over. The server measures the
+  last three every 5 minutes and sends them to AWS, and a figure that stops arriving counts as
+  bad, so a dead server can't look healthy. A practice server sends nothing.
+  `deploy/aws/alerts.yaml` is a new stack, and `deploy/aws/server.yaml` now lets the server send
+  its figures. A server already built starts measuring with `sudo bunny update`; its stack then
+  has to be updated, and the alerts stack made. `docs/running/server.md` says how, what each
+  alert means, and to check once a month whether the server needs a restart.
 - Hourly backups. The server sends the database, still encrypted, with the settings file and the
   `Caddyfile`, to the backups bucket, a new set each day, where nobody can remove them for 30
   days. A backup counts as good only once it is listed, and the first of each day only once the
