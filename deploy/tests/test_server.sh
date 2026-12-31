@@ -100,6 +100,9 @@ UPDATE_SECONDS=900 # far longer than an update takes, so that a stuck one ends t
 UPDATER=           # an update running in the background
 WATCHER=
 FAILURE= # why the test failed, said again at the very end
+APT_TIMERS=(apt-daily.timer apt-daily-upgrade.timer)
+APT_SERVICES=(apt-daily.service apt-daily-upgrade.service)
+UPGRADES_BEFORE= # how often apt had upgraded by itself before the test began
 
 # ---------------------------------------------------------------- the machinery
 
@@ -125,6 +128,8 @@ guard() {
 
 step() { printf '\n== %s\n' "$*"; }
 pass() { echo "ok: $*"; }
+# Shown on the run's page on GitHub, without failing the test.
+warn() { printf '::warning::%s\n' "$*"; }
 fail() {
     FAILURE=$*
     printf '\nFAIL: %s\n' "$*" >&2
@@ -629,7 +634,10 @@ prepare_machine() {
 APT::Periodic::Update-Package-Lists "0";
 APT::Periodic::Unattended-Upgrade "0";
 Unattended-Upgrade::Automatic-Reboot "true";
+// So that apt's daily script says what it did not do: see expect_a_run_to_do_nothing.
+APT::Periodic::Verbose "1";
 EOF
+    as_if_updated_today
     mkdir -p "$(dirname "$SITE_ENV")"
     cat >"$SITE_ENV" <<EOF
 BUNNY_REPOSITORY=$SERVED
@@ -645,6 +653,38 @@ EOF
     echo "127.0.0.1 $ADDRESS" >>/etc/hosts
     install -m 644 "$WORK/cert.pem" /usr/local/share/ca-certificates/bunny-test.crt
     update-ca-certificates
+}
+
+# How often apt has upgraded by itself, by its history.
+unattended_runs() {
+    local count
+    count=$(grep -c '^Commandline: /usr/bin/unattended-upgrade' /var/log/apt/history.log 2>/dev/null) ||
+        true
+    echo "${count:-0}"
+}
+
+# install.sh turns automatic updates on. A machine that has had them off may then catch up, in
+# the middle of the test, on all it missed: the older its image, the more, and a slow mirror can
+# take longer over it than the test will wait. So, before install.sh, the machine is made to look
+# as if it has just done this itself: to systemd, as if both timers have just run; to apt's daily
+# script, as if today's work is done, so that a run does nothing. The timers are left off, so that
+# it is install.sh that turns them on. apt's stamps are dated tomorrow in case the test runs past
+# midnight; the script throws away only one dated further ahead than that.
+as_if_updated_today() {
+    local timer stamp
+    systemctl disable --quiet --now "${APT_TIMERS[@]}"
+    mkdir -p /var/lib/systemd/timers /var/lib/apt/periodic
+    for timer in "${APT_TIMERS[@]}"; do
+        if systemctl is-enabled --quiet "$timer" || systemctl is-active --quiet "$timer"; then
+            fail "$timer is on before install.sh, so this can't show that install.sh turns it on"
+        fi
+        touch "/var/lib/systemd/timers/stamp-$timer"
+    done
+    for stamp in update download-upgradeable upgrade; do
+        touch --date=tomorrow "/var/lib/apt/periodic/$stamp-stamp"
+    done
+    UPGRADES_BEFORE=$(unattended_runs)
+    ls -l --time-style=full-iso /var/lib/systemd/timers/stamp-apt-* /var/lib/apt/periodic/*-stamp
 }
 
 # A download that isn't the pinned file is refused, for each program that is downloaded.
@@ -1224,7 +1264,12 @@ security_updates() {
         fail "an update may restart the machine"
     [[ $(dpkg-query --show --showformat='${db:Status-Status}' unattended-upgrades) == installed ]] ||
         fail "unattended-upgrades isn't installed"
-    systemctl is-enabled --quiet apt-daily-upgrade.timer || fail "nothing runs the updates"
+    # The timers were off before install.sh ran: see as_if_updated_today.
+    local timer
+    for timer in "${APT_TIMERS[@]}"; do
+        systemctl is-enabled --quiet "$timer" || fail "nothing runs the updates: $timer is off"
+        systemctl is-active --quiet "$timer" || fail "nothing runs the updates: $timer is stopped"
+    done
     # As needrestart reads it: it must not restart these after an update of the machine.
     perl -e '
         our %nrconf = ();
@@ -1342,23 +1387,76 @@ bring_back_the_database() {
 # Nothing apt runs by itself is running, or waiting to.
 no_automatic_update() {
     local unit state jobs
-    for unit in apt-daily.service apt-daily-upgrade.service; do
-        state=$(systemctl show "$unit" --property=ActiveState --value)
+    for unit in "${APT_SERVICES[@]}"; do
+        # systemd doesn't answer while an upgrade of it restarts it: that says nothing.
+        state=$(systemctl show "$unit" --property=ActiveState --value) || return 1
         [[ $state == inactive || $state == failed ]] || return 1
     done
-    jobs=$(systemctl list-jobs --no-legend)
+    jobs=$(systemctl list-jobs --no-legend) || return 1
     [[ $jobs != *apt-daily* ]]
 }
 
-# install.sh has turned automatic updates on, and a machine that has had them off catches up at
-# once, in the background: an upgrade changes what systemd reads for every service before it
-# tells systemd to look again. From here the test checks what bunny changes, so nothing else may
-# change the machine meanwhile. That they are on has been checked above.
+# For reading a failure: what apt is in the middle of, which is left to go on.
+show_what_apt_is_doing() {
+    echo "---------- what apt is doing"
+    systemctl --no-pager status "${APT_SERVICES[@]}"
+    systemctl --no-pager list-jobs
+    # shellcheck disable=SC2009 # pgrep shows neither the state nor how long
+    ps -e -o pid,ppid,stat,etime,args | grep -E 'PID|/apt|apt-|apt |dpkg|unattended' | cut -c1-200
+    tail -n 30 /var/log/apt/history.log /var/log/apt/term.log \
+        /var/log/unattended-upgrades/unattended-upgrades.log
+    journalctl --no-pager -n 60 -u apt-daily.service -u apt-daily-upgrade.service
+}
+
+# The safety: whatever apt has started is waited for, never stopped. 900 seconds, with all the
+# rest of the test, fits in the job's timeout-minutes.
+finish_automatic_updates() {
+    local from=$SECONDS
+    until no_automatic_update; do
+        if ((SECONDS - from >= 900)); then
+            show_what_apt_is_doing || true
+            fail "waited 900 seconds for the automatic updates that are running to finish"
+        fi
+        sleep 1
+    done
+    echo "Waited $((SECONDS - from)) seconds for automatic updates."
+}
+
+# A timer may still come round later in the test. This runs what they run, to show on every run
+# that as_if_updated_today has left it nothing to do.
+expect_a_run_to_do_nothing() {
+    local from said
+    from=$(journal_cursor)
+    systemctl start --no-block "${APT_SERVICES[@]}"
+    finish_automatic_updates
+    journalctl --sync
+    said=$(journalctl --no-pager -o cat -u apt-daily.service -u apt-daily-upgrade.service \
+        --after-cursor="$from")
+    echo "$said"
+    if grep -qF 'download updated metadata (not run)' <<<"$said" &&
+        grep -qF 'unattended-upgrade (not run)' <<<"$said"; then
+        echo "A run of apt's daily script now does nothing."
+    else
+        warn "apt's daily script was not shown to do nothing: see as_if_updated_today"
+    fi
+}
+
+# install.sh has turned automatic updates on, which has been checked above. An upgrade changes
+# what systemd reads for every service before it tells systemd to look again. From here the test
+# checks what bunny changes, so nothing else may change the machine meanwhile.
 stop_automatic_updates() {
     step "Automatic updates finish, and are held for the rest of the test"
-    systemctl stop apt-daily.timer apt-daily-upgrade.timer
-    wait_for 900 "the automatic updates that are running to finish" no_automatic_update
+    # NEXT and LAST say when systemd means to run them, and when it did.
+    systemctl list-timers --all --no-pager "${APT_TIMERS[@]}" || true
+    systemctl stop "${APT_TIMERS[@]}"
+    finish_automatic_updates
     what_apt_has_done
+    if (($(unattended_runs) > UPGRADES_BEFORE)); then
+        warn "apt upgraded by itself during the test: see as_if_updated_today"
+    else
+        echo "apt has upgraded nothing by itself."
+    fi
+    expect_a_run_to_do_nothing
     systemctl daemon-reload
     pass "held"
 }
