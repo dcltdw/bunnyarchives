@@ -8,6 +8,7 @@
 #   sudo bunny recover              undo an update that was cut off, or start what is stopped
 #   sudo bunny restore [--replace]  put the newest good backup back (docs/running/restore.md)
 #   sudo bunny open                 let everyone back in, once a restore has been checked
+#   sudo bunny tidy                 clear what is past its time (a timer does it each day)
 #
 # The units also run "bunny keys", "bunny retry-keys", "bunny recover --before-start",
 # "bunny may-serve", "bunny tidy" and "bunny send-removals", and an update runs "bunny settle".
@@ -1127,6 +1128,8 @@ cmd_open() {
 cmd_manage() {
     [[ ${1:-} != restore_backup ]] ||
         die "Use: sudo bunny restore, which stops the site first. Nothing was done."
+    [[ ${1:-} != tidy ]] ||
+        die "Use: sudo bunny tidy, which checks the server's clock first: a wrong clock can delete too much. Nothing was done."
     recover_if_cut_off
     check_settings
     take_data_lock -s 0 ||

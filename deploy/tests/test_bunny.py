@@ -652,29 +652,60 @@ class BunnyTests(BunnyTestCase):
         self.assertEqual(done.returncode, 0, done.output)
         self.assertFalse(copy.exists(), done.output)
 
-    def test_the_tidy_never_deletes_the_copy_an_unfinished_update_needs(self):
+    def old_copy(self):
         before = self.data / "before-update"
         before.mkdir()
         copy = before / "20260101T000000.000000001Z-aaaaaaaaaaaa.sqlite3"
         copy.write_bytes(b"not a database, so it can't be put back")
+        return copy
+
+    def test_the_tidy_never_deletes_the_copy_an_unfinished_update_needs(self):
+        copy = self.old_copy()
         done = self.bunny(f'write_marker "$OLD" "$NEW" "$DATA/before-update/{copy.name}"')
         self.assertEqual(done.returncode, 0, done.output)
-        for command in ("main tidy", "main manage tidy"):
-            with self.subTest(command):
-                done = self.bunny(command)
-                self.assertNotEqual(done.returncode, 0, done.output)
-                self.assertTrue(copy.exists(), done.output)
-            # The same while another bunny has the update lock, so that this one doesn't try
-            # to undo the update itself.
-            with self.subTest(command, update="locked"):
-                done = self.bunny(
-                    "take_update_lock || exit 9\n"
-                    f"bash -c 'source \"$T/stand-ins.sh\"; {command}' 8>&-"
-                )
-                self.assertNotEqual(done.returncode, 0, done.output)
-                self.assertIn("An update was cut off", done.output)
-                self.assertTrue(copy.exists(), done.output)
+        done = self.bunny("main tidy")
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertTrue(copy.exists(), done.output)
+        # The same while another bunny has the update lock, so that this one doesn't try to
+        # undo the update itself.
+        done = self.bunny(
+            "take_update_lock || exit 9\n"
+            "bash -c 'source \"$T/stand-ins.sh\"; main tidy' 8>&-"
+        )
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn("An update was cut off", done.output)
+        self.assertTrue(copy.exists(), done.output)
         self.assertTrue(self.marker.exists())
+
+    def test_nothing_is_tidied_while_the_clock_is_not_synchronised(self):
+        copy = self.old_copy()
+        unsynchronised = "timedatectl() { echo no; }\n"
+        done = self.bunny(unsynchronised + "main tidy")
+        self.assertIn("clock isn't synchronised", done.output)
+        self.assertTrue(copy.exists(), done.output)
+        # Run as one of the site's commands, it would not be asked.
+        done = self.bunny(unsynchronised + "main manage tidy")
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn("sudo bunny tidy", done.output)
+        self.assertTrue(copy.exists(), done.output)
+
+    def test_the_tidy_deletes_what_a_copy_that_was_cut_off_left(self):
+        before = self.data / "before-update"
+        before.mkdir()
+        target = before / "20260101T000000.000000001Z-aaaaaaaaaaaa.sqlite3"
+        # The copy itself, stopped before it is put in place or cleared away.
+        manage(
+            self.data, "shell", "-v", "0", "--no-imports", "-c",
+            "from unittest import mock\n"
+            "from operations.copy import copy_database\n"
+            "with mock.patch('operations.copy._put_in_place'), mock.patch('shutil.rmtree'):\n"
+            f"    copy_database({str(target)!r})\n",
+        )
+        (left,) = before.iterdir()
+        self.assertTrue((left / "copy.sqlite3").is_file())
+        done = self.bunny("main tidy")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertFalse(left.exists(), done.output)
 
     def test_nothing_else_runs_during_an_update(self):
         holding = "take_update_lock && take_data_lock -x 0 || exit 9\n"

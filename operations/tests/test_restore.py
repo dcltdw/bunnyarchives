@@ -1113,6 +1113,45 @@ class UpdateCopiesTidyTests(BunnyTestCase):
                 self.assertTrue(kept.exists())
                 kept.unlink()
 
+    def left(self, when, version="0123456789ab"):
+        """What a copy that was cut off leaves, as operations.copy names it."""
+        folder = self.copies / f".{self.name(when, version)}.copying-abc_1234"
+        folder.mkdir()
+        for name in ("copy.sqlite3", "copy.sqlite3-wal"):
+            (folder / name).write_bytes(b"made up")
+        return folder
+
+    def test_what_a_cut_off_copy_left_goes_after_thirty_days(self):
+        for version in ("0123456789ab", "install"):
+            with self.subTest(version):
+                old = self.left(self.NOW - self.MONTH - self.MINUTE, version)
+                kept = self.left(self.NOW - self.MONTH + self.MINUTE, version)
+                # By the time in the name, whatever the folder's own says.
+                self.age(old, self.NOW)
+                self.age(kept, self.NOW - self.MONTH * 10)
+                self.assertEqual(restore.clear_update_copies(self.NOW), 1)
+                self.assertFalse(old.exists())
+                self.assertEqual(
+                    sorted(path.name for path in kept.iterdir()),
+                    ["copy.sqlite3", "copy.sqlite3-wal"],
+                )
+                shutil.rmtree(kept)
+
+    def test_no_link_in_or_instead_of_what_was_left_is_followed(self):
+        long_ago = self.NOW - self.MONTH * 10
+        elsewhere = self.data / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "kept").write_bytes(b"made up")
+        linked = self.copies / f".{self.name(long_ago, 'a' * 12)}.copying-abc_1234"
+        linked.symlink_to(elsewhere)
+        old = self.left(long_ago)
+        (old / "to-a-folder").symlink_to(elsewhere)
+        (old / "to-a-file").symlink_to(elsewhere / "kept")
+        self.assertEqual(restore.clear_update_copies(self.NOW), 1)
+        self.assertFalse(old.exists())
+        self.assertTrue(linked.is_symlink())
+        self.assertEqual((elsewhere / "kept").read_bytes(), b"made up")
+
     def test_only_the_names_the_programs_give_go(self):
         long_ago = self.NOW - self.MONTH * 10
         name = self.name(long_ago)
@@ -1132,8 +1171,18 @@ class UpdateCopiesTidyTests(BunnyTestCase):
         )
         for other in others:
             (self.copies / other).write_bytes(b"made up")
-        # A folder with a copy's name, and what a copy that was cut off leaves.
-        for folder in (self.name(long_ago, "a" * 12), f".{name}.copying-abc"):
+        # A file with the name of what a cut-off copy leaves, and folders that haven't quite
+        # that name, or have a copy's.
+        (self.copies / f".{name}.copying-file1234").write_bytes(b"made up")
+        for folder in (
+            self.name(long_ago, "a" * 12),
+            f"{name}.copying-abc_1234",
+            f".{name}.copying-abc",
+            f".{name}.copying-abc_12345",
+            f".{name}.copying-ABC_1234",
+            f".{name}.copying-abc_1234.keep",
+            ".my-own-copy.sqlite3.copying-abc_1234",
+        ):
             (self.copies / folder).mkdir()
             (self.copies / folder / "copy.sqlite3").write_bytes(b"made up")
         # A link with a copy's name: neither it nor what it points at is touched.
@@ -1162,24 +1211,30 @@ class UpdateCopiesTidyTests(BunnyTestCase):
         # The copies may then be all that is left, and deploy/install.sh goes by their being
         # there to know not to make a new, empty database.
         old = self.copy(self.NOW - self.MONTH * 10)
+        left = self.left(self.NOW - self.MONTH * 10)
         database = self.data / "bunnyarchives.sqlite3"
         with mock.patch.dict(connection.settings_dict, NAME=str(database)):
             self.assertEqual(restore.clear_update_copies(self.NOW), 0)
             database.touch()
             self.assertEqual(restore.clear_update_copies(self.NOW), 0)
             self.assertTrue(old.exists())
+            self.assertTrue(left.exists())
             database.write_bytes(b"made up")
-            self.assertEqual(restore.clear_update_copies(self.NOW), 1)
+            self.assertEqual(restore.clear_update_copies(self.NOW), 2)
         self.assertFalse(old.exists())
+        self.assertFalse(left.exists())
 
     def test_nothing_goes_while_a_restore_is_unfinished(self):
         old = self.copy(self.NOW - self.MONTH * 10)
+        left = self.left(self.NOW - self.MONTH * 10)
         closed.begin_restore(self.NOW - self.MONTH * 11)
         self.assertEqual(restore.clear_update_copies(self.NOW), 0)
         self.assertTrue(old.exists())
+        self.assertTrue(left.exists())
         closed.end_restore()
-        self.assertEqual(restore.clear_update_copies(self.NOW), 1)
+        self.assertEqual(restore.clear_update_copies(self.NOW), 2)
         self.assertFalse(old.exists())
+        self.assertFalse(left.exists())
 
     def test_with_no_copies(self):
         self.assertEqual(restore.clear_update_copies(self.NOW), 0)

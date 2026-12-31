@@ -50,7 +50,11 @@ UPDATE_COPIES = "before-update"
 KEEP_UPDATE_COPY = timedelta(days=30)
 # The names deploy/bunny and deploy/install.sh give them: when it was made, to the nanosecond,
 # and the version it was made from.
-_UPDATE_COPY = re.compile(r"([0-9]{8}T[0-9]{6})\.[0-9]{9}Z-(?:[0-9a-f]{12}|install)\.sqlite3")
+_COPY_NAME = r"([0-9]{8}T[0-9]{6})\.[0-9]{9}Z-(?:[0-9a-f]{12}|install)\.sqlite3"
+_UPDATE_COPY = re.compile(_COPY_NAME)
+# The folder that a copy which was cut off leaves, with what it had copied, named after the
+# copy by operations.copy.
+_UPDATE_COPY_LEFT = re.compile(rf"\.{_COPY_NAME}\.copying-[a-z0-9_]{{8}}")
 
 
 class NoBackup(Exception):
@@ -328,12 +332,15 @@ def clear_aside(now: datetime) -> int:
 
 def clear_update_copies(now: datetime) -> int:
     """Delete the copies of the database from before updates that were made more than
-    KEEP_UPDATE_COPY before `now`. Returns how many went.
+    KEEP_UPDATE_COPY before `now`, and what copies cut off that long ago left. Returns how
+    many went.
 
     The daily tidy does this (operations.apps). Only a file with a name that deploy/bunny or
-    deploy/install.sh gave goes, and its age is read from the name. Nothing goes while the
-    database is missing or empty, as the copies may then be all that is left, and their being
-    there stops deploy/install.sh from making a new one. Nor while a restore is unfinished.
+    deploy/install.sh gave goes, or a folder named for such a file as operations.copy names
+    what it works in, and its age is read from the name. Links are not followed. Nothing goes
+    while the database is missing or empty, as the copies may then be all that is left, and
+    their being there stops deploy/install.sh from making a new one. Nor while a restore is
+    unfinished.
 
     The copy that an unfinished update has to go back to is kept by deploy/bunny, which runs
     no tidy while there is a note of one. That note is root's, so it can't be read here.
@@ -344,24 +351,31 @@ def clear_update_copies(now: datetime) -> int:
         size = 0
     if not size or closed.restore_unfinished():
         return 0
-    due = []
+    copies, left = [], []
     try:
         with os.scandir(Path(settings.DATA_DIR) / UPDATE_COPIES) as entries:
             for entry in entries:
-                named = _UPDATE_COPY.fullmatch(entry.name)
-                if not named or not entry.is_file(follow_symlinks=False):
+                if named := _UPDATE_COPY.fullmatch(entry.name):
+                    found, right_kind = copies, entry.is_file(follow_symlinks=False)
+                elif named := _UPDATE_COPY_LEFT.fullmatch(entry.name):
+                    found, right_kind = left, entry.is_dir(follow_symlinks=False)
+                else:
+                    continue
+                if not right_kind:
                     continue
                 try:
                     when = datetime.strptime(named[1], "%Y%m%dT%H%M%S").replace(tzinfo=UTC)
                 except ValueError:
                     continue
                 if now - when > KEEP_UPDATE_COPY:
-                    due.append(Path(entry.path))
+                    found.append(Path(entry.path))
     except FileNotFoundError:
         return 0
-    for copy in due:
+    for copy in copies:
         copy.unlink()
-    return len(due)
+    for folder in left:
+        shutil.rmtree(folder)  # a link inside goes, and not what it leads to
+    return len(copies) + len(left)
 
 
 def _folders(folder: Path) -> list[Path]:
