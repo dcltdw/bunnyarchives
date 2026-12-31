@@ -1380,6 +1380,7 @@ class BackupTests(BunnyTestCase):
                 stderr=subprocess.STDOUT,
                 start_new_session=True,  # so that all it started can be ended
             )
+        self.addCleanup(process.wait, timeout=30)  # runs second, as cleanups run last first
         self.addCleanup(self.end_left_behind, process.pid)
         try:
             process.wait(timeout=300)
@@ -1388,6 +1389,7 @@ class BackupTests(BunnyTestCase):
         said = log.read_text()
         self.assertEqual(process.returncode, 0, said)
         self.assertIn("WARNING: THE BACKUP BEFORE THIS UPDATE FAILED", said)
+        self.assertIn("Gave up waiting for restic", said)
         self.assertEqual(self.current(), NEW)
 
     def test_an_update_where_there_are_no_backups_raises_no_alarm(self):
