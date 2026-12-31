@@ -593,7 +593,8 @@ class AlertsTests(unittest.TestCase):
                 self.FIGURES[name],
                 name,
             )
-            # 15 minutes of it, so that an update or a restart doesn't send email.
+            # Three bad figures in a row, so that an update or a restart doesn't send email.
+            # (Figures that stop arriving take AWS 25 to 30 minutes to act on.)
             self.assertEqual(
                 (alarm["Period"], alarm["EvaluationPeriods"], alarm["DatapointsToAlarm"]),
                 (300, 3, 3),
@@ -617,6 +618,57 @@ class AlertsTests(unittest.TestCase):
         for parameter in load("server.yaml")["Parameters"]:
             # The update of a built server keeps every value.
             self.assertIn(f"ParameterKey={parameter},UsePreviousValue=true", guide)
+
+
+class AlertsGuideTests(unittest.TestCase):
+    """Steps in the guide that would fail a volunteer without a word if they were wrong."""
+
+    def setUp(self):
+        self.guide = (ROOT / "docs" / "running" / "server.md").read_text()
+
+    def section(self, heading):
+        """From a heading to the next one of its level or above."""
+        level = heading.index(" ")
+        after = self.guide.split(f"\n{heading}\n", 1)[1]
+        return re.split(rf"^#{{1,{level}}} ", after, maxsplit=1, flags=re.MULTILINE)[0]
+
+    def blocks(self, text):
+        return re.findall(r"^ *```sh\n(.*?)^ *```$", text, re.MULTILINE | re.DOTALL)
+
+    def test_the_wait_is_not_typed_along_with_the_update(self):
+        # After an update that was refused, the wait says nothing for up to an hour.
+        blocks = self.blocks(self.guide)
+        (update,) = [b for b in blocks if "cloudformation update-stack" in b]
+        self.assertNotIn(" wait ", update)
+        (wait,) = [b for b in blocks if "wait stack-update-complete" in b]
+        self.assertLess(blocks.index(update), blocks.index(wait))
+
+    def test_each_start_in_the_clone_is_one_that_works_from_anywhere(self):
+        # "cd bunnyarchives", typed inside the clone, goes into the package folder.
+        for heading in ("### 10. Turn on the alerts",
+                        "## Add the alerts to a server built before them"):
+            section = self.section(heading)
+            self.assertNotRegex(section, r"(?m)^ *cd bunnyarchives$", heading)
+            blocks = self.blocks(section)
+            first = next(i for i, b in enumerate(blocks) if "file://deploy/" in b)
+            self.assertTrue(
+                any("cd ~/bunnyarchives" in b for b in blocks[: first + 1]), heading
+            )
+
+    def test_an_address_that_stopped_getting_alerts_can_be_put_back(self):
+        section = self.section("## Who gets the alerts")
+        commands = "\n".join(self.blocks(section))
+        (logical,) = set(re.findall(r"--logical-resource-id (\w+)", commands))
+        template = load("alerts.yaml")
+        self.assertEqual(template["Resources"][logical]["Type"], "AWS::SNS::Topic")
+        for command in ("sns list-subscriptions-by-topic", "sns subscribe", "--protocol email"):
+            self.assertIn(command, commands)
+        self.assertIn("within two days", section)
+
+    def test_the_monthly_check_looks_at_who_is_told_and_what_is_on(self):
+        section = self.section("### Once a month")
+        self.assertIn("(#who-gets-the-alerts)", section)
+        self.assertIn("cloudwatch describe-alarms", "\n".join(self.blocks(section)))
 
 
 # What the first start would do to the machine, or fetch, standing in. $T/fail-<name> holds how

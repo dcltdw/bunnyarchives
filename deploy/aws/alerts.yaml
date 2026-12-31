@@ -91,8 +91,9 @@ Resources:
       AlarmActions: [!Ref Topic]
       OKActions: [!Ref Topic]
 
-  # The server's own figures, which it sends every 5 minutes. Three bad ones in a row, so that
-  # an update or a restart sends no email.
+  # The server's own figures, which it sends every 5 minutes. Three bad ones in a row (15 minutes
+  # of them), so that an update or a restart sends no email. Figures that stop arriving take
+  # longer, 25 to 30 minutes: AWS first looks further back for real ones.
   BackupTooOld:
     Type: AWS::CloudWatch::Alarm
     Properties:
