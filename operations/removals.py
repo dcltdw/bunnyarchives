@@ -172,9 +172,11 @@ def _send_new() -> None:
     if not rows or not (store := _store()):
         return
     done = []
-    # The thread touches no database: what it got through is marked here.
+    # The thread touches no database: what it got through is marked here. Past the wait it
+    # starts nothing more, and leaves the rest to the timer.
+    until = time.monotonic() + PAGE_WAIT_SECONDS
     thread = threading.Thread(
-        target=_send, args=(store, _entries(rows), done.append), daemon=True
+        target=_send, args=(store, _entries(rows), done.append, until), daemon=True
     )
     thread.start()
     thread.join(PAGE_WAIT_SECONDS)

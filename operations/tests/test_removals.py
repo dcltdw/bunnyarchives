@@ -620,10 +620,35 @@ class SendingTests(Elsewhere, BunnyTransactionTestCase):
         # The one that got through late is found there, and counted then.
         hung.set()
         deadline = time.monotonic() + 5
-        while len(stand.kept) < 3 and time.monotonic() < deadline:
+        while not stand.kept and time.monotonic() < deadline:
             time.sleep(0.01)
         self.assertEqual(removals.send_waiting(), (3, 0))
         self.assertEqual(len(stand.kept), 3)
+
+    def test_a_slow_send_starts_nothing_more_once_the_page_has_gone_on(self):
+        # Else it would go on through a long list, while the timer sends the same.
+        hung = threading.Event()
+        self.addCleanup(hung.set)
+
+        class Hung(Stand):
+            def put(self, name, data):
+                hung.wait(10)
+                super().put(name, data)
+
+        stand = Hung()
+        os.environ["BUNNY_REMOVALS"] = "folder:/made-up"
+        self.enterContext(mock.patch.object(storage, "open_storage", return_value=stand))
+        self.enterContext(mock.patch.object(removals, "PAGE_WAIT_SECONDS", 0.2))
+        roles = [a_role("One"), a_role("Two"), a_role("Three")]
+        with transaction.atomic():
+            for role in roles:
+                save(Delete(role), by=SYSTEM)
+        before = threading.enumerate()
+        hung.set()
+        for thread in before:
+            if thread is not threading.current_thread():
+                thread.join(5)
+        self.assertEqual(len(stand.asked), 1)
 
     def test_the_command(self):
         def run():
