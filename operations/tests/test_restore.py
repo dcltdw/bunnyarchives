@@ -33,7 +33,7 @@ from core.models import Change, Grant, Role
 from core.save import SYSTEM, Create, Delete, Purge, Restore, save
 from core.testing import BunnyTestCase
 from operations import backup, closed, removals, restore, storage
-from operations.copy import check_copy
+from operations.copy import check_copy, copy_database
 from operations.models import Removal
 from operations.tests.test_backup import DATABASE, BackupTestCase, at
 from operations.tests.test_removals import (
@@ -585,6 +585,24 @@ class FindTests(BackupTestCase):
         self.assertEqual(len(found.skipped), 1)
         self.assertIn("2026-03-03 12:00 UTC", found.skipped[0])
         self.assertIn("damaged", found.skipped[0])
+
+    def test_one_that_opens_but_is_damaged_further_in_is_passed_over(self):
+        backup.back_up(at(2))
+        folder = self.folder / "damaged-inside"
+        folder.mkdir()
+        copy_database(folder / DATABASE)
+        with open(folder / DATABASE, "r+b") as file:
+            file.seek(-100, os.SEEK_END)  # in the last page, far from the list of changes
+            (byte,) = file.read(1)
+            file.seek(-100, os.SEEK_END)
+            file.write(bytes([byte ^ 1]))
+        self.assertEqual(restore._unknown_changes(folder / DATABASE), [])  # it does open
+        give_up = time.monotonic() + 120
+        repository = backup._set_to_write(str(self.storage), at(3).date(), give_up)
+        backup._send(repository, folder, [DATABASE], at(3), give_up)
+        found = self.find()
+        self.assertEqual(found.snapshot.made_at, at(2))
+        self.assertIn("2026-03-03 12:00 UTC is damaged", found.skipped[0])
 
     def test_a_day_that_cannot_be_read_is_passed_over_and_said(self):
         backup.back_up(at(2))
