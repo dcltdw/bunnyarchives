@@ -441,7 +441,9 @@ the word *entry* (read [Skipping one](#if-a-removal-could-not-be-repeated) first
 
 ```sh
 sudo bunny manage repeat_removals --skip <ID or name>
-``` If it says the list couldn't be read, try again later. If it
+```
+
+If it says the list couldn't be read, try again later. If it
 says *The site doesn't answer, so nothing was changed*, run `sudo bunny recover`, then
 `sudo bunny open` again.
 
