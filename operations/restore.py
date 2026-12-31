@@ -43,6 +43,14 @@ FETCHING = "restoring"
 KEEP_ASIDE = timedelta(days=30)
 # The names put_in_place gives: when it was set aside, and some letters of its own.
 _SET_ASIDE = re.compile(r"(\d{8}T\d{6}Z)-[a-z0-9_]{8}")
+# The copies of the database that updates and installs make, and how long one is kept: a copy
+# holds what has been purged since it was made. An update also keeps no more than the last
+# three.
+UPDATE_COPIES = "before-update"
+KEEP_UPDATE_COPY = timedelta(days=30)
+# The names deploy/bunny and deploy/install.sh give them: when it was made, to the nanosecond,
+# and the version it was made from.
+_UPDATE_COPY = re.compile(r"([0-9]{8}T[0-9]{6})\.[0-9]{9}Z-(?:[0-9a-f]{12}|install)\.sqlite3")
 
 
 class NoBackup(Exception):
@@ -315,6 +323,44 @@ def clear_aside(now: datetime) -> int:
                 due.append(folder)
     for folder in due:
         shutil.rmtree(folder)
+    return len(due)
+
+
+def clear_update_copies(now: datetime) -> int:
+    """Delete the copies of the database from before updates that were made more than
+    KEEP_UPDATE_COPY before `now`. Returns how many went.
+
+    The daily tidy does this (operations.apps). Only a file with a name that deploy/bunny or
+    deploy/install.sh gave goes, and its age is read from the name. Nothing goes while the
+    database is missing or empty, as the copies may then be all that is left, and their being
+    there stops deploy/install.sh from making a new one. Nor while a restore is unfinished.
+
+    The copy that an unfinished update has to go back to is kept by deploy/bunny, which runs
+    no tidy while there is a note of one. That note is root's, so it can't be read here.
+    """
+    try:
+        size = Path(connection.settings_dict["NAME"]).stat().st_size
+    except FileNotFoundError:
+        size = 0
+    if not size or closed.restore_unfinished():
+        return 0
+    due = []
+    try:
+        with os.scandir(Path(settings.DATA_DIR) / UPDATE_COPIES) as entries:
+            for entry in entries:
+                named = _UPDATE_COPY.fullmatch(entry.name)
+                if not named or not entry.is_file(follow_symlinks=False):
+                    continue
+                try:
+                    when = datetime.strptime(named[1], "%Y%m%dT%H%M%S").replace(tzinfo=UTC)
+                except ValueError:
+                    continue
+                if now - when > KEEP_UPDATE_COPY:
+                    due.append(Path(entry.path))
+    except FileNotFoundError:
+        return 0
+    for copy in due:
+        copy.unlink()
     return len(due)
 
 

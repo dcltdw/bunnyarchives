@@ -13,3 +13,6 @@ class OperationsConfig(AppConfig):
 
         on_saved(removals.note)
         tidy.add_job("Old databases that restores set aside", restore.clear_aside)
+        tidy.add_job(
+            "Old copies of the database from before updates", restore.clear_update_copies
+        )

@@ -110,7 +110,9 @@ server. If it says *A restore isn't finished*, see
 that the older version *doesn't know a database change already made here*, and changes nothing.
 Going back after an update that worked would also lose whatever was saved since, so ask whoever
 writes the program. A copy of the database from before each of the last three updates that
-worked, still encrypted, is in `/var/lib/bunnyarchives/before-update`.
+worked, still encrypted, is in `/var/lib/bunnyarchives/before-update`. **Each is deleted 30 days
+after it was made**, by the daily tidy, so that what has been purged doesn't stay on the server
+for good.
 
 ## Backups
 
