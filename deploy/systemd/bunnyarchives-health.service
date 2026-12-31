@@ -6,10 +6,11 @@
 # that is installed: an update puts this file in place while the bunny before it is still there.
 # Only the newer one enables the timer.
 #
-# Nothing here may start bunnyarchives-keys.service: see bunnyarchives-backup.service.
+# Nothing here may start bunnyarchives-keys.service: see bunnyarchives-backup.service. Nor is it
+# ordered after the site or the web server: their start can be waiting for a running update.
 [Unit]
 Description=bunnyarchives: report the server's health
-After=network-online.target bunnyarchives.service caddy.service
+After=network-online.target
 Wants=network-online.target
 
 [Service]

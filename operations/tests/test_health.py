@@ -414,3 +414,9 @@ class HealthUnitTests(AwsTestCase):
             [line for line in service if line.startswith(pulls) and "bunnyarchives" in line]
         )
         self.assertFalse([line for line in service if "sbin/bunny" in line])
+        # Nor does it queue behind the site or the web server: their start can itself be waiting
+        # for a running update, for minutes.
+        self.assertFalse(
+            [line for line in service if line.startswith("After=")
+             and ("bunnyarchives" in line or "caddy" in line)]
+        )

@@ -941,7 +941,10 @@ aws sns list-subscriptions --region us-east-1 \
 Each line should show one of your addresses, then a long name that starts `arn:aws:sns:`. A line
 without such a name hasn't been confirmed.
 
-About 20 minutes later, all four alerts should be `OK`:
+On the server, `sudo bunny manage report_health` should end with *Sent.*, and
+*CertificateDaysLeft* should be more than 14 ([what the figures look
+like](#what-each-alert-means-and-what-to-do)). About 20 minutes later, all four alerts should be
+`OK`:
 
 ```sh
 aws cloudwatch describe-alarms --region us-east-1 \
@@ -1011,4 +1014,5 @@ Two steps, once, then [Turn on the alerts](#10-turn-on-the-alerts). Neither rest
    *first* made with. If it prints anything else, tell whoever writes the program, and don't
    choose to override the *stack policy*.
 
-Then, on the server, `sudo bunny manage report_health` should end with *Sent.*.
+Then, on the server, `sudo bunny manage report_health` should end with *Sent.*, and
+*CertificateDaysLeft* should be more than 14.
