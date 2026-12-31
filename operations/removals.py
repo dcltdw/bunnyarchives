@@ -6,19 +6,24 @@ can delete from, one entry each: a removal and its row happen together or not at
 neither waits for storage. What couldn't be sent, `send_waiting` sends later.
 
 `register` says what counts as a removal: how to notice one in what a save wrote, and how to
-do it again, which is what a restore does with each entry its database doesn't have.
+do it again, which is what a restore does with each entry its database doesn't have:
+`repeat_missing`.
 """
 
 import json
 import logging
 import os
+import re
 import threading
 import time
+import uuid
 from collections import deque
 from collections.abc import Callable, Iterable
-from datetime import UTC
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
 
-from django.db import transaction
+from django.db import OperationalError, transaction
 from django.utils import timezone
 
 from core.models import Change, Grant
@@ -28,6 +33,7 @@ from core.save import (
     WHEN_MADE,
     Delete,
     Purge,
+    Refusal,
     Restore,
     Update,
     save,
@@ -56,8 +62,13 @@ WHOSE = {
     "setup_state": None,  # never deleted
 }
 
+# What the row of an entry says when a person has had a restore leave it undone.
+SKIPPED = "skipped"
+_NAME = re.compile(r"\d{4}/\d{2}/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json")
+
 _kinds = {}  # what -> (find, repeat)
-_new = threading.local()  # .ids: rows this thread has written and not yet tried to send
+# .ids: rows this thread has written and not yet tried to send. .repeating: see _unnoted.
+_new = threading.local()
 
 
 class UnknownKind(Exception):
@@ -92,6 +103,8 @@ def repeat(entry: Removal) -> bool:
 
 def note(changes: tuple[Change, ...]) -> None:
     """Write a row for each removal among these lines. For core.save.on_saved."""
+    if getattr(_new, "repeating", False):
+        return
     found = []
     for what, (find, _) in _kinds.items():
         for row in find(changes):
@@ -107,17 +120,17 @@ def note(changes: tuple[Change, ...]) -> None:
     transaction.on_commit(_send_new, robust=True)
 
 
-def destination() -> str | None:
+def destination(*, reading=False) -> str | None:
     """The address of the list's storage, or None if there is none here.
 
     As for backups: BUNNY_REMOVALS if it is set, and otherwise, except on a practice server,
     the bucket BUNNY_REMOVALS_BUCKET names, which the server has had in its settings since it
-    was built.
+    was built. With `reading`, a practice server works it out too, to restore with.
     """
     if given := os.environ.get("BUNNY_REMOVALS"):
         return given
     bucket = os.environ.get("BUNNY_REMOVALS_BUCKET")
-    if not bucket or backup.practice_server():
+    if not bucket or (not reading and backup.practice_server()):
         return None
     if not backup._BUCKET.fullmatch(bucket):
         raise ValueError(f"BUNNY_REMOVALS_BUCKET is {bucket!r}, which is not a bucket's name.")
@@ -227,6 +240,193 @@ def _send(store, entries, done, until=None) -> None:
 
 def _mark(row_id) -> None:
     Removal.objects.filter(pk=row_id, sent_at=None).update(sent_at=timezone.now())
+
+
+# Repeating, after a restore.
+
+
+class ListUnreadable(Exception):
+    """The list couldn't be read, or isn't this site's. Nothing was repeated, or not all."""
+
+
+@dataclass(frozen=True)
+class Repeated:
+    done: int  # entries that were repeated
+    absent: int  # those about something newer than the backup, so not there to remove
+    refused: tuple[str, ...]  # those that couldn't be: each says which and why
+    repeated: tuple[str, ...] = ()  # what `done` were
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One entry that is on the list and has no row here."""
+
+    id: uuid.UUID
+    row: Removal | None  # None if it can't be read
+    problem: str = ""
+
+    def described(self) -> str:
+        """By ids, tags and Roles only, as this is printed into logs."""
+        if not (row := self.row):
+            return f"entry {self.id}: it {self.problem}"
+        what = f"{row.what} ({row.record_kind} {row.record_id})"
+        if row.names:
+            what += f": {', '.join(row.names)}"
+        if row.record_kind == "role":
+            role = all_kinds()["role"].all_objects.filter(pk=row.record_id).first()
+            if role and role.name:
+                what += f", of the Role {role.name!r}"
+        if row.person_id:
+            what += f", of the person {row.person_id}"
+        return f"entry {self.id}: {what}"
+
+
+def repeat_missing() -> Repeated:
+    """Repeat every removal on the list that this database has no row for, oldest first.
+
+    Each is done as the program itself, and its entry is saved as a row under its own id in
+    the same transaction, so that neither happens without the other, and no later restore of
+    this database repeats it. What can't be done is left, and listed in `refused`. Nothing is
+    written to storage, so it works on a practice server too.
+    """
+    done, absent, refused, repeated = 0, 0, [], []
+    for entry in _missing():
+        if entry.row is None:
+            refused.append(entry.described())
+            continue
+        said = entry.described()
+        try:
+            with transaction.atomic(), _unnoted():
+                there = repeat(entry.row)
+                _keep(entry.row)
+        except (UnknownKind, Refusal) as why:
+            refused.append(f"{said}. {why}")
+        except OperationalError:
+            raise  # the database itself, and not this entry
+        except Exception as error:
+            # Its type alone: the text of an error can quote what it was given.
+            refused.append(f"{said}. The program failed while doing it ({type(error).__name__}).")
+        else:
+            if there:
+                done += 1
+                repeated.append(said)
+            else:
+                absent += 1
+    return Repeated(done, absent, tuple(refused), tuple(repeated))
+
+
+def unrepeated(entry_id: uuid.UUID) -> Entry | None:
+    """The entry with this id, if it is on the list and has no row here."""
+    return next((entry for entry in _missing() if entry.id == entry_id), None)
+
+
+def skip(entry: Entry) -> None:
+    """Never repeat this entry. It stays on the list, which nothing is deleted from: its row
+    here says that it was skipped, and a restore goes by the row.
+    """
+    nothing = uuid.UUID(int=0)
+    row = entry.row or Removal(
+        id=entry.id,
+        record_kind="",
+        record_id=nothing,
+        change_id=nothing,
+        made_at=timezone.now(),
+    )
+    row.what = SKIPPED
+    _keep(row)
+
+
+def _keep(row):
+    row.sent_at = timezone.now()  # it is on the list already
+    Removal.objects.bulk_create([row])
+
+
+@contextmanager
+def _unnoted():
+    """While an entry is repeated: the save that does it is not another removal."""
+    before = getattr(_new, "repeating", False)
+    _new.repeating = True
+    try:
+        yield
+    finally:
+        _new.repeating = before
+
+
+def _missing() -> list[Entry]:
+    """Every entry on the list that this database has no row for, oldest first. Raises
+    ListUnreadable.
+    """
+    try:
+        address = destination(reading=True)
+        store = storage.open_storage(address, patient=True) if address else None
+    except (ValueError, backup.BackupFailed) as error:
+        raise ListUnreadable(str(error)) from None
+    if store is None:
+        raise ListUnreadable("The removal list isn't set up here: BUNNY_REMOVALS isn't set.")
+    try:
+        listed = sorted((_id_of(name), name) for name in store.names())
+    except (storage.Unreachable, FileNotFoundError) as error:
+        raise ListUnreadable(str(error)) from None
+    known = set(Removal.objects.values_list("id", flat=True))
+    sent = set(Removal.objects.exclude(sent_at=None).values_list("id", flat=True))
+    # A list with nothing on it, or another site's, must not pass for one with nothing to do.
+    if sent and not sent & {entry_id for entry_id, _ in listed}:
+        raise ListUnreadable(
+            "Not one of the removals that this database says were stored is there, so this "
+            "isn't this site's list, or it isn't all of it."
+        )
+    found = []
+    for entry_id, name in listed:
+        if entry_id in known:
+            continue
+        try:
+            found.append(_read(entry_id, name, store.get(name)))
+        except (storage.Refused, FileNotFoundError) as error:
+            found.append(Entry(entry_id, None, f"couldn't be read. {error}"))
+        except storage.Unreachable as error:
+            raise ListUnreadable(str(error)) from None
+    long_ago = datetime.min.replace(tzinfo=UTC)
+    return sorted(found, key=lambda entry: entry.row.made_at if entry.row else long_ago)
+
+
+def _id_of(name) -> uuid.UUID:
+    """The id an entry's name gives it. Something else on the list gets one made from its
+    name, so that it too can be named.
+    """
+    if found := _NAME.fullmatch(name):
+        return uuid.UUID(found[1])
+    return uuid.uuid5(uuid.NAMESPACE_URL, name)
+
+
+def _read(entry_id, name, data) -> Entry:
+    """What `entry_data` wrote, as a row. One that doesn't make sense is not guessed at."""
+    try:
+        found = json.loads(data)
+        if found["version"] != 1:
+            return Entry(
+                entry_id,
+                None,
+                "is written in a way this version doesn't know. It may need: sudo bunny update",
+            )
+        row = Removal(
+            id=uuid.UUID(found["id"]),
+            what=found["what"],
+            record_kind=found["record_kind"],
+            record_id=uuid.UUID(found["record_id"]),
+            person_id=uuid.UUID(found["person_id"]) if found["person_id"] else None,
+            names=found["names"],
+            change_id=uuid.UUID(found["change_id"]),
+            made_at=datetime.fromisoformat(found["made_at"]),
+        )
+        if not isinstance(row.names, list) or row.made_at.utcoffset() is None:
+            raise ValueError
+        if not all(isinstance(text, str) for text in (row.what, row.record_kind, *row.names)):
+            raise ValueError
+        if row.id != entry_id or entry_name(row) != name:
+            return Entry(entry_id, None, "says something different from the name it is under")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return Entry(entry_id, None, "couldn't be understood")
+    return Entry(entry_id, row)
 
 
 # What counts as a removal, and how each is done again.

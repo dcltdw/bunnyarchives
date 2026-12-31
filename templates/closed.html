@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+
+{% block title %}Closed while it is restored – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Closed while it is restored</h1>
+  <p>The site is being restored from a backup, and stays closed until that has been checked. Please come back later.</p>
+  {% if not request.viewer.root_mode and "root" in request.viewer.active %}
+    <p>To check it, <a href="{% url 'root_mode' %}">switch to root mode</a>.</p>
+  {% endif %}
+{% endblock %}
+
+{# No permission was asked about, so there is nothing to explain. #}
+{% block why %}{% endblock %}

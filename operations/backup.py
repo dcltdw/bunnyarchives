@@ -17,6 +17,9 @@ secret.
 Nothing is backed up until the site has been set up. A server built again starts with an empty
 database, and a backup of that would be the newest one, ahead of what has to be put back.
 
+Nothing is backed up either while the site is closed for a restore (operations.closed), so that
+a database that is half restored, or not yet checked, can't become the newest backup.
+
 A backup counts as good, and its time is kept (last_good), only once restic has succeeded and
 lists it. The first of a day also fetches the newest of the day before, and opens it: until that
 has worked, no backup of the day counts as good, though each is still stored.
@@ -39,6 +42,7 @@ from django.db import connection
 
 from bunnyarchives.keys import get_key
 from core import policies
+from operations import closed
 from operations.copy import CopyFailed, check_copy, copy_database
 
 BACKED_UP = ("bunnyarchives.sqlite3",)  # the database files, by the names a backup holds them by
@@ -75,6 +79,10 @@ class NotSetUp(Exception):
     """The site hasn't been set up, so there is nothing to back up yet."""
 
 
+class Closed(Exception):
+    """The site is closed while a restore is checked, so no backup is made."""
+
+
 @dataclass(frozen=True)
 class Snapshot:
     day: date  # whose set it is in
@@ -89,8 +97,12 @@ def practice_server() -> bool:
     return _SWITCH[value]
 
 
-def destination() -> str | None:
-    """Where the days' sets are kept, or None if there are no backups here."""
+def destination(*, reading=False) -> str | None:
+    """Where the days' sets are kept, or None if there are no backups here.
+
+    A practice server works out nowhere to write to. With `reading` it does work out where to
+    read from, to restore what a real server stored.
+    """
     given = os.environ.get("BUNNY_BACKUPS")
     if given:
         if not (given.startswith("s3:") or os.path.isabs(given)):
@@ -100,7 +112,7 @@ def destination() -> str | None:
             )
         return given.rstrip("/")
     bucket = os.environ.get("BUNNY_BACKUPS_BUCKET")
-    if not bucket or practice_server():
+    if not bucket or (not reading and practice_server()):
         return None
     if not _BUCKET.fullmatch(bucket):
         raise BackupFailed(f"BUNNY_BACKUPS_BUCKET is {bucket!r}, which is not a bucket's name.")
@@ -112,7 +124,7 @@ def back_up(now: datetime, *, copied=None, within=TAKES_AT_MOST) -> None:
 
     `copied` is called once the database has been copied, after which it isn't touched. All of
     restic's work is given up on after `within` seconds. Where there are no backups it does
-    nothing. Raises BackupFailed, CopyFailed, Refused, NotSetUp or AlreadyRunning.
+    nothing. Raises BackupFailed, CopyFailed, Refused, Closed, NotSetUp or AlreadyRunning.
     """
     if now.utcoffset() is None:
         raise ValueError("The time of a backup needs a time zone.")
@@ -122,6 +134,11 @@ def back_up(now: datetime, *, copied=None, within=TAKES_AT_MOST) -> None:
     stored = destination()
     if stored is None:
         return
+    if closed.is_closed():
+        raise Closed(
+            "The site is closed while a restore is checked, so no backup is made. They begin "
+            "again after: sudo bunny open"
+        )
     # The test the site itself goes by. Setup, once finished, stays finished, so what is copied
     # below is of a set-up site too.
     if not policies.setup_is_finished():
@@ -148,6 +165,16 @@ def back_up(now: datetime, *, copied=None, within=TAKES_AT_MOST) -> None:
         os.close(lock)
 
 
+def how_long_ago(when: datetime) -> str:
+    """Such as "3 hours ago", of a time that has passed."""
+    minutes = int((datetime.now(UTC) - when).total_seconds() // 60)
+    if minutes < 120:
+        return f"{minutes} minute{'' if minutes == 1 else 's'} ago"
+    if minutes < 48 * 60:
+        return f"{minutes // 60} hours ago"
+    return f"{minutes // (24 * 60)} days ago"
+
+
 def last_good() -> datetime | None:
     """When the last good backup was made, or None if there is none that is known of."""
     try:
@@ -162,11 +189,27 @@ def newest_copies() -> Iterator[Snapshot]:
     It asks as it goes, so taking the first one asks little. A set that can't be read raises
     BackupFailed: it is never taken for one that isn't there.
     """
-    stored = _stored()
+    for day in recent_days():
+        yield from copies_of(day)
+
+
+def recent_days() -> Iterator[date]:
+    """The days that there can be a backup of, the newest first."""
     today = _today()
     # From tomorrow, in case this computer's clock is behind the one that made them.
     for back in range(-1, LOOK_BACK_DAYS + 1):
-        yield from _newest_of(stored, today - timedelta(days=back))
+        yield today - timedelta(days=back)
+
+
+def copies_of(day: date) -> list[Snapshot]:
+    """One day's backups, the newest first. Raises BackupFailed if they can't be read."""
+    return _newest_of(_stored(), day)
+
+
+def check_reading() -> None:
+    """Raise BackupFailed, saying why, if what is stored can't be read at all."""
+    # Asking about a place where nothing is fails only if the asking does.
+    _exists(f"{_stored()}/reach-check", time.monotonic() + LOOKING_TAKES_AT_MOST)
 
 
 def fetch(snapshot: Snapshot, into: Path) -> None:
@@ -272,7 +315,8 @@ def _write(path, content):
 
 
 def _stored() -> str:
-    stored = destination()
+    """Where backups are read from: here alone, so that a restore can be pointed elsewhere."""
+    stored = destination(reading=True)
     if stored is None:
         raise BackupFailed("Backups aren't set up here: BUNNY_BACKUPS isn't set.")
     return stored

@@ -1,0 +1,750 @@
+"""Restoring: which backup is put back, and repeating what was removed since (operations).
+
+Nothing here reaches AWS (see test_removals.Elsewhere): the removal list and the backups are
+folders. The tests that need restic are skipped without it, unless BUNNY_NEED_TOOLS=1.
+"""
+
+import datetime
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import uuid
+from io import StringIO
+from pathlib import Path
+from unittest import mock
+
+from django.conf import settings
+from django.contrib.auth.hashers import make_password
+from django.contrib.sessions.models import Session
+from django.core.management import CommandError, call_command
+from django.db import connection, transaction
+from django.test import Client, SimpleTestCase, override_settings
+from django.utils import timezone
+
+from bunnyarchives.keys import get_key
+from core import tidy
+from core.grants import give, root_holder_ids, take_away
+from core.models import Change, Grant, Role
+from core.save import SYSTEM, Create, Delete, Purge, Restore, save
+from core.testing import BunnyTestCase
+from operations import backup, closed, removals, restore, storage
+from operations.copy import check_copy
+from operations.models import Removal
+from operations.tests.test_backup import DATABASE, BackupTestCase, at
+from operations.tests.test_removals import (
+    BUCKET,
+    EMAIL,
+    NAME,
+    Elsewhere,
+    a_person,
+    a_role,
+    change,
+    granted,
+)
+from people.models import Person
+from people.temporary import reset_sign_in
+from people.tests.helpers import RIGHT, make_person
+
+WHEN = datetime.datetime(2026, 3, 1, 12, tzinfo=datetime.UTC)
+NEW_PASSWORD = "a made up password set later"
+
+
+class RepeatCase(Elsewhere, BunnyTestCase):
+    """A database as a backup has it, and the removal list as it is now."""
+
+    def setUp(self):
+        super().setUp()
+        data = self.folder / "data"
+        data.mkdir()
+        self.enterContext(override_settings(DATA_DIR=data))
+        self.to_folder()
+        self.store = storage.open_storage(os.environ["BUNNY_REMOVALS"])
+
+    def since_the_backup(self, do):
+        """Do something, keep what it put on the list, and undo it: what is left is the
+        database as a backup from before would have it. Returns the entries.
+        """
+        before = set(Removal.objects.values_list("pk", flat=True))
+        with transaction.atomic():
+            do()
+            new = Removal.objects.exclude(pk__in=before).order_by("made_at", "id")
+            entries = [(removals.entry_name(row), removals.entry_data(row)) for row in new]
+            transaction.set_rollback(True)
+        for name, data in entries:
+            self.store.put(name, data)
+        return [json.loads(data) for _, data in entries]
+
+    def on_the_list(self, what, **values):
+        """An entry made by hand. Returns its id."""
+        row = Removal(
+            id=uuid.uuid4(),
+            what=what,
+            record_kind="person",
+            record_id=uuid.uuid4(),
+            change_id=uuid.uuid4(),
+            made_at=timezone.now(),
+            names=[],
+        )
+        for name, value in values.items():
+            setattr(row, name, value)
+        self.store.put(removals.entry_name(row), removals.entry_data(row))
+        return str(row.id)
+
+    def command(self, *arguments, typed=None):
+        said = StringIO()
+        with mock.patch("builtins.input", return_value=typed):
+            call_command(*arguments, stdout=said)
+        return said.getvalue()
+
+    def restoring(self):
+        """As `bunny restore` leaves things before the removals are repeated."""
+        closed.begin_restore(WHEN)
+
+    def assert_repeated(self, entries, done=1, absent=0):
+        found = removals.repeat_missing()
+        self.assertEqual((found.done, found.absent, found.refused), (done, absent, ()))
+        rows = Removal.objects.filter(pk__in=[entry["id"] for entry in entries])
+        self.assertEqual(rows.count(), len(entries))  # saved, under their own ids
+        self.assertFalse(rows.filter(sent_at=None).exists())  # they are on the list already
+        return found
+
+
+class RepeatMissingTests(RepeatCase):
+    def test_everything_removed_since_the_backup_is_removed_again_deleted(self):
+        role = a_role()
+        entries = self.since_the_backup(lambda: save(Delete(role), by=SYSTEM))
+        self.assertFalse(Role.all_objects.get(pk=role.pk).deleted)
+        found = self.assert_repeated(entries)
+        self.assertTrue(Role.all_objects.get(pk=role.pk).deleted)
+        self.assertIn("deleted", found.repeated[0])
+        # The repeat's own save is not noted as another removal.
+        self.assertEqual(Removal.objects.count(), 1)
+
+    def test_everything_removed_since_the_backup_is_removed_again_purged(self):
+        person = a_person()
+        entries = self.since_the_backup(
+            lambda: save(Purge(person, ("name", "email")), by=SYSTEM)
+        )
+        found = self.assert_repeated(entries)
+        stored = Person.all_objects.get(pk=person.pk)
+        self.assertEqual((stored.name, stored.email), ("", ""))
+        self.assertEqual(Removal.objects.count(), 1)
+        # What is printed goes by ids, as logs do.
+        said = " ".join(found.repeated)
+        self.assertIn(str(person.pk), said)
+        self.assertNotIn(NAME, said)
+        self.assertNotIn(EMAIL, said)
+
+    def test_everything_removed_since_the_backup_is_removed_again_taken_away(self):
+        grant = granted(a_person(), tag="Committer")
+        entries = self.since_the_backup(
+            lambda: take_away(Grant.objects.get(pk=grant.pk), by=SYSTEM)
+        )
+        found = self.assert_repeated(entries)
+        self.assertIsNotNone(Grant.all_objects.get(pk=grant.pk).removed_at)
+        self.assertIn("Committer", found.repeated[0])
+        self.assertEqual(Removal.objects.count(), 1)
+
+    def test_everything_removed_since_the_backup_is_removed_again_tags_dropped(self):
+        role = a_role()
+        entries = self.since_the_backup(
+            lambda: change(Role.objects.get(pk=role.pk), tags=["LetterReader"])
+        )
+        found = self.assert_repeated(entries)
+        self.assertEqual(Role.objects.get(pk=role.pk).tags, ["LetterReader"])
+        self.assertIn("Committer", found.repeated[0])
+        self.assertEqual(Removal.objects.count(), 1)
+
+    def test_everything_removed_since_the_backup_is_removed_again_password_changed(self):
+        person = a_person()
+        entries = self.since_the_backup(
+            lambda: change(Person.objects.get(pk=person.pk), password="made-up-hash")
+        )
+        self.assert_repeated(entries)
+        self.assertEqual(Person.objects.get(pk=person.pk).password, "")
+        self.assertEqual(Removal.objects.count(), 1)
+
+    def test_they_are_done_oldest_first(self):
+        first, second = a_role("Made Up One"), a_role("Made Up Two")
+
+        def remove():
+            save(Delete(Role.objects.get(pk=second.pk)), by=SYSTEM)
+            save(Delete(Role.objects.get(pk=first.pk)), by=SYSTEM)
+
+        self.since_the_backup(remove)
+        done = []
+        real = removals.repeat
+        with mock.patch.object(removals, "repeat", lambda row: done.append(row) or real(row)):
+            removals.repeat_missing()
+        self.assertEqual([str(row.record_id) for row in done], [str(second.pk), str(first.pk)])
+
+    def test_what_the_backup_already_had_is_not_repeated(self):
+        role = a_role()
+        save(Delete(role), by=SYSTEM)
+        removals.send_waiting()
+        save(Restore(role), by=SYSTEM)  # put back before the backup was made
+        with mock.patch.object(storage.FolderStorage, "get") as fetched:
+            found = removals.repeat_missing()
+        self.assertEqual((found.done, found.absent, found.refused), (0, 0, ()))
+        self.assertFalse(Role.all_objects.get(pk=role.pk).deleted)
+        fetched.assert_not_called()
+
+    def test_an_old_removal_whose_log_line_was_tidied_is_not_repeated(self):
+        # Decision 6: it goes by the list's own row, which the tidy job never clears.
+        role = a_role()
+        long_ago = timezone.now() - datetime.timedelta(days=365 * 10)
+        save(Delete(role), by=SYSTEM, made_at=long_ago)
+        removals.send_waiting()
+        save(Restore(role), by=SYSTEM)
+        line = Removal.objects.get().change_id
+        tidy.run(timezone.now())
+        self.assertFalse(Change.objects.filter(pk=line).exists())
+        found = removals.repeat_missing()
+        self.assertEqual((found.done, found.absent, found.refused), (0, 0, ()))
+        self.assertFalse(Role.all_objects.get(pk=role.pk).deleted)
+
+    def test_a_second_restore_does_not_repeat_the_first_ones(self):
+        person = a_person()
+        entries = self.since_the_backup(
+            lambda: change(Person.objects.get(pk=person.pk), password="made-up-hash")
+        )
+        self.assert_repeated(entries)
+        # They are given a password again, and later a backup of that is restored.
+        change(Person.objects.get(pk=person.pk), password=make_password(NEW_PASSWORD))
+        removals.send_waiting()
+        found = removals.repeat_missing()
+        self.assertEqual((found.done, found.absent, found.refused), (0, 0, ()))
+        self.assertTrue(Person.objects.get(pk=person.pk).check_password(NEW_PASSWORD))
+
+    def test_a_removal_of_something_newer_than_the_backup_is_counted_as_absent(self):
+        def made_and_deleted():
+            save(Delete(a_role("Made Up Later")), by=SYSTEM)
+
+        entries = self.since_the_backup(made_and_deleted)
+        self.assert_repeated(entries, done=0, absent=1)
+        found = removals.repeat_missing()
+        self.assertEqual((found.done, found.absent), (0, 0))
+
+    def test_a_changed_password_stops_working_until_it_is_set_again(self):
+        person = a_person()
+        entries = self.since_the_backup(
+            lambda: change(Person.objects.get(pk=person.pk), password="made-up-hash")
+        )
+
+        def signs_in(password):
+            data = {"email": EMAIL, "password": password}
+            return Client().post("/sign-in/", data).status_code == 302
+
+        self.assertTrue(signs_in(RIGHT))  # as the backup has it
+        self.assert_repeated(entries)
+        self.assertFalse(signs_in(RIGHT))
+        temporary = reset_sign_in(Person.objects.get(pk=person.pk), SYSTEM)
+        self.assertTrue(signs_in(temporary))
+
+    def test_an_entry_whose_name_and_contents_disagree_is_refused(self):
+        self.store.put(f"2026/01/{uuid.uuid4()}.json", b"not an entry")
+        row = Removal(
+            what="deleted",
+            record_kind="role",
+            record_id=uuid.uuid4(),
+            change_id=uuid.uuid4(),
+            made_at=timezone.now(),
+        )
+        other = uuid.uuid4()
+        self.store.put(f"2026/01/{other}.json", removals.entry_data(row))
+        found = removals.repeat_missing()
+        self.assertEqual((found.done, found.absent, len(found.refused)), (0, 0, 2))
+        self.assertIn(str(other), " ".join(found.refused))
+        self.assertEqual(Removal.objects.count(), 0)
+
+    def test_a_list_that_is_not_this_sites_is_not_believed(self):
+        save(Delete(a_role()), by=SYSTEM)
+        removals.send_waiting()
+        other = self.folder / "another-list"
+        other.mkdir()
+        os.environ["BUNNY_REMOVALS"] = f"folder:{other}"
+        with self.assertRaisesMessage(removals.ListUnreadable, "isn't this site's"):
+            removals.repeat_missing()
+
+    def test_it_waits_longer_for_storage_than_a_page_does(self):
+        quick = storage.open_storage(f"s3://{BUCKET}")._client().meta.config
+        patient = storage.open_storage(f"s3://{BUCKET}", patient=True)._client().meta.config
+        self.assertEqual((quick.read_timeout, patient.read_timeout), (2, 30))
+        self.assertEqual((quick.connect_timeout, patient.connect_timeout), (2, 10))
+
+    def test_a_practice_server_reads_the_list_and_writes_nothing(self):
+        role = a_role()
+        entries = self.since_the_backup(lambda: save(Delete(role), by=SYSTEM))
+        os.environ["BUNNY_PRACTICE"] = "1"
+        before = self.stored()
+        with mock.patch.object(storage.FolderStorage, "put") as written:
+            self.assert_repeated(entries)
+            self.assertEqual(removals.send_waiting(), (0, 0))
+        written.assert_not_called()
+        self.assertEqual(self.stored(), before)
+        # With nothing but what a server has in its settings, it knows where to look.
+        del os.environ["BUNNY_REMOVALS"]
+        os.environ["BUNNY_REMOVALS_BUCKET"] = BUCKET
+        self.assertIsNone(removals.destination())
+        self.assertEqual(removals.destination(reading=True), f"s3://{BUCKET}")
+
+
+class CommandTests(RepeatCase):
+    def two_holders(self):
+        """Two root holders in the backup, and since then one taken away from, and another
+        given it: repeating the first alone would leave too few.
+        """
+        ada, bea, cat = (make_person(f"{name}@example.org") for name in ("ada", "bea", "cat"))
+        first = give(ada.pk, tag="root", by=SYSTEM)
+        give(bea.pk, tag="root", by=SYSTEM)
+
+        def swap():
+            give(cat.pk, tag="root", by=SYSTEM)
+            take_away(Grant.objects.get(pk=first.pk), by=SYSTEM)
+
+        return (ada, cat), self.since_the_backup(swap)
+
+    def assert_cannot_be_opened(self):
+        with self.assertRaises(CommandError):
+            self.command("open_site")
+        self.assertIs(closed.is_closed(), True)
+
+    def test_a_refused_removal_is_listed_and_the_site_cannot_be_opened(self):
+        (ada, cat), entries = self.two_holders()
+        found = removals.repeat_missing()
+        self.assertEqual((found.done, found.absent, len(found.refused)), (0, 0, 1))
+        self.assertIn(entries[0]["id"], found.refused[0])
+        self.assertIn("fewer than 2 people with root", found.refused[0])
+        self.assertFalse(Removal.objects.exists())  # so that it is tried again
+        self.restoring()
+        with self.assertRaises(CommandError) as stopped:
+            self.command("repeat_removals")
+        self.assertEqual(stopped.exception.returncode, 3)
+        self.assertIsNone(closed.restore_unfinished())  # the database is restored
+        self.assert_cannot_be_opened()
+        self.assertIn(ada.pk, root_holder_ids())
+        # Once someone else has root, opening does it first.
+        give(cat.pk, tag="root", by=SYSTEM)
+        said = self.command("open_site")
+        self.assertNotIn(ada.pk, root_holder_ids())
+        self.assertIs(closed.is_closed(), False)
+        self.assertIn("open", said)
+
+    def test_an_unknown_kind_stops_the_restore(self):
+        entry = self.on_the_list("banned")
+        found = removals.repeat_missing()
+        self.assertEqual(len(found.refused), 1)
+        self.assertIn(entry, found.refused[0])
+        self.assertIn("banned", found.refused[0])
+        self.restoring()
+        with self.assertRaises(CommandError) as stopped:
+            self.command("repeat_removals")
+        self.assertEqual(stopped.exception.returncode, 3)
+        self.assert_cannot_be_opened()
+
+    def test_all_sign_ins_end(self):
+        a_person()
+        client = Client()
+        client.post("/sign-in/", {"email": EMAIL, "password": RIGHT})
+        self.assertEqual(Session.objects.count(), 1)
+        self.restoring()
+        self.command("repeat_removals")
+        self.assertEqual(Session.objects.count(), 0)
+        response = client.get("/change-password/")
+        self.assertFalse(response.wsgi_request.user.is_authenticated)
+
+    def test_it_says_what_it_did_and_leaves_the_site_closed(self):
+        role = a_role()
+        self.since_the_backup(lambda: save(Delete(role), by=SYSTEM))
+        self.restoring()
+        said = self.command("repeat_removals")
+        self.assertIn("1 removal", said)
+        self.assertIn(str(role.pk), said)
+        self.assertIsNone(closed.restore_unfinished())
+        self.assertIs(closed.is_closed(), True)
+        self.command("open_site")
+        self.assertIs(closed.is_closed(), False)
+
+    def test_if_the_removal_list_cannot_be_read_the_site_stays_closed(self):
+        self.restoring()
+        for address in (f"folder:{self.folder / 'no-such-folder'}", None):
+            with self.subTest(address is not None):
+                if address:
+                    os.environ["BUNNY_REMOVALS"] = address
+                else:
+                    del os.environ["BUNNY_REMOVALS"]
+                with self.assertRaises(removals.ListUnreadable):
+                    removals.repeat_missing()
+                with self.assertRaises(CommandError) as stopped:
+                    self.command("repeat_removals")
+                self.assertNotEqual(stopped.exception.returncode, 3)
+                self.assertEqual(closed.restore_unfinished(), WHEN)
+                self.assert_cannot_be_opened()
+
+    def test_opening_reads_the_list_again(self):
+        closed.close()
+        del os.environ["BUNNY_REMOVALS"]
+        self.assert_cannot_be_opened()
+
+    def test_opening_an_open_site_changes_nothing(self):
+        said = self.command("open_site")
+        self.assertIn("already open", said)
+
+    def test_a_refused_entry_can_be_skipped_by_id_after_typing_a_confirmation(self):
+        entry = self.on_the_list("banned")
+        other = self.on_the_list("banned")
+        self.restoring()
+        with self.assertRaises(CommandError):
+            self.command("repeat_removals")
+        for typed in ("", "yes", "skip", f"skip {other[:8]}"):
+            with self.subTest(typed=typed), self.assertRaises(CommandError):
+                self.command("repeat_removals", "--skip", entry, typed=typed)
+        self.assertFalse(Removal.objects.exists())
+        said = self.command("repeat_removals", "--skip", entry, typed=f"skip {entry[:8]}")
+        self.assertIn("banned", said)  # what is being skipped, said before asking
+        row = Removal.objects.get()
+        self.assertEqual((str(row.id), row.what), (entry, "skipped"))
+        self.assertIsNotNone(row.sent_at)
+        found = removals.repeat_missing()
+        self.assertEqual(len(found.refused), 1)  # the other one, which was not named
+        self.assertIn(other, found.refused[0])
+        self.assert_cannot_be_opened()
+        self.command("repeat_removals", "--skip", other, typed=f"skip {other[:8]}")
+        self.command("open_site")
+        self.assertIs(closed.is_closed(), False)
+
+    def test_an_entry_that_cannot_be_read_can_be_skipped(self):
+        entry = uuid.uuid4()
+        self.store.put(f"2026/01/{entry}.json", b"not an entry")
+        self.restoring()
+        with self.assertRaises(CommandError):
+            self.command("repeat_removals")
+        self.command("repeat_removals", "--skip", str(entry), typed=f"skip {str(entry)[:8]}")
+        self.assertEqual(removals.repeat_missing().refused, ())
+
+    def test_only_an_entry_on_the_list_and_not_done_can_be_skipped(self):
+        role = a_role()
+        (done,) = self.since_the_backup(lambda: save(Delete(role), by=SYSTEM))
+        self.restoring()
+        self.command("repeat_removals")
+        for entry in (done["id"], str(uuid.uuid4()), "not-an-id"):
+            with self.subTest(entry), self.assertRaises(CommandError):
+                self.command("repeat_removals", "--skip", entry, typed=f"skip {entry[:8]}")
+        self.assertEqual(Removal.objects.get().what, "deleted")
+
+    def test_nothing_is_skipped_on_an_open_site(self):
+        entry = self.on_the_list("banned")
+        with self.assertRaises(CommandError):
+            self.command("repeat_removals", "--skip", entry, typed=f"skip {entry[:8]}")
+        self.assertFalse(Removal.objects.exists())
+
+
+class StillToSendTests(RepeatCase):
+    """A removal that the list doesn't have yet would be undone by replacing the database."""
+
+    def test_they_are_sent_before_anything_is_replaced(self):
+        address = os.environ["BUNNY_REMOVALS"]
+        os.environ["BUNNY_REMOVALS"] = f"folder:{self.folder / 'no-such-folder'}"
+        save(Delete(a_role()), by=SYSTEM)
+        with self.assertLogs("operations.removals", "WARNING"):
+            self.assertEqual(restore.still_to_send(), 1)
+        os.environ["BUNNY_REMOVALS"] = address
+        self.assertEqual(restore.still_to_send(), 0)
+        self.assertEqual(len(self.stored()), 1)
+
+    def test_a_practice_server_has_nothing_to_send(self):
+        save(Delete(a_role()), by=SYSTEM)
+        os.environ["BUNNY_PRACTICE"] = "1"
+        self.assertEqual(restore.still_to_send(), 0)
+        self.assertEqual(self.stored(), {})
+
+
+class PutInPlaceTests(SimpleTestCase):
+    """`restore.put_in_place`, with made-up files: what matters is that nothing is lost."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.database = self.folder / DATABASE
+        self.before = self.folder / "before-restore"
+        self.beside = {name: Path(f"{self.database}{name}") for name in ("-wal", "-shm")}
+
+    def a_database(self):
+        self.database.write_bytes(b"the old database")
+        self.beside["-wal"].write_bytes(b"its latest changes")
+        self.beside["-shm"].write_bytes(b"an index of them")
+
+    def new(self):
+        path = self.folder / "fetched"
+        path.write_bytes(b"the restored database")
+        return path
+
+    def kept(self, name):
+        return [path.read_bytes() for path in sorted(self.before.rglob(name))]
+
+    def assert_done(self):
+        self.assertEqual(self.database.read_bytes(), b"the restored database")
+        # Nothing of the old one's is left for SQLite to take for the new one's.
+        self.assertFalse(any(path.exists() for path in self.beside.values()))
+        self.assertIn(b"the old database", self.kept(DATABASE))
+        self.assertIn(b"its latest changes", self.kept(f"{DATABASE}-wal"))
+
+    def test_the_database_there_is_moved_aside(self):
+        self.a_database()
+        restore.put_in_place(self.new(), self.database, self.before)
+        self.assert_done()
+        self.assertEqual(self.database.stat().st_mode & 0o777, 0o600)
+
+    def test_each_restore_keeps_its_own(self):
+        self.a_database()
+        restore.put_in_place(self.new(), self.database, self.before)
+        restore.put_in_place(self.new(), self.database, self.before)
+        self.assertEqual(len(list(self.before.iterdir())), 2)
+
+    def test_where_there_is_none_it_is_just_put(self):
+        restore.put_in_place(self.new(), self.database, self.before)
+        self.assertEqual(self.database.read_bytes(), b"the restored database")
+
+    def test_cut_off_at_any_step_and_run_again(self):
+        steps = ("link", "replace", "unlink", "chmod", "fsync")
+        for step in steps:
+            for turn in (1, 2, 3):
+                with self.subTest(step, turn=turn):
+                    shutil.rmtree(self.before, ignore_errors=True)
+                    self.a_database()
+                    real, calls = getattr(os, step), []
+
+                    def cut(*args, real=real, calls=calls, turn=turn, **kwargs):
+                        calls.append(1)
+                        if len(calls) == turn:
+                            raise KeyboardInterrupt
+                        return real(*args, **kwargs)
+
+                    with mock.patch.object(os, step, cut):
+                        try:
+                            restore.put_in_place(self.new(), self.database, self.before)
+                        except KeyboardInterrupt:
+                            pass
+                    # Whatever happened, the old one is somewhere.
+                    here = [self.database.read_bytes(), *self.kept(DATABASE)]
+                    self.assertIn(b"the old database", here)
+                    restore.put_in_place(self.new(), self.database, self.before)
+                    self.assert_done()
+
+
+class FindTests(BackupTestCase):
+    """Which backup is put back, with the real restic."""
+
+    def find(self):
+        work = self.folder / "work"
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir()
+        return restore.find_backup(work)
+
+    def a_damaged_backup(self, day):
+        folder = self.folder / "damaged"
+        folder.mkdir()
+        (folder / DATABASE).write_bytes(b"not a database" * 100)
+        give_up = time.monotonic() + 120
+        repository = backup._set_to_write(str(self.storage), at(day).date(), give_up)
+        backup._send(repository, folder, [DATABASE], at(day), give_up)
+
+    def test_the_newest_good_one_is_taken_and_described(self):
+        backup.back_up(at(1))
+        make_person("ada@example.org")
+        make_person("bea@example.org")
+        save(Create(Role(name="Made Up", tags=[])), by=SYSTEM)
+        backup.back_up(at(2))
+        found = self.find()
+        self.assertEqual((found.snapshot.made_at, found.contents.accounts), (at(2), 2))
+        self.assertIsNotNone(found.contents.changed)
+        self.assertEqual(found.skipped, ())
+        check_copy(found.folder / DATABASE)
+
+    def test_a_damaged_newest_backup_falls_back_to_the_one_before_and_says_so(self):
+        backup.back_up(at(2))
+        self.a_damaged_backup(3)
+        found = self.find()
+        self.assertEqual(found.snapshot.made_at, at(2))
+        self.assertEqual(len(found.skipped), 1)
+        self.assertIn("2026-03-03 12:00 UTC", found.skipped[0])
+        self.assertIn("damaged", found.skipped[0])
+
+    def test_a_day_that_cannot_be_read_is_passed_over_and_said(self):
+        backup.back_up(at(2))
+        backup.back_up(at(3))
+        config = self.storage / "2026-03-03" / "config"
+        config.chmod(0o600)
+        config.write_bytes(b"not restic's")
+        found = self.find()
+        self.assertEqual(found.snapshot.made_at, at(2))
+        self.assertIn("2026-03-03", found.skipped[0])
+
+    def test_no_backup_is_said_plainly(self):
+        self.storage.mkdir()
+        with self.assertRaisesMessage(restore.NoBackup, "no backup"):
+            self.find()
+
+    def test_if_none_can_be_used_it_says_so(self):
+        self.a_damaged_backup(3)
+        with self.assertRaisesMessage(restore.NoBackup, "2026-03-03"):
+            self.find()
+
+    def test_one_made_by_a_newer_version_asks_for_an_update(self):
+        backup.back_up(at(1))
+        self.sql(
+            "INSERT INTO django_migrations (app, name, applied) "
+            "VALUES ('core', '9999_made_up', '2026-03-01')"
+        )
+        self.addCleanup(self.sql, "DELETE FROM django_migrations WHERE name = '9999_made_up'")
+        backup.back_up(at(2))
+        with self.assertRaisesMessage(restore.NeedsUpdate, "sudo bunny update"):
+            self.find()
+
+    def test_what_cannot_be_opened_is_described_as_that(self):
+        broken = self.folder / "broken"
+        broken.write_bytes(b"not a database" * 100)
+        self.assertIn("can't be read", restore.describe(broken).text)
+
+
+class WholeRestoreTests(SimpleTestCase):
+    """`manage.py`'s three commands, as `bunny restore` and `bunny open` run them, each in a
+    process of its own on a database of its own.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which("restic"):
+            if os.environ.get("BUNNY_NEED_TOOLS") == "1":
+                raise AssertionError("BUNNY_NEED_TOOLS=1, but restic isn't on PATH.")
+            raise unittest.SkipTest("restic isn't installed")
+        super().setUpClass()
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix="bunnyarchives-restore-")
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name).resolve()
+        self.data = self.folder / "data"
+        self.data.mkdir(mode=0o700)
+        self.storage = self.folder / "daily"
+        (self.folder / "list").mkdir()
+        self.database = self.data / DATABASE
+
+    def manage(self, *arguments, expect=0, typed=""):
+        # Built here and given straight to the process, so that no failure can show it.
+        done = subprocess.run(
+            [sys.executable, "manage.py", *arguments],
+            cwd=settings.BASE_DIR,
+            env={
+                **{
+                    name: value
+                    for name, value in os.environ.items()
+                    if not name.startswith(("AWS_", "BOTO_", "BUNNY_"))
+                    or name == "BUNNY_KEYS_FILE"
+                },
+                "BUNNY_DATA_DIR": str(self.data),
+                "BUNNY_BACKUPS": str(self.storage),
+                "BUNNY_REMOVALS": f"folder:{self.folder / 'list'}",
+            },
+            input=typed,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        said = done.stdout + done.stderr
+        self.assertEqual(done.returncode, expect, f"{arguments[0]}: {said}")
+        return said
+
+    def python(self, code):
+        head = (
+            "from core.save import *\nfrom core.models import *\n"
+            "from core.grants import *\nfrom people.models import Person\n"
+        )
+        return self.manage("shell", "-v", "0", "-c", head + code)
+
+    def a_damaged_newer_backup(self):
+        folder = self.folder / "damaged"
+        folder.mkdir()
+        (folder / DATABASE).write_bytes(b"not a database" * 100)
+        now = datetime.datetime.now(datetime.UTC)
+        with mock.patch.dict(os.environ, {"RESTIC_PASSWORD": get_key("backup")}):
+            subprocess.run(
+                [
+                    "restic",
+                    "--no-cache",
+                    "--quiet",
+                    "--repo",
+                    str(self.storage / now.date().isoformat()),
+                    "backup",
+                    "--time",
+                    f"{now + datetime.timedelta(seconds=1):%Y-%m-%d %H:%M:%S}",
+                    DATABASE,
+                ],
+                cwd=folder,
+                check=True,
+                stdout=subprocess.DEVNULL,
+                env=os.environ.copy() | {"TZ": "UTC"},
+                timeout=300,
+            )
+
+    def test_an_existing_database_is_never_overwritten(self):
+        self.manage("migrate", "-v", "0")
+        self.python(
+            "from first_run.testing import set_up_site; set_up_site()\n"
+            "save(Create(Person(email='ada@example.org', password='made-up-hash')), by=SYSTEM)\n"
+            "save(Create(Role(name='Made Up', tags=['Committer', 'LetterReader'])), by=SYSTEM)\n"
+        )
+        self.manage("backup")
+        # Since the backup: a tag taken out of the Role, and a password changed.
+        self.python(
+            "role = Role.objects.get(name='Made Up')\n"
+            "save(Update(role, {'tags': ['LetterReader']}, versions(role)), by=SYSTEM)\n"
+            "person = Person.objects.get()\n"
+            "save(Update(person, {'password': 'made-up-later'}, versions(person)), by=SYSTEM)\n"
+        )
+        self.a_damaged_newer_backup()
+        was = self.database.read_bytes()
+
+        refused = self.manage("restore_backup", expect=1)
+        self.assertIn("--replace", refused)
+        self.assertEqual(self.database.read_bytes(), was)
+        self.assertFalse((self.data / "closed").exists())
+
+        # With something to lose, it asks first, and leaves everything as it was if not told.
+        for typed in ("", "no\n"):
+            said = self.manage("restore_backup", "--replace", expect=1, typed=typed)
+            self.assertIn("Nothing was replaced", said)
+        self.assertEqual(self.database.read_bytes(), was)
+        self.assertFalse((self.data / "closed").exists())
+        self.assertFalse((self.data / "before-restore").exists())
+
+        said = self.manage("restore_backup", "--replace", typed="restore\n")
+        self.assertIn("1 account", said)
+        self.assertIn("damaged", said)  # the newer one, passed over
+        # Said before it is asked: which backup, and how old.
+        self.assertLess(said.index("The backup to be restored was made"), said.index('Type "'))
+        self.assertTrue((self.data / "closed").exists())
+        self.assertTrue((self.data / "restore-unfinished").exists())
+        (aside,) = (self.data / "before-restore").iterdir()
+        self.assertEqual((aside / DATABASE).read_bytes(), was)
+        self.assertNotEqual(self.database.read_bytes(), was)
+        self.assertFalse((self.data / "restoring").exists())  # what was fetched is cleared away
+        self.manage("open_site", expect=1)
+
+        self.manage("migrate", "-v", "0")
+        said = self.manage("repeat_removals")
+        self.assertIn("2 removals", said)
+        self.manage("open_site")
+        self.assertFalse((self.data / "closed").exists())
+        found = self.python(
+            "print('tags', Role.objects.get(name='Made Up').tags)\n"
+            "print('password', repr(Person.objects.get().password))\n"
+        )
+        self.assertIn("tags ['LetterReader']", found)
+        self.assertIn("password ''", found)
