@@ -77,9 +77,8 @@ class Command(BaseCommand):
             self.stdout.write(
                 f"The database here now holds {current.text}. It is moved aside, not deleted."
             )
-        # On a new server there is nothing to lose, and nothing to ask.
-        if found.skipped or (current and current.accounts != 0):
-            self._confirm()
+        # Always asked, so that there is a moment to see which backup it is and stop.
+        self._confirm()
         (name,) = backup.BACKED_UP
         closed.begin_restore(made)
         restore.put_in_place(found.folder / name, database, aside)

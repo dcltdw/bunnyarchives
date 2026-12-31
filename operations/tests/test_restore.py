@@ -586,6 +586,24 @@ class FindTests(BackupTestCase):
         self.assertEqual(found.snapshot.made_at, at(2))
         self.assertIn("2026-03-03", found.skipped[0])
 
+    def test_a_practice_server_reads_the_backups_and_writes_nothing(self):
+        backup.back_up(at(2))
+
+        def stored():
+            return sorted(
+                (path, path.stat().st_mtime_ns) for path in self.stored_files(self.storage)
+            )
+
+        before = stored()
+        os.environ["BUNNY_PRACTICE"] = "1"
+        self.assertEqual(self.find().snapshot.made_at, at(2))
+        self.assertEqual(stored(), before)
+        # With nothing but what a server has in its settings, it knows where to look.
+        del os.environ["BUNNY_BACKUPS"]
+        os.environ["BUNNY_BACKUPS_BUCKET"] = "made-up-backups"
+        self.assertIsNone(backup.destination())
+        self.assertTrue(backup.destination(reading=True).endswith("/made-up-backups/daily"))
+
     def test_no_backup_is_said_plainly(self):
         self.storage.mkdir()
         with self.assertRaisesMessage(restore.NoBackup, "no backup"):

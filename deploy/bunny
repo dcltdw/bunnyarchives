@@ -6,6 +6,8 @@
 #   sudo bunny status               say what is running, and when the last good backup was
 #   sudo bunny backup               back up now (the hourly timer does the same)
 #   sudo bunny recover              undo an update that was cut off, or start what is stopped
+#   sudo bunny restore [--replace]  put the newest good backup back (docs/running/restore.md)
+#   sudo bunny open                 let everyone back in, once a restore has been checked
 #
 # The units also run "bunny keys", "bunny retry-keys", "bunny recover --before-start",
 # "bunny may-serve", "bunny tidy" and "bunny send-removals", and an update runs "bunny settle".
@@ -16,6 +18,12 @@
 # there the web server can't start, so nobody can write anything that going back would lose.
 # The site can't start either, except when the running update starts it: whatever starts it,
 # the update is undone first. Every bunny command does the same.
+#
+# A restore that is cut off has no way back. From before it replaces the database until it has
+# repeated what was removed since the backup, a note in the data folder keeps the site and the
+# web server from starting (operations/closed.py writes it), and running the restore again
+# finishes it. After that a second note keeps the site closed to all but root mode, and
+# without backups, until "bunny open".
 # deploy/install.sh sources this file for its functions, and so do the tests, which stand in
 # for the parts that need a real server.
 #
@@ -26,6 +34,7 @@
 #   /opt/bunnyarchives/programs            Caddy and restic, each under its checksum
 #   /var/lib/bunnyarchives                 the data: the only folder the site can write in
 #   /var/lib/bunnyarchives/backup          the copy that was last backed up (operations/backup.py)
+#   /var/lib/bunnyarchives/before-restore  the databases that restores have replaced
 #   /var/lib/bunnyarchives-update          the log of the last update, root's only
 #   /etc/bunnyarchives/site.env            the settings. No secrets.
 set -euo pipefail
@@ -55,6 +64,7 @@ AGAIN_SECONDS=3   # between the two times a version, or the web server, is asked
 ROOM_BYTES=$((1024 * 1024 * 1024))
 RESERVE_BYTES=$((256 * 1024 * 1024))
 REFUSED='' # set when an update turns something down
+RESTORED='' # set once a restore has nothing left to do but start the site
 SICK=''    # set when what was recovered doesn't answer
 
 # ------------------------------------------------------------------- saying
@@ -80,6 +90,10 @@ need_root() {
 # ------------------------------------------------------------------- where things are
 
 database() { echo "$DATA/bunnyarchives.sqlite3"; }
+# Written by the program (operations/closed.py) while a restore is done and checked.
+restore_note() { echo "$DATA/restore-unfinished"; }
+closed_note() { echo "$DATA/closed"; }
+RESTORE_UNFINISHED="A restore isn't finished, so the site is kept stopped. Run: sudo bunny restore"
 release_dir() { echo "$OPT/releases/$1"; }
 release_python() { echo "$1/.venv/bin/python"; }
 current_commit() {
@@ -123,8 +137,10 @@ take_update_lock() {
     install -d -m 700 "$RUN"
     exec 8>>"$RUN/update.lock"
     flock -n 8 || return 1
-    rm -f -- "$RUN/may-start" # left by an update that was killed
+    rm -f -- "$RUN/may-start" "$RUN/restoring" # left by an update or a restore that was killed
 }
+# What holds the lock, to say which. Only ask when something does.
+busy_with() { if [[ -e $RUN/restoring ]]; then echo "A restore"; else echo "An update"; fi; }
 # Whether an update is running, asked without getting in its way.
 update_running() {
     (
@@ -685,6 +701,8 @@ recover_if_cut_off() {
 # only if this succeeds.
 recover_before_start() {
     local end=$((SECONDS + START_SECONDS)) was_up=''
+    # Nothing to undo: only the restore itself, run again, can finish it.
+    [[ ! -e $(restore_note) ]] || die "$RESTORE_UNFINISHED"
     [[ -e $(marker) ]] || return 0
     until take_update_lock; do
         # An update is running. It says when it is starting the site itself.
@@ -850,12 +868,13 @@ cmd_update() {
     [[ $new =~ ^[0-9a-f]{40}$ ]] ||
         die "Give the full commit id, 40 letters and digits, as in: sudo bunny update 0123..."
     recover_if_cut_off
-    [[ -z $BUSY ]] || die "An update is already running. Nothing was done."
+    [[ -z $BUSY ]] || die "$(busy_with) is already running. Nothing was done."
     check_settings
-    take_update_lock || die "An update is already running. Nothing was done."
+    take_update_lock || die "$(busy_with) is already running. Nothing was done."
     take_data_lock -x "$LOCK_SECONDS" ||
         die "Another bunny command is already running. Try again when it has finished."
     [[ ! -e $(marker) ]] || die "An update was just cut off. Run: sudo bunny recover"
+    [[ ! -e $(restore_note) ]] || die "$RESTORE_UNFINISHED"
     OLD=$(current_commit) || die "No version is installed here. Run deploy/install.sh first."
     if [[ $new == "$OLD" ]]; then
         finish_version "$OLD"
@@ -889,6 +908,8 @@ cmd_update() {
     prune_releases "$OLD" "$new" "$(previous_commit)"
     prepare_release "$new" >>"$STATE/last-update.log" 2>&1
     release=$(release_dir "$new")
+    [[ ! -e $(closed_note) || -f $release/operations/closed.py ]] ||
+        refuse "$new was not installed: the site is closed after a restore, and that version is too old to keep it closed."
     fetch_programs "$release/deploy/versions.env" >>"$STATE/last-update.log" 2>&1
     STEP="checking the new version"
     check_release "$new" >>"$STATE/last-update.log" 2>&1
@@ -950,14 +971,114 @@ keep_only_what_is_needed() { # the old commit, the new one, the copy just made
     prune_copies "$3" || say "Old copies couldn't be removed."
 }
 
+# ------------------------------------------------------------------- restoring
+
+# However a restore ends. Before the database is replaced, the site is as it was and is
+# started again. After that, the restore's note keeps it stopped.
+restore_ended() {
+    local status=$?
+    trap '' HUP INT TERM PIPE
+    set +e
+    rm -f -- "$RUN/restoring"
+    [[ -z $RESTORED ]] || return
+    if [[ -e $(restore_note) ]]; then
+        say "The restore isn't finished, and the site is kept stopped. Run: sudo bunny restore"
+    else
+        say "Nothing was replaced. Starting the site again."
+        { start_site && wait_for_site; } || say "The site doesn't answer. Run: sudo bunny status"
+        open_web_server '' || say "$NO_WEB_SERVER"
+    fi
+    exit $((status ? status : 1))
+}
+
+# Puts the newest good backup where the database is, repeats what was removed since it was
+# made, and starts the site closed to all but root mode (operations/restore.py). Safe to run
+# again, wherever it was cut off.
+cmd_restore() {
+    local replace='' release status=0
+    case ${1:-} in
+    '') ;;
+    --replace) replace=--replace ;;
+    *) die "Use: sudo bunny restore, or sudo bunny restore --replace" ;;
+    esac
+    recover_if_cut_off
+    [[ -z $BUSY ]] || die "$(busy_with) is already running. Nothing was done."
+    check_settings
+    take_update_lock || die "$(busy_with) is already running. Nothing was done."
+    : >"$RUN/restoring"
+    take_data_lock -x "$LOCK_SECONDS" ||
+        die "Another bunny command is already running. Try again when it has finished."
+    [[ ! -e $(marker) ]] || die "An update was just cut off. Run: sudo bunny recover"
+    # The notes of the restore are looked for in $DATA, and the program writes them there.
+    [[ $(setting BUNNY_DATA_DIR) == "$DATA" ]] ||
+        die "BUNNY_DATA_DIR in $SITE_ENV must be $DATA. Nothing was done."
+    # The program asks this too. Asked here first, so that a mistake doesn't stop the site.
+    if [[ -s $(database) && -z $replace && ! -e $(restore_note) ]]; then
+        die "There is a database here already, so nothing was done. To replace it with a backup: sudo bunny restore --replace. It is moved aside, not deleted. A new server has one too, an empty one."
+    fi
+    release=$(release_dir "$(current_commit)")
+    refuse_during_upgrade
+    install -d -m 700 "$STATE"
+    systemctl start bunnyarchives-keys.service || die "The keys couldn't be fetched, so nothing was done."
+
+    RESTORED=''
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap '' PIPE
+    trap restore_ended EXIT
+    say "Stopping the site."
+    stop_site
+    # What a restore that was cut off left running, or a backup still sending what is here.
+    end_bunny_processes || die "A program of the site's is still running."
+    manage_in "$release" restore_backup $replace
+
+    say "Changing the database to suit this version."
+    manage_in "$release" migrate --no-input >"$STATE/restore.log" 2>&1 ||
+        die "The database couldn't be changed: see sudo tail $STATE/restore.log"
+    say "Repeating what was removed since the backup."
+    manage_in "$release" repeat_removals || status=$?
+    # 3: some couldn't be repeated. The site stays closed until they have been.
+    ((status == 0 || status == 3)) || die "What was removed hasn't all been repeated: see above."
+    [[ ! -e $(restore_note) && -e $(closed_note) ]] ||
+        die "The restore didn't end as it should. Tell whoever writes the program."
+
+    # From here the site may be served: it is closed, and nothing removed is back.
+    RESTORED=1
+    say "Starting the site, closed to all but root mode."
+    { start_site && wait_for_site; } ||
+        die "The database is restored, but the site doesn't answer. See: sudo journalctl -u bunnyarchives -n 50"
+    open_web_server '' || die "$NO_WEB_SERVER"
+    say "Restored. The site is running, closed to everyone but root."
+    say "Check it as docs/running/restore.md says, then let everyone back in with: sudo bunny open"
+    if ((status == 3)); then
+        say "Some removals could not be repeated: see above. Until each is dealt with, the site can't be opened."
+        exit 3
+    fi
+}
+
+cmd_open() {
+    recover_if_cut_off
+    check_settings
+    take_data_lock -s 0 || die "$(busy_with) is running, so nothing was done."
+    [[ ! -e $(marker) ]] || die "An update was cut off. Run: sudo bunny recover"
+    [[ ! -e $(restore_note) ]] || die "$RESTORE_UNFINISHED"
+    local release
+    release=$(release_dir "$(current_commit)")
+    cd "$release"
+    # In place of this shell, which keeps the lock for as long as the command runs.
+    be_bunny "$(release_python "$release")" manage.py open_site
+}
+
 # ------------------------------------------------------------------- the other commands
 
 cmd_manage() {
     recover_if_cut_off
     check_settings
     take_data_lock -s 0 ||
-        die "An update is running, so nothing was run: what it wrote would be lost if the update went back. Try again when it has finished."
+        die "$(busy_with) is running, so nothing was run: what it wrote would be lost if the database were put back. Try again when it has finished."
     [[ ! -e $(marker) ]] || die "An update was cut off. Run: sudo bunny recover"
+    [[ ! -e $(restore_note) ]] || die "$RESTORE_UNFINISHED"
     local release
     release=$(release_dir "$(current_commit)")
     cd "$release"
@@ -971,8 +1092,12 @@ cmd_tidy() {
         say "The clock isn't synchronised, so nothing was tidied: a wrong clock can delete too much."
         return 0
     fi
-    take_data_lock -s "$TIDY_SECONDS" || die "An update is running, so nothing was tidied."
+    take_data_lock -s "$TIDY_SECONDS" || die "$(busy_with) is running, so nothing was tidied."
     [[ ! -e $(marker) ]] || die "An update was cut off. Run: sudo bunny recover"
+    if [[ -e $(restore_note) ]]; then
+        say "A restore isn't finished, so nothing was tidied."
+        return 0
+    fi
     local release
     release=$(release_dir "$(current_commit)")
     manage_in "$release" tidy
@@ -982,11 +1107,17 @@ cmd_backup() {
     recover_if_cut_off
     check_settings
     if ! take_data_lock -s 0; then
-        say "An update is running. The backup is made when it has finished."
+        say "$(busy_with) is running. The backup is made when it has finished."
         take_data_lock -s "$BACKUP_WAIT_SECONDS" ||
-            die "The update is still running, so no backup was made."
+            die "$(busy_with) is still running, so no backup was made."
     fi
     [[ ! -e $(marker) ]] || die "An update was cut off. Run: sudo bunny recover"
+    # A database half restored must never become the newest backup. A restored one that
+    # hasn't been opened isn't backed up either: the program sees to that (operations/backup.py).
+    if [[ -e $(restore_note) ]]; then
+        say "A restore isn't finished, so no backup is made."
+        return 0
+    fi
     local release
     release=$(release_dir "$(current_commit)")
     cd "$release"
@@ -1001,7 +1132,7 @@ cmd_backup() {
 cmd_send_removals() {
     check_settings
     take_data_lock -s 0 || return 0 # an update has the database: the next minute will do
-    [[ ! -e $(marker) ]] || return 0
+    [[ ! -e $(marker) && ! -e $(restore_note) ]] || return 0
     local release
     release=$(release_dir "$(current_commit)")
     cd "$release"
@@ -1014,7 +1145,7 @@ cmd_status() {
     recover_if_cut_off
     check_settings
     ! update_running || updating=1
-    [[ -z $updating ]] || say "An update is running now."
+    [[ -z $updating ]] || say "$(busy_with) is running now."
     commit=$(current_commit)
     site=$(systemctl is-active bunnyarchives.service || true)
     web=$(systemctl is-active caddy.service || true)
@@ -1028,8 +1159,15 @@ cmd_status() {
     else
         say "Last good backup: couldn't be found out. $backed_up"
     fi
+    if [[ -e $(closed_note) ]]; then
+        say "The site is closed to all but root mode, for a restore. No backups are made until it is opened: sudo bunny open"
+    fi
     # An update stops things and changes them, so nothing is made of that while one runs.
     if [[ -z $updating ]]; then
+        if [[ -e $(restore_note) ]]; then
+            say "$RESTORE_UNFINISHED"
+            return 1
+        fi
         settled "$commit" ||
             say "Some of what this version needs isn't installed. Run: sudo bunny update $commit"
         if [[ $site != active || $web != active ]]; then
@@ -1043,8 +1181,9 @@ cmd_status() {
 # Starts the site and the web server if they are stopped: a command that was killed after it
 # had finished with the note may have left them so. Safe to repeat.
 open_again() {
-    take_update_lock || die "An update is running now."
+    take_update_lock || die "$(busy_with) is running now."
     [[ ! -e $(marker) ]] || die "An update was just cut off. Run: sudo bunny recover"
+    [[ ! -e $(restore_note) ]] || die "$RESTORE_UNFINISHED"
     trap '' HUP INT TERM PIPE
     say "No update was cut off. Making sure the site is running."
     { start_site && wait_for_site; } ||
@@ -1066,7 +1205,7 @@ cmd_recover() {
         return
     fi
     recover_if_cut_off
-    [[ -z $BUSY ]] || die "An update is running now."
+    [[ -z $BUSY ]] || die "$(busy_with) is running now."
     [[ -z $SICK ]]
 }
 
@@ -1074,6 +1213,7 @@ cmd_recover() {
 cmd_may_serve() {
     [[ ! -e $(marker) ]] ||
         die "An update is not finished, so the web server was not started. Run: sudo bunny recover"
+    [[ ! -e $(restore_note) ]] || die "$RESTORE_UNFINISHED"
 }
 
 # The key file, put in memory at each start: fetched from AWS by deploy/fetch_keys.py, as the
@@ -1114,7 +1254,7 @@ main() {
     umask 022 # versions are read by bunny, whatever the shell that ran this had
     cd /
     case ${1:-} in
-    update | manage | status | recover | backup | may-serve | tidy | send-removals | keys | retry-keys | settle)
+    update | manage | status | recover | backup | restore | open | may-serve | tidy | send-removals | keys | retry-keys | settle)
         need_root "$@"
         ;;
     esac
@@ -1130,11 +1270,13 @@ main() {
     tidy) cmd_tidy ;;
     send-removals) cmd_send_removals ;;
     backup) cmd_backup ;;
+    restore) cmd_restore "${2:-}" ;;
+    open) cmd_open ;;
     keys) cmd_keys ;;
     retry-keys) cmd_retry_keys ;;
     settle) settle ;;
     *)
-        echo "Usage: sudo bunny update <commit> | manage <command>... | status | recover | backup" >&2
+        echo "Usage: sudo bunny update <commit> | manage <command>... | status | recover | backup | restore [--replace] | open" >&2
         exit 2
         ;;
     esac
