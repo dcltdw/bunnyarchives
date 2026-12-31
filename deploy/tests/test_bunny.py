@@ -1329,6 +1329,51 @@ class BackupTests(BunnyTestCase):
                 self.assertNotIn("WARNING", done.output)
                 self.assertFalse(self.storage.exists())
 
+    def in_storage(self):
+        return {
+            path: path.read_bytes() if path.is_file() else None
+            for path in self.storage.rglob("*")
+        }
+
+    def another_servers_backup(self):
+        done = self.bunny("main backup")
+        self.assertEqual(done.returncode, 0, done.output)
+        shutil.rmtree(self.data / "backup")  # as on a server built again: nothing of its own
+        return self.in_storage()
+
+    def test_nothing_is_written_over_another_servers_backups(self):
+        stored = self.another_servers_backup()
+        done = self.bunny("main backup")
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn("nothing was written", done.output)
+        self.assertIn("sudo bunny backup --confirm", done.output)
+        # Nor does the one before an update, which goes on.
+        done = self.bunny('main update "$NEW"')
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertIn("WARNING: THE BACKUP BEFORE THIS UPDATE FAILED", done.output)
+        self.assertIn("nothing was written", done.output)
+        self.assertEqual(self.in_storage(), stored)
+
+    def test_confirming_takes_the_typed_words(self):
+        stored = self.another_servers_backup()
+        for typed in ("</dev/null", "<<<yes"):
+            done = self.bunny(f"main backup --confirm {typed}")
+            self.assertNotEqual(done.returncode, 0, done.output)
+            self.assertIn("Nothing was confirmed", done.output)
+            self.assertEqual(self.in_storage(), stored)
+        done = self.bunny("main backup --confirm <<<'back up here'")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertIn("Backed up", done.output)
+        self.assertEqual(len(self.stored_backups()), 2)
+        done = self.bunny("main backup </dev/null")
+        self.assertEqual(done.returncode, 0, done.output)
+
+    def test_backup_takes_nothing_but_confirm(self):
+        done = self.bunny("main backup --yes")
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn("sudo bunny backup --confirm", done.output)
+        self.assertEqual(self.stored_backups(), [])
+
     def test_status_says_when_the_last_good_backup_was(self):
         done = self.bunny("main status")
         self.assertEqual(done.returncode, 0, done.output)
@@ -1409,6 +1454,20 @@ class RestoreTests(BunnyTestCase):
     def tags(self):
         answer = manage(self.data, "shell", "-v", "0", "--no-imports", "-c", LOOK_AT_THE_ROLE)
         return answer.split()[-1]
+
+    def test_after_a_restore_a_rebuilt_server_backs_up_with_nothing_to_confirm(self):
+        self.a_backup_and_then_a_removal()
+        shutil.rmtree(self.data / "backup")  # as on a server built again
+        done = self.bunny("main backup")
+        self.assertIn("nothing was written", done.output)
+        self.assertEqual(len(self.stored_backups()), 1)
+        self.assert_restored(self.restore())
+        done = self.bunny("main open")
+        self.assertEqual(done.returncode, 0, done.output)
+        done = self.bunny("main backup </dev/null")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertIn("Backed up", done.output)
+        self.assertEqual(len(self.stored_backups()), 2)
 
     def on_the_list(self, what, record_kind, record_id, names=""):
         """A removal added to the list by hand. Returns its id."""
@@ -1733,6 +1792,10 @@ class BackupUnitTests(SimpleTestCase):
             self.assertIn(line, timer)
         service = self.unit("bunnyarchives-backup.service")
         self.assertIn("ExecStart=/usr/local/sbin/bunny backup", service)
+        # Only a person confirms that other backups may be backed up over.
+        for path in [*(settings.BASE_DIR / "deploy" / "systemd").iterdir(),
+                     settings.BASE_DIR / "deploy" / "install.sh"]:
+            self.assertNotIn("--confirm", path.read_text(), path.name)
         self.assertTrue([line for line in service if line.startswith("TimeoutStartSec=")])
         # A backup must never start the site, or keep it from stopping. Nor the keys: had it
         # fetched them after they couldn't be had, "bunny retry-keys" would find nothing wrong

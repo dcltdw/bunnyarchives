@@ -1,6 +1,8 @@
 """Back the database up now, or say when the last good backup was. See operations.backup.
 
-On the server, "sudo bunny backup" runs it, and so does the hourly timer.
+On the server, "sudo bunny backup" runs it, and so does the hourly timer. Only a person runs it
+with --confirm, to back up to storage that holds backups this server neither made nor restored
+from: it asks for typed words first.
 """
 
 import fcntl
@@ -15,6 +17,7 @@ from operations.copy import CopyFailed
 
 NOT_SET_UP = "Backups aren't set up here (BUNNY_BACKUPS isn't set)."
 PRACTICE = "This is a practice server, so it makes no backups."
+CONFIRM = "back up here"
 
 
 def _last():
@@ -33,8 +36,14 @@ class Command(BaseCommand):
     requires_system_checks = []
 
     def add_arguments(self, parser):
-        parser.add_argument(
+        only = parser.add_mutually_exclusive_group()
+        only.add_argument(
             "--last", action="store_true", help="only say when the last good backup was"
+        )
+        only.add_argument(
+            "--confirm",
+            action="store_true",
+            help="back up to storage that holds backups this server neither made nor restored from",
         )
         parser.add_argument(
             "--within", type=int, default=backup.TAKES_AT_MOST, metavar="SECONDS",
@@ -44,7 +53,7 @@ class Command(BaseCommand):
             "--lock-fd", type=int, help="bunny's: a lock to let go of once the database is copied"
         )
 
-    def handle(self, *args, last, within, lock_fd, **options):
+    def handle(self, *args, last, confirm, within, lock_fd, **options):
         try:
             if backup.practice_server():
                 self.stdout.write(PRACTICE)
@@ -53,15 +62,46 @@ class Command(BaseCommand):
             elif last:
                 self.stdout.write(_last())
             else:
+                if confirm:
+                    self._confirm()
                 self._back_up(within, lock_fd)
         except (backup.NotSetUp, backup.Closed) as why:
             self.stdout.write(str(why))
         except backup.AlreadyRunning:
             self.stdout.write("A backup is already running, so this one was left to it.")
+        except backup.NotOurs as why:
+            raise CommandError(str(why)) from None
         except (
             backup.BackupFailed, CopyFailed, MissingKey, BadKey, DatabaseError, OSError,
         ) as failed:
             raise CommandError(str(failed)) from None
+
+    def _confirm(self):
+        newest = backup.others_backups()
+        if newest is None:
+            self.stdout.write("There is nothing to confirm.")
+            return
+        self.stdout.write(
+            "The backups storage holds backups that this server neither made nor restored from: "
+            f"the newest was made {backup.when_made(newest)}."
+        )
+        self.stdout.write(
+            "If you confirm, what is on this server now is backed up there, at once and then "
+            "every hour. The older backups stay until their 30 days are up, but a restore takes "
+            "the newest backup, which will be this server's."
+        )
+        self.stdout.write(
+            "Confirm only if this server's data is what should be kept. If the site should be "
+            "as it was in those backups, stop, and read docs/running/restore.md. If another "
+            "server still backs up there, stop it first."
+        )
+        try:
+            typed = input(f'Type "{CONFIRM}" to confirm, or anything else to stop: ')
+        except EOFError:
+            typed = ""
+        if typed.strip() != CONFIRM:
+            raise CommandError("Nothing was confirmed, and nothing was written to the storage.")
+        backup.claim()
 
     def _back_up(self, within, lock_fd):
         def let_go():

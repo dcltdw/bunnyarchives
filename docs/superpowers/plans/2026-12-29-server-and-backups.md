@@ -98,7 +98,8 @@ Likely problems that the design doesn't spell out. Each has a test in the task n
 
 ## Decisions made while planning
 
-dcltdw settled the first five on 2026-12-29. The rest are for dcltdw to check while reviewing.
+dcltdw settled the first five on 2026-12-29. The rest are for dcltdw to check while reviewing,
+except where they say that dcltdw decided them.
 
 | # | Decision | Why |
 |---|---|---|
@@ -113,6 +114,7 @@ dcltdw settled the first five on 2026-12-29. The rest are for dcltdw to check wh
 | 9 | Nobody signs in to the server over SSH. AWS's Session Manager is used, and only ports 80 and 443 are open | One less thing to protect, and no extra passwords |
 | 10 | The server's processor can't borrow extra time at a cost (`CpuCredits: standard`) | The bill can't surprise anyone. A long busy spell would be slower instead |
 | 11 | Security updates install by themselves. Restarting the server for one is done by hand | A restart must never land during an event |
+| 12 | A server writes nothing to storage that holds backups it neither made nor restored from until a person confirms (`sudo bunny backup --confirm`). A file in the data folder, in no backup or settings file, names the storage that is its own (dcltdw's decision, 2026-12-31, #110) | A rebuilt server starts with an empty database, and its backups would be newer than the real ones |
 
 ## Files
 

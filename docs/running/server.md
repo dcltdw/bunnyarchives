@@ -132,6 +132,31 @@ owner, not AWS support. AWS then removes them by itself. That is what keeps them
 thief or a mistake. It also means that whatever has been stored stays, and is paid for, for 30
 days, including what you have since removed from the site.
 
+**A server never backs up over, or next to, backups it neither made nor restored from** until one
+of you says so. This protects the real backups when a server has been built again: its database is
+empty, or set up as new, and backups of it would be newer than the real ones, which a restore
+would then pass over. Such a server writes nothing to the storage, and `sudo bunny backup` says:
+
+```text
+CommandError: No backup was made, and nothing was written to the backups storage. It already holds backups that this server neither made nor restored from: the newest was made <date> <time> UTC, 3 days ago. ...
+```
+
+It then names the two ways on. **Nearly always, you want the first:**
+
+- **Put the stored backups back onto this server**: [Restoring the site](restore.md). After
+  `sudo bunny open`, backups carry on by themselves.
+- **Only if what is on this server is what should be kept**, such as a new site that is to use
+  storage an older one used: ask the other volunteer first, then run
+
+  ```sh
+  sudo bunny backup --confirm
+  ```
+
+  It says when the newest stored backup was made and what confirming does, and asks you to type
+  `back up here`. It then backs up, and every hour from then on. The older backups stay for their
+  30 days, but a restore takes the newest, which is now this server's. Anything else you type
+  changes nothing.
+
 A practice server makes no backups.
 
 ### See when the last good backup was
@@ -178,6 +203,7 @@ is copied. Instead, it may say:
 | *The site isn't set up yet, so there is nothing to back up.* | Nothing is wrong, and nothing was stored. [Finish setting the site up](#9-run-the-setup-wizard). |
 | *The site is closed while a restore is checked, so no backup is made.* | A [restore](restore.md) hasn't been opened yet. Backups begin again after `sudo bunny open`. |
 | *Backups aren't set up here* | This shouldn't happen on the site's server: tell whoever writes the program. |
+| *nothing was written to the backups storage. It already holds backups that this server neither made nor restored from* | As [above](#backups). Nothing was stored. |
 | *CommandError:* and then why | This backup was not made, or doesn't count. The earlier ones are still there. |
 
 ### If backups are failing
@@ -196,6 +222,7 @@ the version in use, then `sudo bunny update <ID>` with that ID: it switches the 
 | The log says | What to do |
 |---|---|
 | *The site isn't set up yet* | Nothing is wrong on a new site: [finish setting it up](#9-run-the-setup-wizard). On a site that was in use, tell whoever writes the program at once. |
+| *holds backups that this server neither made nor restored from* | [Restore them](restore.md), or confirm, as [above](#backups). Nothing is backed up until you do. On a site that was in use and hasn't been rebuilt or moved, tell whoever writes the program at once. |
 | *unmet condition check*, in a line that ends `keys.json` | The keys aren't on the server, so the site is stopped too. Run `sudo bunny status`, then `sudo bunny recover`. |
 | *Gave up waiting for restic*, or restic failed because it couldn't reach the storage | AWS or the network may be in trouble. Try `sudo bunny backup` later. |
 | *The newest backup of ... couldn't be fetched and opened* | Today's backups are being stored, but don't count until this works. Tell whoever writes the program the same day. |
@@ -263,6 +290,11 @@ stopped saying. `sudo bunny status` on the server says when it was, and
 
 **Until the site has been set up, this one is on**, as nothing is backed up before then: nothing is
 wrong. [Finish setting it up](#9-run-the-setup-wizard).
+
+**After building a server again, don't wait for an email about it.** The alert has most likely been
+on since the old server stopped, and it sends nothing more while it stays on. It goes off, with a
+second email, at the new server's first good backup. Until then, `sudo bunny status` says *Last good
+backup: none yet*, and `sudo bunny backup` says why none is made.
 
 ### The certificate is running out
 
@@ -992,7 +1024,9 @@ sudo bunny status
 ```
 
 The first should say *Backed up.*, and the second should end with the time of the *Last good
-backup* (see [Backups](#backups)).
+backup* (see [Backups](#backups)). This first one looks through the storage before it writes, so
+it can take a few minutes. If it says the storage *already holds backups*, see
+[Backups](#backups).
 
 ### 10. Turn on the alerts
 

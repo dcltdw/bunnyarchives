@@ -5,6 +5,7 @@
 #   sudo bunny manage <command>...  run one of the site's own commands (manage.py)
 #   sudo bunny status               say what is running, and when the last good backup was
 #   sudo bunny backup               back up now (the hourly timer does the same)
+#   sudo bunny backup --confirm     back up over backups this server neither made nor restored from
 #   sudo bunny recover              undo an update that was cut off, or start what is stopped
 #   sudo bunny restore [--replace]  put the newest good backup back (docs/running/restore.md)
 #   sudo bunny open                 let everyone back in, once a restore has been checked
@@ -1155,6 +1156,13 @@ cmd_tidy() {
 }
 
 cmd_backup() {
+    # Only a person gives --confirm: it asks for typed words (operations/backup.py).
+    local confirm=''
+    case ${1:-} in
+    '') ;;
+    --confirm) confirm=--confirm ;;
+    *) die "Use: sudo bunny backup, or sudo bunny backup --confirm" ;;
+    esac
     recover_if_cut_off
     check_settings
     if ! take_data_lock -s 0; then
@@ -1173,7 +1181,7 @@ cmd_backup() {
     release=$(release_dir "$(current_commit)")
     cd "$release"
     # In place of this shell, with the lock, which it lets go of once the database is copied.
-    be_bunny "$(release_python "$release")" manage.py backup --lock-fd 9
+    be_bunny "$(release_python "$release")" manage.py backup --lock-fd 9 $confirm
 }
 
 # Sends what still waits of the removal list (operations/removals.py). A timer runs it each
@@ -1320,14 +1328,14 @@ main() {
     may-serve) cmd_may_serve ;;
     tidy) cmd_tidy ;;
     send-removals) cmd_send_removals ;;
-    backup) cmd_backup ;;
+    backup) cmd_backup "${2:-}" ;;
     restore) cmd_restore "${2:-}" ;;
     open) cmd_open ;;
     keys) cmd_keys ;;
     retry-keys) cmd_retry_keys ;;
     settle) settle ;;
     *)
-        echo "Usage: sudo bunny update <commit> | manage <command>... | status | recover | backup | restore [--replace] | open" >&2
+        echo "Usage: sudo bunny update <commit> | manage <command>... | status | recover | backup [--confirm] | restore [--replace] | open" >&2
         exit 2
         ;;
     esac

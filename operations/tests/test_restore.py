@@ -1505,6 +1505,28 @@ class WholeRestoreTests(SimpleTestCase):
         self.python("from first_run.testing import set_up_site; set_up_site()")
         self.manage("backup")
 
+    def a_rebuilt_server_set_up_as_new(self):
+        shutil.rmtree(self.data)
+        self.data.mkdir(mode=0o700)
+        self.manage("migrate", "-v", "0")
+        self.python("from first_run.testing import set_up_site; set_up_site()")
+        self.assertIn("nothing was written", self.manage("backup", expect=1))
+
+    def test_after_a_restore_a_rebuilt_server_backs_up_with_nothing_to_confirm(self):
+        self.a_site_with_a_backup()
+        self.a_rebuilt_server_set_up_as_new()
+        self.manage("restore_backup", "--replace", typed="restore\n")
+        self.manage("repeat_removals")
+        self.assertIn("closed", self.manage("backup"))
+        self.manage("open_site")
+        self.assertIn("Backed up.", self.manage("backup"))
+
+    def test_a_restore_that_was_stopped_gives_no_leave_to_back_up(self):
+        self.a_site_with_a_backup()
+        self.a_rebuilt_server_set_up_as_new()
+        self.manage("restore_backup", "--replace", typed="no\n", expect=1)
+        self.assertIn("nothing was written", self.manage("backup", expect=1))
+
     def test_a_dropped_connection_at_the_question_leaves_the_site_open(self):
         self.a_site_with_a_backup()
         for signum in (signal.SIGHUP, signal.SIGTERM):

@@ -130,6 +130,9 @@ class Command(BaseCommand):
             ) from None
         report(self, found)
         if closed.restore_unfinished():
+            # This server has restored from the backups, so it backs up there once opened.
+            # Before the restore's note goes: cut off here, the restore is run again.
+            backup.claim()
             made = closed.end_restore()
             when = "when that backup was made,"
             if made:

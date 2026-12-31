@@ -20,6 +20,12 @@ database, and a backup of that would be the newest one, ahead of what has to be 
 Nothing is backed up either while the site is closed for a restore (operations.closed), so that
 a database that is half restored, or not yet checked, can't become the newest backup.
 
+Nothing is written either to storage that holds backups this server neither made nor restored
+from (NotOurs), until a person confirms with "sudo bunny backup --confirm". A server built
+again and set up as new would otherwise put its backups ahead of the real ones. A file in the
+data folder names the storage that is this server's (claim). It is in no backup and no settings
+file, so a server built again doesn't have it.
+
 A backup counts as good, and its time is kept (last_good), only once restic has succeeded and
 lists it. The first of a day also fetches the newest of the day before, and opens it: until that
 has worked, no backup of the day counts as good, though each is still stored.
@@ -61,6 +67,7 @@ SETS_A_DAY = 3
 _SWITCH = {"": False, "0": False, "off": False, "1": True, "on": True}
 _BUCKET = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
 _NO_SET = 10  # how restic exits when there is nothing at the place it is given
+_OURS = "backs-up-to"  # in this server's own folder, the storage that is its own: see claim
 
 
 class BackupFailed(Exception):
@@ -81,6 +88,24 @@ class NotSetUp(Exception):
 
 class Closed(Exception):
     """The site is closed while a restore is checked, so no backup is made."""
+
+
+class NotOurs(Exception):
+    """The storage holds backups that this server neither made nor restored from, so nothing
+    was written. Its text says what to do.
+    """
+
+    def __init__(self, newest: datetime):
+        super().__init__(
+            "No backup was made, and nothing was written to the backups storage. It already "
+            "holds backups that this server neither made nor restored from: the newest was made "
+            f"{when_made(newest)}. A backup of this server would be newer, and a restore would "
+            "take it instead of them. No backups are made until you do one of these:\n"
+            "  - To put the stored backups back onto this server, read docs/running/restore.md, "
+            "then run: sudo bunny restore --replace\n"
+            "  - If what is on this server now is what should be backed up there, run: "
+            "sudo bunny backup --confirm"
+        )
 
 
 @dataclass(frozen=True)
@@ -125,25 +150,15 @@ def back_up(now: datetime, *, copied=None, within=TAKES_AT_MOST) -> None:
 
     `copied` is called once the database has been copied, after which it isn't touched. All of
     restic's work is given up on after `within` seconds. Where there are no backups it does
-    nothing. Raises BackupFailed, CopyFailed, Refused, Closed, NotSetUp or AlreadyRunning.
+    nothing. Raises BackupFailed, CopyFailed, Refused, Closed, NotSetUp, NotOurs or
+    AlreadyRunning.
     """
     if now.utcoffset() is None:
         raise ValueError("The time of a backup needs a time zone.")
     now = now.astimezone(UTC).replace(microsecond=0)
-    if practice_server():
-        raise Refused("This is a practice server, so it makes no backups.")
-    stored = destination()
+    stored = _where_to_write()
     if stored is None:
         return
-    if closed.is_closed():
-        raise Closed(
-            "The site is closed while a restore is checked, so no backup is made. They begin "
-            "again after: sudo bunny open"
-        )
-    # The test the site itself goes by. Setup, once finished, stays finished, so what is copied
-    # below is of a set-up site too.
-    if not policies.setup_is_finished():
-        raise NotSetUp("The site isn't set up yet, so there is nothing to back up.")
     give_up = time.monotonic() + within
     folder = _own_folder()
     lock = os.open(folder / "lock", os.O_RDWR | os.O_CREAT, 0o600)
@@ -158,12 +173,46 @@ def back_up(now: datetime, *, copied=None, within=TAKES_AT_MOST) -> None:
         connection.close()
         if copied:
             copied()
+        # Before anything is written there.
+        newest = _newest_of_others(stored, give_up)
+        if newest:
+            raise NotOurs(newest)
+        # Noted before the first write: a backup that is stored and then fails must not leave
+        # this server taking it for another's.
+        _note_as_ours(stored)
         repository = _set_to_write(stored, now.date(), give_up)
         _send(repository, folder / "files", files, now, give_up)
         _check_the_day_before(stored, now.date(), folder, give_up)
         _write(folder / "last-good", now.isoformat())
     finally:
         os.close(lock)
+
+
+def others_backups() -> datetime | None:
+    """When the newest backup in the storage was made, if this server neither made nor restored
+    from what is there, and so writes nothing until a person confirms. None if it may write.
+
+    Raises what back_up does where no backup can be made at all.
+    """
+    stored = _where_to_write()
+    if stored is None:
+        return None
+    return _newest_of_others(stored, time.monotonic() + TAKES_AT_MOST)
+
+
+def claim() -> None:
+    """Note that the backups in storage are this server's to add to: it has restored from them,
+    or a person has said so.
+    """
+    stored = None if practice_server() else destination()
+    if stored is not None:
+        _note_as_ours(stored)
+
+
+def when_made(when: datetime) -> str:
+    """Such as "2026-03-01 10:00 UTC, 3 days ago"."""
+    said = f"{when:%Y-%m-%d %H:%M} UTC"
+    return said if when > datetime.now(UTC) else f"{said}, {how_long_ago(when)}"
 
 
 def how_long_ago(when: datetime) -> str:
@@ -255,6 +304,48 @@ def _check_the_day_before(stored, day, folder, give_up):
 
 
 # ------------------------------------------------------------------ this server's side
+
+
+def _where_to_write() -> str | None:
+    """Where a backup would go now, or None if there are no backups here. Raises Refused,
+    Closed or NotSetUp where none may be made.
+    """
+    if practice_server():
+        raise Refused("This is a practice server, so it makes no backups.")
+    stored = destination()
+    if stored is None:
+        return None
+    if closed.is_closed():
+        raise Closed(
+            "The site is closed while a restore is checked, so no backup is made. They begin "
+            "again after: sudo bunny open"
+        )
+    # The test the site itself goes by. Setup, once finished, stays finished, so what is copied
+    # for a backup is of a set-up site too.
+    if not policies.setup_is_finished():
+        raise NotSetUp("The site isn't set up yet, so there is nothing to back up.")
+    return stored
+
+
+def _newest_of_others(stored, give_up) -> datetime | None:
+    """As others_backups, of the storage `stored`. Storage that can't be read raises
+    BackupFailed: it is never taken for empty.
+    """
+    try:
+        if (Path(settings.DATA_DIR) / "backup" / _OURS).read_bytes() == stored.encode():
+            return None
+    except FileNotFoundError:
+        # A server that was backing up before this was noted. One built again has neither.
+        if last_good() is not None:
+            return None
+    for day in recent_days():
+        if found := _newest_of(stored, day, give_up):
+            return found[0].made_at
+    return None
+
+
+def _note_as_ours(stored):
+    _write(_own_folder() / _OURS, stored)
 
 
 def _today() -> date:
