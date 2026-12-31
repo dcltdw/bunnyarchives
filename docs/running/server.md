@@ -137,7 +137,9 @@ thief or a mistake. It also means that whatever has been stored stays, and is pa
 days, including what you have since removed from the site.
 
 A restore takes the newest backup. If the newest ones already hold the damage, you can restore
-[the backups as they were at an earlier time](restore.md#going-back-to-an-earlier-time).
+[the backups as they were at an earlier time](restore.md#going-back-to-an-earlier-time). The copy
+that this makes is kept for 30 days of its own, so what has been erased from the site can stay for
+up to about 60.
 
 **A server never backs up over, or next to, backups it neither made nor restored from** until one
 of you says so. This protects the real backups when a server has been built again: its database is
