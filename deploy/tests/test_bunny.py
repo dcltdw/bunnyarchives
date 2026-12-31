@@ -1563,6 +1563,64 @@ class RestoreTests(BunnyTestCase):
             Path(f"{self.database}{suffix}").unlink(missing_ok=True)
         self.assert_restored(self.restore(arguments=""))
 
+    def a_copy(self):
+        """As deploy/backups_as_of.py makes one, beside the folder that is written to. Returns
+        its name.
+        """
+        name = "as-of-20260301-1200-made-20260305-1015"
+        shutil.copytree(self.storage, self.folder / name)
+        (self.folder / name / "copy-is-whole").write_text('{"as_of": "2026-03-01T12:00:00+00:00"}')
+        return name
+
+    def test_it_restores_from_a_copy_of_the_backups(self):
+        self.a_backup_and_then_a_removal()
+        name = self.a_copy()
+        shutil.rmtree(self.storage)  # only the copy has the backup
+        for arguments in (f"--replace --from {name}", f"--from {name} --replace"):
+            with self.subTest(arguments):
+                done = self.restore(arguments=arguments)
+                self.assert_restored(done)
+                self.assertIn(f"the copy {name}", done.output)
+
+    def test_a_name_that_no_copy_has_is_turned_down_before_anything_is_stopped(self):
+        self.a_backup_and_then_a_removal()
+        for arguments in (
+            "--replace --from daily",
+            "--replace --from ../daily",
+            "--replace --from 'as-of-20260301-1200-made-20260305-1015 --replace'",
+            "--replace --from",
+            "--from --replace",
+            "--replace --form as-of-20260301-1200-made-20260305-1015",
+        ):
+            with self.subTest(arguments):
+                done = self.restore(arguments=arguments)
+                self.assertNotEqual(done.returncode, 0, done.output)
+                self.assertIn("--from", done.output)
+                self.assertEqual(self.calls(), [])
+                self.assertEqual(self.look(), (0, 1))
+
+    def test_an_existing_database_is_replaced_from_a_copy_only_when_told_to(self):
+        self.a_backup_and_then_a_removal()
+        name = self.a_copy()
+        done = self.restore(arguments=f"--from {name}")
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn(f"sudo bunny restore --replace --from {name}", done.output)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_cut_off_restore_from_a_copy_is_finished_from_it(self):
+        self.a_backup_and_then_a_removal()
+        name = self.a_copy()
+        shutil.rmtree(self.storage)
+        cut = (
+            'eval "whole_$(declare -f manage_in)"\n'
+            'manage_in() { if [[ $2 == migrate ]]; then return 1; fi; whole_manage_in "$@"; }'
+        )
+        done = self.restore(cut, arguments=f"--replace --from {name}")
+        self.assertNotEqual(done.returncode, 0, done.output)
+        done = self.restore(arguments="")  # as every message says to
+        self.assert_restored(done)
+        self.assertIn(f"was from the copy {name}", done.output)
+
     def test_a_data_folder_the_notes_would_not_be_seen_in_is_refused(self):
         self.setting(f"BUNNY_DATA_DIR={self.folder / 'elsewhere'}")
         done = self.restore()

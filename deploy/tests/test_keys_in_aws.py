@@ -582,11 +582,12 @@ class AddMissingTests(AwsTestCase):
 
 class CloudShellTests(SimpleTestCase):
     def test_what_runs_in_cloudshell_reads_as_its_older_python(self):
-        """AWS CloudShell's python3 is 3.9, and docs/running/server.md runs make_keys there."""
+        """AWS CloudShell's python3 is 3.9, and the guides run make_keys and backups_as_of there."""
         import ast
 
         root = Path(make_keys.__file__).resolve().parent.parent
         for name in ("deploy/__init__.py", "deploy/make_keys.py", "bunnyarchives/__init__.py",
-                     "bunnyarchives/keys.py"):
+                     "bunnyarchives/keys.py", "bunnyarchives/asof.py",
+                     "deploy/backups_as_of.py"):
             with self.subTest(name):
                 ast.parse((root / name).read_text(), feature_version=(3, 9))

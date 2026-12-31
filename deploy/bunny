@@ -8,6 +8,9 @@
 #   sudo bunny backup --confirm     back up over backups this server neither made nor restored from
 #   sudo bunny recover              undo an update that was cut off, or start what is stopped
 #   sudo bunny restore [--replace]  put the newest good backup back (docs/running/restore.md)
+#   sudo bunny restore [--replace] --from NAME
+#                                   the same, from a copy of the backups as they were at an
+#                                   earlier time (deploy/backups_as_of.py)
 #   sudo bunny open                 let everyone back in, once a restore has been checked
 #
 # The units also run "bunny keys", "bunny retry-keys", "bunny recover --before-start",
@@ -1035,16 +1038,28 @@ restore_ended() {
     exit $((status ? status : 1))
 }
 
+RESTORE_USE="Use: sudo bunny restore [--replace] [--from NAME]"
+# The shape of the name that deploy/backups_as_of.py gives a copy (bunnyarchives/asof.py).
+COPY_NAME='^as-of-[0-9]{8}-[0-9]{4}-made-[0-9]{8}-[0-9]{4}$'
+
 # Puts the newest good backup where the database is, repeats what was removed since it was
 # made, and starts the site closed to all but root mode (operations/restore.py). Safe to run
 # again, wherever it was cut off.
 cmd_restore() {
-    local replace='' release status=0
-    case ${1:-} in
-    '') ;;
-    --replace) replace=--replace ;;
-    *) die "Use: sudo bunny restore, or sudo bunny restore --replace" ;;
-    esac
+    local replace='' from='' release status=0
+    while (($#)); do
+        case $1 in
+        --replace) replace=--replace ;;
+        --from)
+            [[ ${2:-} =~ $COPY_NAME ]] ||
+                die "After --from comes the name of a copy, such as as-of-20260301-1430-made-20260305-1015. Nothing was done. $RESTORE_USE"
+            from=$2
+            shift
+            ;;
+        *) die "$RESTORE_USE" ;;
+        esac
+        shift
+    done
     recover_if_cut_off
     [[ -z $BUSY ]] || die "$(busy_with) is already running. Nothing was done."
     check_settings
@@ -1058,7 +1073,7 @@ cmd_restore() {
         die "BUNNY_DATA_DIR in $SITE_ENV must be $DATA. Nothing was done."
     # The program asks this too. Asked here first, so that a mistake doesn't stop the site.
     if [[ -s $(database) && -z $replace && ! -e $(restore_note) ]]; then
-        die "There is a database here already, so nothing was done. To replace it with a backup: sudo bunny restore --replace. It is moved aside, not deleted. A new server has one too, an empty one."
+        die "There is a database here already, so nothing was done. To replace it with a backup: sudo bunny restore --replace${from:+ --from $from}. It is moved aside, not deleted. A new server has one too, an empty one."
     fi
     release=$(release_dir "$(current_commit)")
     refuse_during_upgrade
@@ -1077,7 +1092,7 @@ cmd_restore() {
     stop_site
     # What a restore that was cut off left running, or a backup still sending what is here.
     end_bunny_processes || die "A program of the site's is still running."
-    manage_asking "$release" restore_backup $replace
+    manage_asking "$release" restore_backup $replace ${from:+"--from=$from"}
 
     say "Changing the database to suit this version."
     manage_in "$release" migrate --no-input >"$STATE/restore.log" 2>&1 ||
@@ -1343,13 +1358,13 @@ main() {
     tidy) cmd_tidy ;;
     send-removals) cmd_send_removals ;;
     backup) cmd_backup "${2:-}" ;;
-    restore) cmd_restore "${2:-}" ;;
+    restore) cmd_restore "${@:2}" ;;
     open) cmd_open ;;
     keys) cmd_keys ;;
     retry-keys) cmd_retry_keys ;;
     settle) settle ;;
     *)
-        echo "Usage: sudo bunny update <commit> | manage <command>... | status | recover | backup [--confirm] | restore [--replace] | open" >&2
+        echo "Usage: sudo bunny update <commit> | manage <command>... | status | recover | backup [--confirm] | restore [--replace] [--from NAME] | open" >&2
         exit 2
         ;;
     esac

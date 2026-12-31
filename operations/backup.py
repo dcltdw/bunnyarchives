@@ -26,6 +26,9 @@ again and set up as new would otherwise put its backups ahead of the real ones. 
 data folder name the storage that is this server's: every one it has written to, or been said to
 have. They are in no backup and no settings file, so a server built again has none.
 
+A restore can read from a copy of the backups as they were at a chosen time (reading_from), which
+deploy/backups_as_of.py makes beside the folder that is written to. Nothing is written to one.
+
 A backup counts as good, and its time is kept (last_good), only once restic has succeeded and
 lists it. The first of a day also fetches the newest of the day before, and opens it: until that
 has worked, no backup of the day counts as good, though each is still stored.
@@ -39,6 +42,7 @@ import shutil
 import subprocess
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -46,9 +50,10 @@ from pathlib import Path
 from django.conf import settings
 from django.db import connection
 
+from bunnyarchives import asof
 from bunnyarchives.keys import get_key
 from core import policies
-from operations import closed
+from operations import closed, storage
 from operations.copy import CopyFailed, check_copy, copy_database
 
 BACKED_UP = ("bunnyarchives.sqlite3",)  # the database files, by the names a backup holds them by
@@ -66,6 +71,9 @@ SETS_A_DAY = 3
 
 _SWITCH = {"": False, "0": False, "off": False, "1": True, "on": True}
 _BUCKET = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
+# A backups address in a bucket, which a copy can be beside: the bucket is what is taken from it.
+_IN_A_BUCKET = re.compile(r"s3:(?:https://)?[^/]*\.amazonaws\.com/([^/]+)/daily")
+_copy = None  # the copy that backups are read from just now, if from one (reading_from)
 _NO_SET = 10  # how restic exits when there is nothing at the place it is given
 # This server's notes, in its own folder.
 _OURS = "backs-up-to"  # the storage that is its own, one a line: none is ever taken off
@@ -455,7 +463,71 @@ def _stored() -> str:
     stored = destination(reading=True)
     if stored is None:
         raise BackupFailed("Backups aren't set up here: BUNNY_BACKUPS isn't set.")
-    return stored
+    return stored if _copy is None else _beside(stored, _copy)
+
+
+@contextmanager
+def reading_from(name):
+    """While it lasts, backups are read from the copy `name` of them, or as usual if it is None.
+    Where they are written to stays as it is. Raises BackupFailed for a name of another shape.
+    """
+    global _copy
+    if name is not None:
+        _check_name(name)
+    before, _copy = _copy, name
+    try:
+        yield
+    finally:
+        _copy = before
+
+
+def copy_is_of(name) -> datetime:
+    """The time that the copy `name` is of. Raises BackupFailed if there is no whole copy of
+    that name, or it can't be found out.
+    """
+    _check_name(name)
+    stored = destination(reading=True)
+    if stored is None:
+        raise BackupFailed("Backups aren't set up here: BUNNY_BACKUPS isn't set.")
+    place = _beside(stored, name)
+    try:
+        if stored.startswith("s3:"):
+            bucket = _IN_A_BUCKET.fullmatch(stored)[1]
+            said = storage.S3Storage(bucket, name, patient=True).get(asof.WHOLE)
+        else:
+            said = Path(place, asof.WHOLE).read_bytes()
+    except FileNotFoundError:
+        raise BackupFailed(
+            f"There is no whole copy called {name}. Either the name is wrong, or the copy stopped "
+            "part way, or it is more than 30 days old and gone. Make a new one: see "
+            '"Going back to an earlier time" in docs/running/restore.md.'
+        ) from None
+    except (storage.Unreachable, OSError) as failed:
+        raise BackupFailed(f"The copy {name} couldn't be read just now. {failed}") from None
+    try:
+        return _when(json.loads(said)["as_of"])
+    except (ValueError, TypeError, KeyError):
+        raise BackupFailed(
+            f"What the copy {name} says of itself can't be understood. Make a new one."
+        ) from None
+
+
+def _check_name(name):
+    if not asof.NAME.fullmatch(name):
+        raise BackupFailed(
+            f"{name!r} isn't the name of a copy. One looks like "
+            "as-of-20260301-1430-made-20260305-1015."
+        )
+
+
+def _beside(stored, name) -> str:
+    """Where the copy `name` is: next to the folder that backups are written to."""
+    if stored.startswith("s3:") and not _IN_A_BUCKET.fullmatch(stored):
+        raise BackupFailed(
+            "A copy can only be read where the backups are in a folder called daily of an AWS "
+            f"bucket, and they are in {stored}."
+        )
+    return f"{stored.rsplit('/', 1)[0]}/{name}"
 
 
 def _sets(stored, day) -> list:

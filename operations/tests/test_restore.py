@@ -27,6 +27,9 @@ from django.db import connection, transaction
 from django.test import Client, SimpleTestCase, override_settings
 from django.utils import timezone
 
+from botocore.exceptions import ClientError
+
+from bunnyarchives import asof
 from bunnyarchives.keys import get_key
 from cipherdb.base import open_file
 from core import tidy
@@ -36,11 +39,14 @@ from core.models import Change, Grant, OpsParameter, PolicyValue, Role
 from core.save import SYSTEM, Create, Delete, Purge, Restore, save
 from core.testing import BunnyTestCase
 from first_run.models import SetupState
+from deploy import backups_as_of
+from deploy.tests.test_backups_as_of import BUCKET as A_BUCKET
+from deploy.tests.test_backups_as_of import FakeS3
 from operations import backup, closed, removals, restore, storage
 from operations.copy import check_copy, copy_database
 from operations.management.commands import restore_backup
 from operations.models import Removal
-from operations.tests.test_backup import DATABASE, BackupTestCase, at
+from operations.tests.test_backup import DATABASE, ROWS, BackupTestCase, at
 from operations.tests.test_removals import (
     BUCKET,
     EMAIL,
@@ -57,6 +63,7 @@ from people.tests.helpers import RIGHT, make_person
 
 WHEN = datetime.datetime(2026, 3, 1, 12, tzinfo=datetime.UTC)
 NEW_PASSWORD = "a made up password set later"
+COPY = "as-of-20260301-1200-made-20260305-1015"
 
 
 class RepeatCase(Elsewhere, BunnyTestCase):
@@ -1430,6 +1437,96 @@ class FindTests(BackupTestCase):
         self.assertIn("can't be read", restore.describe(broken).text)
 
 
+class FromACopyTests(BackupTestCase):
+    """Reading from a copy of the backups as they were at a chosen time (deploy/backups_as_of.py),
+    with the real restic.
+    """
+
+    def load(self, fake, when):
+        """Put into the stand-in bucket what has been stored since the last time."""
+        for path in self.stored_files():
+            key = f"daily/{path.relative_to(self.storage).as_posix()}"
+            if key not in fake.history:
+                fake.stored(key, path.read_bytes(), when)
+
+    def test_the_copy_that_the_tool_makes_can_be_restored_from(self):
+        fake = FakeS3()
+        back_up = backup.back_up
+        back_up(at(3))
+        self.load(fake, at(3, 13))
+        self.add(7)
+        back_up(at(4))
+        self.load(fake, at(4, 13))
+        # What a broken-into server does: writes over everything that is there, and more.
+        for key in list(fake.history):
+            fake.stored(key, b"rubbish", at(4, 14))
+        said = StringIO()
+        with mock.patch("builtins.input", return_value="copy"), mock.patch("sys.stdout", said):
+            done = backups_as_of.main(
+                [A_BUCKET, "2026-03-03 14:00"], client_for=lambda: fake, now=at(5)
+            )
+        self.assertEqual(done, 0, said.getvalue())
+        name = asof.folder_name(at(3, 14), at(5))
+        for key, content in fake.current(f"{name}/").items():
+            path = self.folder / key
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        shutil.rmtree(self.storage)  # nothing of it is read
+        work = self.folder / "work"
+        work.mkdir()
+        with backup.reading_from(name):
+            self.assertEqual(backup.copy_is_of(name), at(3, 14))
+            found = restore.find_backup(work)
+        self.assertEqual(found.snapshot.made_at, at(3))
+        self.assertEqual(self.total(found.folder / DATABASE), ROWS)
+
+    def test_only_reading_goes_to_the_copy(self):
+        os.environ["BUNNY_BACKUPS_BUCKET"] = "made-up-backups"
+        del os.environ["BUNNY_BACKUPS"]
+        bucket = f"s3:s3.{backup.BUCKET_REGION}.amazonaws.com/made-up-backups"
+        with backup.reading_from(COPY):
+            self.assertEqual(backup._stored(), f"{bucket}/{COPY}")
+            self.assertEqual(backup.destination(), f"{bucket}/daily")
+        self.assertEqual(backup._stored(), f"{bucket}/daily")
+
+    def test_a_name_of_another_shape_is_not_read(self):
+        for name in ("daily", "../daily", f"{COPY}/..", f"{COPY}\n", "as-of-x", ""):
+            with self.subTest(name=name), self.assertRaisesMessage(backup.BackupFailed, "name"):
+                with backup.reading_from(name):
+                    pass
+
+    def test_whether_a_copy_in_the_bucket_is_whole(self):
+        os.environ["BUNNY_BACKUPS_BUCKET"] = "made-up-backups"
+        del os.environ["BUNNY_BACKUPS"]
+        asked = []
+
+        class Bucket:
+            def __init__(self, content=None, code=None):
+                self.content, self.code = content, code
+
+            def get_object(self, **values):
+                asked.append(values)
+                if self.code:
+                    error = {"Error": {"Code": self.code}, "ResponseMetadata": {}}
+                    raise ClientError(error, "GetObject")
+                return {"Body": BytesIO(self.content)}
+
+        def is_of(bucket):
+            with mock.patch.object(storage.S3Storage, "_client", lambda self: bucket):
+                return backup.copy_is_of(COPY)
+
+        whole = Bucket(b'{"as_of": "2026-03-01T12:00:00+00:00"}')
+        self.assertEqual(is_of(whole), at(1))
+        self.assertEqual(asked, [{"Bucket": "made-up-backups", "Key": f"{COPY}/copy-is-whole"}])
+        with self.assertRaisesMessage(backup.BackupFailed, "no whole copy"):
+            is_of(Bucket(code="NoSuchKey"))
+        # Out of reach isn't the same as not there.
+        with self.assertRaisesMessage(backup.BackupFailed, "couldn't be read"):
+            is_of(Bucket(code="AccessDenied"))
+        with self.assertRaisesMessage(backup.BackupFailed, "can't be understood"):
+            is_of(Bucket(b"garbage"))
+
+
 class WholeRestoreTests(SimpleTestCase):
     """`manage.py`'s three commands, as `bunny restore` and `bunny open` run them, each in a
     process of its own on a database of its own.
@@ -1697,3 +1794,105 @@ class WholeRestoreTests(SimpleTestCase):
         self.assertIn("tags ['LetterReader']", found)
         self.assertIn("password ''", found)
         self.assertIn("gone True", found)
+
+    def a_copy(self, name=COPY, *, whole=True):
+        """As deploy/backups_as_of.py makes one, beside the folder that is written to."""
+        shutil.copytree(self.storage, self.folder / name)
+        if whole:
+            said = '{"as_of": "2026-03-01T12:00:00+00:00"}'
+            (self.folder / name / "copy-is-whole").write_text(said)
+
+    def stored(self, folder):
+        return sorted(
+            path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file()
+        )
+
+    def roles(self):
+        return self.python("print('roles', sorted(Role.objects.values_list('name', flat=True)))\n")
+
+    def a_copy_from_before_the_damage(self):
+        self.a_site_with_a_backup()
+        self.python("save(Create(Role(name='Good', tags=[])), by=SYSTEM)\n")
+        self.manage("backup")
+        self.a_copy()
+        self.python("save(Create(Role(name='Damage', tags=[])), by=SYSTEM)\n")
+        self.manage("backup")
+
+    def test_a_restore_can_take_the_backup_from_a_copy(self):
+        self.a_copy_from_before_the_damage()
+        copy = self.stored(self.folder / COPY)
+        said = self.manage("restore_backup", "--replace", "--from", COPY, typed="restore\n")
+        self.assertIn(f"the copy {COPY}, of the backups as they were at 2026-03-01 12:00 UTC", said)
+        self.assertTrue((self.data / "closed").exists())
+        self.manage("repeat_removals")
+        self.assertIn("'Good'", self.roles())
+        self.assertNotIn("Damage", self.roles())
+        self.assertFalse((self.data / "restore-from").exists())
+        self.manage("open_site")
+        before = self.stored(self.storage)
+        self.assertIn("Backed up.", self.manage("backup"))
+        # Backups carry on to the normal place, and the copy is left as it was.
+        self.assertGreater(len(self.stored(self.storage)), len(before))
+        self.assertEqual(self.stored(self.folder / COPY), copy)
+
+    def test_after_a_restore_from_a_copy_a_rebuilt_server_backs_up_there(self):
+        self.a_site_with_a_backup()
+        self.a_copy()
+        self.a_rebuilt_server_set_up_as_new()
+        self.manage("restore_backup", "--replace", f"--from={COPY}", typed="restore\n")
+        self.manage("repeat_removals")
+        self.manage("open_site")
+        before = self.stored(self.storage)
+        self.assertIn("Backed up.", self.manage("backup"))
+        self.assertGreater(len(self.stored(self.storage)), len(before))
+
+    def test_a_copy_that_is_not_whole_or_not_there_is_not_restored_from(self):
+        self.a_site_with_a_backup()
+        self.a_copy(whole=False)
+        was = self.database.read_bytes()
+        other = "as-of-20260302-1200-made-20260305-1015"
+        for name, says in (
+            (COPY, "no whole copy"),
+            (other, "no whole copy"),
+            ("daily", "isn't the name of a copy"),
+            ("../daily", "isn't the name of a copy"),
+            ("", "isn't the name of a copy"),
+        ):
+            with self.subTest(name=name):
+                said = self.manage(
+                    "restore_backup", "--replace", "--from", name, expect=1, typed="restore\n"
+                )
+                self.assertIn(says, said)
+                self.assertIn("Nothing was replaced", said)
+                self.assertNotIn('Type "', said)
+                self.assertEqual(self.database.read_bytes(), was)
+                self.assertFalse((self.data / "closed").exists())
+        self.assertFalse((self.data / "restore-from").exists())
+
+    def test_an_unfinished_restore_from_a_copy_is_finished_from_it(self):
+        self.a_copy_from_before_the_damage()
+        self.manage("restore_backup", "--replace", "--from", COPY, typed="restore\n")
+        self.assertTrue((self.data / "restore-unfinished").exists())
+        # Cut off here, and run again as the messages say: without --from.
+        said = self.manage("restore_backup", typed="restore\n")
+        self.assertIn(f"was from the copy {COPY}", said)
+        self.manage("repeat_removals")
+        self.assertNotIn("Damage", self.roles())
+        # Once finished, a restore is from the usual place again.
+        self.manage("open_site")
+        said = self.manage("restore_backup", "--replace", typed="restore\n")
+        self.assertNotIn(COPY, said)
+
+    def test_if_the_note_of_the_copy_cannot_be_read_the_newest_is_not_taken_instead(self):
+        self.a_copy_from_before_the_damage()
+        self.manage("restore_backup", "--replace", "--from", COPY, typed="restore\n")
+        (self.data / "restore-from").write_bytes(b"\xff garbage")
+        was = self.database.read_bytes()
+        said = self.manage("restore_backup", expect=1, typed="restore\n")
+        self.assertIn("sudo bunny restore --from", said)
+        self.assertEqual(self.database.read_bytes(), was)
+        self.assertTrue((self.data / "restore-unfinished").exists())
+        # Naming it puts that right.
+        self.manage("restore_backup", "--from", COPY, typed="restore\n")
+        self.manage("repeat_removals")
+        self.assertNotIn("Damage", self.roles())
