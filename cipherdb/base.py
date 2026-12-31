@@ -145,11 +145,12 @@ def _unlock(connection, key_name):
     connection.execute(f"""PRAGMA key = "x'{keys.get_key(key_name)}'" """)
 
 
-def open_file(path, key_name):
+def open_file(path, key_name, *, read_only=False):
     """A connection of its own, outside Django, to a database file that is there, such as a
-    copy of the database. It never makes one.
+    copy of the database. It never makes one. With `read_only` it can't write to it, though
+    the folder has to let SQLite make the files it keeps beside a database it is reading.
     """
-    address = f"{Path(path).absolute().as_uri()}?mode=rw"
+    address = f"{Path(path).absolute().as_uri()}?mode={'ro' if read_only else 'rw'}"
     connection = Database.connect(address, uri=True, timeout=LOCK_WAIT_SECONDS)
     try:
         _unlock(connection, key_name)

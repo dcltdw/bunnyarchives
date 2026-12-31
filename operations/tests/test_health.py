@@ -1,7 +1,7 @@
 """The health figures (operations.health) and how they are sent (manage.py report_health).
 
 Nothing here reaches AWS: see AwsTestCase. The certificates are made here, and are read from a
-server of the test's own on this computer. None of these touch the database.
+server of the test's own on this computer. Only RemovalsFigureTests touch the database.
 """
 
 import contextlib
@@ -10,7 +10,10 @@ import socket
 import ssl
 import subprocess
 import sys
+import tempfile
 import threading
+import time
+import uuid
 from collections import namedtuple
 from datetime import UTC, datetime, timedelta
 from io import StringIO
@@ -25,12 +28,22 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from django.conf import settings
 from django.core.management import CommandError, call_command
+from django.db import connection, transaction
 from django.test import override_settings
+from django.utils import timezone
 
+from core.save import MAX_CLOCK_AHEAD
+from core.testing import BunnyTransactionTestCase
 from deploy.tests.test_keys_in_aws import AwsTestCase
 from operations import health
+from operations.models import Removal
 
-FIGURES = {"BackupAgeMinutes", "CertificateDaysLeft", "DiskFreePercent"}
+FIGURES = {
+    "BackupAgeMinutes",
+    "CertificateDaysLeft",
+    "DiskFreePercent",
+    "RemovalsWaitingMinutes",
+}
 Usage = namedtuple("Usage", "total used free")
 
 
@@ -160,6 +173,10 @@ class HealthTestCase(AwsTestCase):
         os.environ["SSL_CERT_FILE"] = str(self.authority.file)  # what is trusted
         os.environ["BUNNY_SITE_ADDRESS"] = "localhost"
         self.now = datetime.now(UTC).replace(microsecond=0)
+        # The database is looked at by RemovalsFigureTests only.
+        looked = mock.patch.object(health, "_oldest_waiting", return_value=None)
+        self.oldest_waiting = looked.start()
+        self.addCleanup(looked.stop)
 
     def listen(self, *certificate):
         listener = Listener(*certificate)
@@ -189,6 +206,7 @@ class MeasureTests(HealthTestCase):
         self.assertEqual(figures["BackupAgeMinutes"], 30)
         self.assertAlmostEqual(figures["CertificateDaysLeft"], 40, places=3)
         self.assertEqual(figures["DiskFreePercent"], 25)
+        self.assertEqual(figures["RemovalsWaitingMinutes"], 0)
         usage.assert_called_once_with(self.data)  # the disk the database is on
         self.assertTrue(all(isinstance(value, float) for value in figures.values()))
 
@@ -199,6 +217,20 @@ class MeasureTests(HealthTestCase):
     def test_a_time_with_no_zone_is_refused(self):
         with self.assertRaisesMessage(ValueError, "time zone"):
             health.measure(datetime(2026, 3, 1, 12))
+
+    def test_how_long_a_removal_has_waited(self):
+        self.serve_certificate()
+        for made, minutes in (
+            (timedelta(minutes=-30), 30),
+            # Never 0 while one waits, however new, or dated a moment ahead of this clock.
+            (timedelta(seconds=-1), 1),
+            (MAX_CLOCK_AHEAD, 1),
+            # Further ahead a clock is wrong, and it would look new for a long time.
+            (timedelta(days=1), health.VERY_OLD_MINUTES),
+        ):
+            with self.subTest(str(made)):
+                self.oldest_waiting.return_value = self.now + made
+                self.assertEqual(health.measure(self.now)["RemovalsWaitingMinutes"], minutes)
 
     def age(self):
         self.serve_certificate()
@@ -232,6 +264,10 @@ class MeasureTests(HealthTestCase):
         ):
             figures = health.measure(self.now)
         self.assertEqual(set(figures), FIGURES - {"BackupAgeMinutes"})
+        self.oldest_waiting.side_effect = OSError("made-up trouble")
+        with self.assertLogs("operations.health", "WARNING"):
+            figures = health.measure(self.now)
+        self.assertEqual(set(figures), FIGURES - {"RemovalsWaitingMinutes"})
 
     def assert_no_certificate(self, why):
         with self.assertLogs("operations.health", "WARNING") as logs:
@@ -282,6 +318,57 @@ class MeasureTests(HealthTestCase):
         ):
             health.measure(self.now)
         self.assertEqual(connect.call_args.args[0], ("localhost", 443))
+
+
+class RemovalsFigureTests(BunnyTransactionTestCase):
+    """The look at the database for what waits to be sent. It has to see what the site has
+    saved, so these commit.
+    """
+
+    def waiting(self, minutes, sent=False):
+        now = timezone.now()
+        Removal.objects.create(
+            what="deleted",
+            record_kind="role",
+            record_id=uuid.uuid4(),
+            change_id=uuid.uuid4(),
+            made_at=now - timedelta(minutes=minutes),
+            sent_at=now if sent else None,
+        )
+
+    def figure(self):
+        return health._removals_waiting_minutes(datetime.now(UTC))
+
+    def test_nothing_waiting_is_0(self):
+        self.assertEqual(self.figure(), 0)
+        self.waiting(60, sent=True)
+        self.assertEqual(self.figure(), 0)
+
+    def test_it_is_the_age_of_the_oldest_that_waits(self):
+        self.waiting(90, sent=True)
+        self.waiting(5)
+        self.waiting(30)
+        self.assertAlmostEqual(self.figure(), 30, delta=1)
+
+    def test_it_does_not_wait_for_the_site_or_an_update_to_finish_writing(self):
+        self.waiting(30)
+        with transaction.atomic():
+            self.waiting(60)  # not saved yet
+            began = time.monotonic()
+            self.assertAlmostEqual(self.figure(), 30, delta=1)
+            self.assertLess(time.monotonic() - began, 5)
+
+    def test_a_database_that_is_not_there_is_not_0(self):
+        with tempfile.TemporaryDirectory() as folder:
+            missing = {**connection.settings_dict, "NAME": str(Path(folder, "no.sqlite3"))}
+            with (
+                mock.patch.object(connection, "settings_dict", missing),
+                mock.patch.object(health, "_certificate_days_left", return_value=1),
+                self.assertLogs("operations.health", "WARNING"),
+            ):
+                figures = health.measure(datetime.now(UTC))
+            self.assertNotIn("RemovalsWaitingMinutes", figures)
+            self.assertEqual(os.listdir(folder), [])
 
 
 class ReportTests(HealthTestCase):
@@ -375,7 +462,7 @@ class ReportTests(HealthTestCase):
         self.assertLessEqual(config.connect_timeout + config.read_timeout, 20)
         self.assertLessEqual(config.retries["total_max_attempts"], 2)
 
-    def test_it_needs_neither_the_keys_nor_the_database(self):
+    def test_it_goes_on_without_the_keys_or_the_database(self):
         del os.environ["BUNNY_REGION"]
         data = self.folder / "fresh"
         data.mkdir()
@@ -395,6 +482,8 @@ class ReportTests(HealthTestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn(f"BackupAgeMinutes: {health.VERY_OLD_MINUTES:.1f}", done.stdout)
         self.assertIn("CertificateDaysLeft: ", done.stdout)
+        # Not 0: it can't be measured, so it is left out, and the alert for that goes off.
+        self.assertNotIn("RemovalsWaitingMinutes: ", done.stdout)
         self.assertEqual(list(data.iterdir()), [])
 
 
@@ -418,6 +507,9 @@ class HealthUnitTests(AwsTestCase):
             # So that no AWS sign-in left in a folder is used instead of the server's own.
             "Environment=HOME=/nonexistent",
             "TimeoutStartSec=2min",
+            # To count what waits of the removal list: it reads the database.
+            "Environment=BUNNY_KEYS_FILE=/run/bunnyarchives-keys/keys.json",
+            "ReadWritePaths=-/var/lib/bunnyarchives",
             "ExecStart=/opt/bunnyarchives/current/.venv/bin/python "
             "/opt/bunnyarchives/current/manage.py report_health",
         ):
