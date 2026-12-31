@@ -169,6 +169,16 @@ class RepeatMissingTests(RepeatCase):
         self.assertEqual(Person.objects.get(pk=person.pk).password, "")
         self.assertEqual(Removal.objects.count(), 1)
 
+    def test_what_is_printed_says_which_role_was_taken_away(self):
+        person, role = a_person(), a_role("Made Up Writers")
+        grant = granted(person, role=role)
+        entries = self.since_the_backup(
+            lambda: take_away(Grant.objects.get(pk=grant.pk), by=SYSTEM)
+        )
+        (said,) = self.assert_repeated(entries).repeated
+        self.assertIn("the Role 'Made Up Writers'", said)
+        self.assertEqual(said.count(str(person.pk)), 1)
+
     def test_they_are_done_oldest_first(self):
         first, second = a_role("Made Up One"), a_role("Made Up Two")
 
@@ -717,6 +727,7 @@ class WholeRestoreTests(SimpleTestCase):
             "from first_run.testing import set_up_site; set_up_site()\n"
             "save(Create(Person(email='ada@example.org', password='made-up-hash')), by=SYSTEM)\n"
             "save(Create(Role(name='Made Up', tags=['Committer', 'LetterReader'])), by=SYSTEM)\n"
+            "save(Create(Role(name='Made Up Too', tags=[])), by=SYSTEM)\n"
         )
         self.manage("backup")
         # Since the backup: a tag taken out of the Role, and a password changed.
@@ -727,6 +738,16 @@ class WholeRestoreTests(SimpleTestCase):
             "save(Update(person, {'password': 'made-up-later'}, versions(person)), by=SYSTEM)\n"
         )
         self.a_damaged_newer_backup()
+        was = self.database.read_bytes()
+        # A removal that the list doesn't have yet, which replacing the database would undo.
+        list_folder = self.folder / "list"
+        list_folder.rename(self.folder / "away")
+        self.python("save(Delete(Role.objects.get(name='Made Up Too')), by=SYSTEM)\n")
+        said = self.manage("restore_backup", "--replace", expect=1, typed="restore\n")
+        self.assertIn("haven't reached the removal list", said)
+        self.assertFalse((self.data / "closed").exists())
+        (self.folder / "away").rename(list_folder)
+        self.manage("send_removals")
         was = self.database.read_bytes()
 
         refused = self.manage("restore_backup", expect=1)
@@ -757,12 +778,15 @@ class WholeRestoreTests(SimpleTestCase):
 
         self.manage("migrate", "-v", "0")
         said = self.manage("repeat_removals")
-        self.assertIn("2 removals", said)
+        # The tag, the password, and the Role that was deleted while the list was away.
+        self.assertIn("3 removals", said)
         self.manage("open_site")
         self.assertFalse((self.data / "closed").exists())
         found = self.python(
             "print('tags', Role.objects.get(name='Made Up').tags)\n"
             "print('password', repr(Person.objects.get().password))\n"
+            "print('gone', Role.all_objects.get(name='Made Up Too').deleted)\n"
         )
         self.assertIn("tags ['LetterReader']", found)
         self.assertIn("password ''", found)
+        self.assertIn("gone True", found)

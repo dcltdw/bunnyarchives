@@ -272,13 +272,23 @@ class Entry:
         what = f"{row.what} ({row.record_kind} {row.record_id})"
         if row.names:
             what += f": {', '.join(row.names)}"
-        if row.record_kind == "role":
-            role = all_kinds()["role"].all_objects.filter(pk=row.record_id).first()
-            if role and role.name:
-                what += f", of the Role {role.name!r}"
-        if row.person_id:
+        if role := _role_of(row):
+            what += f", the Role {role!r}"
+        if row.person_id and row.record_kind != "person":  # else it is said already
             what += f", of the person {row.person_id}"
         return f"entry {self.id}: {what}"
+
+
+def _role_of(row) -> str:
+    """The name of the Role that an entry is about, or that the grant it is about gave."""
+    role_id = row.record_id
+    if row.record_kind == "grant":
+        grants = Grant.all_objects.filter(pk=row.record_id)
+        role_id = grants.values_list("role_id", flat=True).first()
+    elif row.record_kind != "role":
+        return ""
+    names = all_kinds()["role"].all_objects.filter(pk=role_id)
+    return names.values_list("name", flat=True).first() or ""
 
 
 def repeat_missing() -> Repeated:

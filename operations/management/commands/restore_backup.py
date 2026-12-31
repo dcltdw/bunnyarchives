@@ -60,6 +60,11 @@ class Command(BaseCommand):
                 closed.open_site()
 
     def _restore(self, database, there, work, aside):
+        if backup.practice_server():
+            self.stdout.write(
+                "This is a practice server: it reads the real backups and removal list, and "
+                "writes nothing to them."
+            )
         current = self._current(database) if there else None
         connection.close()
         shutil.rmtree(work, ignore_errors=True)
