@@ -4,6 +4,7 @@ Nothing here reaches AWS: see AwsTestCase. The certificates are made here, and a
 server of the test's own on this computer. None of these touch the database.
 """
 
+import contextlib
 import os
 import socket
 import ssl
@@ -136,6 +137,10 @@ class Listener:
                 pass
 
     def close(self):
+        # On Linux, closing alone leaves it listening while the thread waits in accept(). A Mac
+        # may refuse the shutdown of a socket that only listens.
+        with contextlib.suppress(OSError):
+            self.socket.shutdown(socket.SHUT_RDWR)
         self.socket.close()
         for connection in self.held:
             connection.close()
@@ -161,6 +166,11 @@ class HealthTestCase(AwsTestCase):
         self.addCleanup(listener.close)
         os.environ["BUNNY_HTTPS_PORT"] = str(listener.port)
         return listener
+
+    def listen_nowhere(self):
+        """A port that nothing listens on: taken, and given up before anything waits on it."""
+        with socket.create_server(("127.0.0.1", 0)) as unused:
+            os.environ["BUNNY_HTTPS_PORT"] = str(unused.getsockname()[1])
 
     def serve_certificate(self, days=40, host="localhost"):
         return self.listen(*self.authority.sign(host, self.now + timedelta(days=days)))
@@ -229,24 +239,32 @@ class MeasureTests(HealthTestCase):
         self.assertEqual(figures["CertificateDaysLeft"], 0, why)
         self.assertEqual(set(figures), FIGURES, why)
         self.assertIn("certificate", logs.output[0])
-        return logs.output[0]
+        return logs.records[0].args[-1]  # what went wrong
 
     def test_a_certificate_that_cannot_be_read_counts_as_0_days(self):
-        self.serve_certificate().close()
-        self.assert_no_certificate("nothing is listening")
+        # Each for its own reason. The numbers are OpenSSL's, for why it refused one.
+        expired, another_name, unknown_signer = 10, 62, 20
+        self.listen_nowhere()
+        self.assertIsInstance(
+            self.assert_no_certificate("nothing is listening"), ConnectionRefusedError
+        )
         self.serve_certificate(days=-1)
-        self.assertIn("expired", self.assert_no_certificate("it has expired"))
+        self.assertEqual(self.assert_no_certificate("it has expired").verify_code, expired)
         self.serve_certificate(host="another.example.org")
-        self.assert_no_certificate("it is for another name")
+        self.assertEqual(
+            self.assert_no_certificate("it is for another name").verify_code, another_name
+        )
         self.serve_certificate()
         del os.environ["SSL_CERT_FILE"]
-        self.assert_no_certificate("a browser wouldn't trust it")
+        self.assertEqual(
+            self.assert_no_certificate("a browser wouldn't trust it").verify_code, unknown_signer
+        )
 
     def test_a_server_that_says_nothing_is_not_waited_for_long(self):
         self.listen()
         self.assertLessEqual(health.CONNECT_SECONDS, 10)
         with mock.patch.object(health, "CONNECT_SECONDS", 0.2):
-            self.assert_no_certificate("it says nothing")
+            self.assertIsInstance(self.assert_no_certificate("it says nothing"), TimeoutError)
 
     def test_with_no_address_nothing_is_connected_to(self):
         self.serve_certificate()
@@ -254,7 +272,7 @@ class MeasureTests(HealthTestCase):
         with mock.patch("socket.create_connection") as connect:
             said = self.assert_no_certificate("there is no address")
         connect.assert_not_called()
-        self.assertIn("BUNNY_SITE_ADDRESS", said)
+        self.assertIn("BUNNY_SITE_ADDRESS", str(said))
 
     def test_the_address_is_asked_on_the_port_for_https(self):
         del os.environ["SSL_CERT_FILE"]
