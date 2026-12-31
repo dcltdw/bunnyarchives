@@ -520,15 +520,18 @@ what the tidy kept when you run `sudo bunny tidy`, or in what the daily one said
 sudo journalctl -u bunnyarchives-tidy -n 30
 ```
 
-It says one of these, with *tell whoever writes the program*:
+It says one of these:
 
-- *Nothing was deleted of the old ...*, followed by what was kept, where it is, and why.
-- *Tidying stopped on an error, so every old copy of the database was kept*. It stopped before
-  it got as far as the copies.
+- *Nothing was deleted of the old ...*, followed by what was kept, where it is, and why. If the
+  reason is that the database *couldn't be checked*, it may only have been busy: run
+  `sudo bunny tidy` again later.
+- *Tidying stopped on an error*, at the end of what it printed. It stopped before it got to the
+  old copies, so none was deleted. Here too the database may only have been busy: run
+  `sudo bunny tidy` again later.
 
-**Do as it says**: delete nothing, and tell whoever writes the program. Send them those lines.
-Ask them before you restore or change anything. Once the database is healthy again, the next
-daily tidy deletes the old copies that are past their time.
+**If it says it again, or says the database is damaged**: delete nothing, and tell whoever writes
+the program. Send them those lines. Ask them before you restore or change anything. Once the
+database is healthy again, the next daily tidy deletes the old copies that are past their time.
 
 The tidy checks again each day, so there is nothing to switch back on.
 

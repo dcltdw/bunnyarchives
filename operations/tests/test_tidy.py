@@ -4,6 +4,7 @@ every one is kept. The damage here is real: whole pages of an encrypted database
 
 import datetime
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,8 +14,8 @@ from unittest import mock
 
 from django.conf import settings
 from django.contrib.sessions.models import Session
-from django.core.management import call_command
-from django.db import DatabaseError, connection
+from django.core.management import CommandError, call_command
+from django.db import DatabaseError, OperationalError, connection
 from django.test import override_settings
 from django.utils import timezone
 from sqlcipher3 import dbapi2 as sqlcipher
@@ -144,7 +145,9 @@ class DamagedDatabaseTests(DamageCase):
             "UPDATE sqlite_master SET sql = 'CREATE TABLE odd (x NOT NULL)' WHERE name = 'odd'"
         )
         opened.close()
-        self.refused_by_both()
+        for said in self.refused_by_both():
+            self.assertIn("is damaged", said)
+            self.assertNotIn("busy", said)  # the check ran, and found it wrong
 
     def test_a_database_without_our_tables(self):
         self.database.unlink()
@@ -171,7 +174,9 @@ class DamagedDatabaseTests(DamageCase):
         ):
             with self.subTest(failure=failure):
                 with mock.patch("operations.copy.open_file", side_effect=failure):
-                    self.refused_by_both()
+                    for said in self.refused_by_both():
+                        self.assertIn("busy", said)
+                        self.assertIn("damaged", said)
 
     def test_the_wrong_key(self):
         with mock.patch("bunnyarchives.keys.get_key", return_value="cd" * 32):
@@ -211,19 +216,21 @@ class DamagedDatabaseTests(DamageCase):
 class WholeTidyTests(DamageCase):
     """`manage.py tidy`, run as the server runs it, on a damaged database of its own."""
 
-    def tidy(self):
+    def tidy(self, **environment):
         return subprocess.run(
             [sys.executable, "manage.py", "tidy"],
             cwd=settings.BASE_DIR,
-            env={**os.environ, "BUNNY_DATA_DIR": str(self.data), "BUNNY_DATABASE_MUST_EXIST": "1"},
-            capture_output=True,
+            env={**os.environ, "BUNNY_DATA_DIR": str(self.data), "BUNNY_DATABASE_MUST_EXIST": "1"}
+            | environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,  # one stream, as in the server's log
             text=True,
             timeout=300,
         )
 
     def test_with_a_whole_database_the_old_copies_go(self):  # the control
         done = self.tidy()
-        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.returncode, 0, done.stdout)
         self.assertEqual([path for path in self.old if path.exists()], [], done.stdout)
 
     def test_a_damaged_page_keeps_every_copy_and_says_so(self):
@@ -239,9 +246,42 @@ class WholeTidyTests(DamageCase):
                 self.old = self.make_old_copies()
                 overwrite_page(self.database, number)
                 done = self.tidy()
-                self.assert_all_kept(done.stdout, done.stderr)
-                self.assertIn(ADVICE, done.stdout.lower(), done.stderr)
-                self.assertIn("damaged", done.stdout, done.stderr)
+                self.assert_all_kept(done.stdout)
+                self.assertIn(ADVICE, done.stdout.lower(), done.stdout)
+                self.assertIn("damaged", done.stdout, done.stdout)
+
+    def test_a_database_that_cant_be_read_ends_with_the_plain_message(self):
+        """The guide has a volunteer read the last lines of the log, so it must be there."""
+        other_key = self.data / "other-keys.json"
+        subprocess.run(
+            [sys.executable, "-m", "bunnyarchives.keys", "make", str(other_key)],
+            cwd=settings.BASE_DIR,
+            check=True,
+            capture_output=True,
+        )
+        first_page = bytearray(self.whole)
+        first_page[:PAGE] = bytes([0xA5]) * PAGE
+        for what, content, environment in (
+            ("the first page", bytes(first_page), {}),
+            ("cut short", self.whole[: len(self.whole) // 2], {}),
+            ("the wrong key", self.whole, {"BUNNY_KEYS_FILE": str(other_key)}),
+        ):
+            with self.subTest(what):
+                self.database.write_bytes(content)
+                for ending in ("-wal", "-shm"):
+                    Path(f"{self.database}{ending}").unlink(missing_ok=True)
+                self.old = self.make_old_copies()
+                done = self.tidy(**environment)
+                self.assertNotEqual(done.returncode, 0, done.stdout)
+                self.assert_all_kept(done.stdout)
+                lines = done.stdout.strip().splitlines()
+                last = "\n".join(lines[-3:])
+                self.assertIn("CommandError: Tidying stopped on an error", last, done.stdout)
+                self.assertIn("none was deleted", last)
+                self.assertIn(ADVICE, last.lower())
+                self.assertLess(len(lines), 12, done.stdout)  # a short trace, no more
+                self.assertNotIn("Traceback", done.stdout)
+                self.assertNotIn(get_key("database"), done.stdout)
 
 
 class OtherJobsTests(DamageCase):
@@ -293,8 +333,31 @@ class OtherJobsTests(DamageCase):
                 tidy.run(self.now, say=said.append)
         self.assert_all_kept()
         self.assertEqual(len(said), 1, said)
-        self.assertIn("every old copy of the database was kept", said[0])
+        self.assertIn("none was deleted", said[0])
         self.assertIn(ADVICE, said[0].lower())
+
+    def test_a_busy_database_isnt_taken_for_a_damaged_one(self):
+        """And where no copy was due, none is said to have been kept."""
+        shutil.rmtree(self.data)
+        self.data.mkdir()
+        out, errors = StringIO(), StringIO()
+        locked = OperationalError("database is locked")
+        with mock.patch.object(tidy, "_clear_old", side_effect=locked):
+            with self.assertRaises(CommandError) as stopped:
+                call_command("tidy", stdout=out, stderr=errors)
+        said = str(stopped.exception)
+        for part in ("busy", "damaged", "none was deleted", "sudo bunny tidy"):
+            self.assertIn(part, said)
+        self.assertNotIn("kept", said)
+        self.assertIn("OperationalError: database is locked", errors.getvalue())
+
+    def test_a_failure_in_deleting_isnt_said_to_be_before_it(self):
+        def fails(now):
+            raise OSError("made up")
+
+        with mock.patch.object(tidy, "_file_jobs", {"files": fails}):
+            with self.assertRaisesMessage(OSError, "made up"):
+                call_command("tidy", stdout=StringIO())
 
     def test_the_copies_are_cleared_outside_any_transaction(self):
         seen = []

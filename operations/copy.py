@@ -121,7 +121,8 @@ def check_copy(path: Path) -> None:
 def check_live(path: Path) -> None:
     """Raise BadCopy unless the database in use, at `path`, is whole, by the same checks as a
     copy. Anything that stops a check from running raises it too: what isn't known to be
-    whole isn't taken to be.
+    whole isn't taken to be. That may be no more than another program holding it, so what is
+    said then doesn't call it damaged.
 
     It reads on a connection of its own that can't write, so saving goes on meanwhile. Not to
     be called while this process holds the write lock, which would hold saving off.
@@ -130,15 +131,17 @@ def check_live(path: Path) -> None:
     try:
         if not path.stat().st_size:
             raise BadCopy(f"There is no database at {path}: the file is empty.")
-        damaged = f"The database at {path} is damaged, or couldn't be checked."
         with contextlib.closing(open_file(path, "database", read_only=True)) as opened:
-            _check_whole(opened, path, damaged)
+            _check_whole(opened, path, f"The database at {path} is damaged.")
     except BadCopy:
         raise
     except FileNotFoundError:
         raise BadCopy(f"There is no database at {path}.") from None
     except Exception:
-        raise BadCopy(f"The database at {path} is damaged, or couldn't be checked.") from None
+        raise BadCopy(
+            f"The database at {path} couldn't be checked: it may only have been busy, or it may "
+            "be damaged."
+        ) from None
 
 
 def _check_whole(opened, path, damaged):

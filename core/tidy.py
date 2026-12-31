@@ -65,10 +65,13 @@ _jobs: dict[str, Callable[[datetime.datetime], int]] = {}
 # The same, for those that delete files and write nothing to the database. They come after the
 # others, outside any transaction, so that what they look at first holds up nobody's saving.
 _file_jobs: dict[str, Callable[[datetime.datetime], int]] = {}
-# Said when the tidying of the database fails, so the jobs above aren't run.
+# Said when the tidying of the database fails, so the jobs above aren't run. Whether any copy
+# was due isn't known then, so none is said to have been kept.
 _STOPPED = (
-    "Tidying stopped on an error, so every old copy of the database was kept, however old: "
-    "the database may be damaged. Delete nothing, and tell whoever writes the program."
+    "Tidying stopped on an error, so it never got to the old copies of the database: none was "
+    "deleted.\n"
+    "The database may only have been busy, or it may be damaged. Try again later: sudo bunny tidy\n"
+    "If it says this again, delete nothing, and tell whoever writes the program."
 )
 
 
@@ -213,12 +216,15 @@ add_job("Expired sign-ins", _clear_sessions)
 
 
 def run(
-    now: datetime.datetime | None = None, say: Callable[[str], None] | None = None
+    now: datetime.datetime | None = None,
+    say: Callable[[str], None] | None = None,
+    stopped: Callable[[str], None] | None = None,
 ) -> list[tuple[str, int]]:
     """Clear away what is due. Returns what, and how many of each.
 
     `say` is told, in words for whoever runs it, if the clock looks wrong, and if files that
-    were due are kept. If the database can't be tidied, no job for files is run.
+    were due are kept. If the database can't be tidied, no job for files is run, and the
+    error is raised once `stopped`, or else `say`, has been told that.
     """
     now = now or timezone.now()
     say = say or (lambda message: None)
@@ -231,7 +237,7 @@ def run(
                 done.append((what, job(now)))
     except Exception:
         if _file_jobs:
-            say(_STOPPED)
+            (stopped or say)(_STOPPED)
         raise
     for what, job in _file_jobs.items():
         try:
