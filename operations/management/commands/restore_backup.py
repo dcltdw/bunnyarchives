@@ -1,0 +1,209 @@
+"""Put the newest good backup where the database is. See operations.restore.
+
+"sudo bunny restore" runs it, with the site stopped, and then migrate and repeat_removals. The
+site is closed from the start, and stays closed until "sudo bunny open".
+"""
+
+import shutil
+import signal
+from contextlib import contextmanager
+from pathlib import Path
+
+from django.conf import settings
+from django.core.management import BaseCommand, CommandError
+from django.db import connection
+
+from bunnyarchives.keys import BadKey, MissingKey
+from cipherdb.base import Database
+from operations import backup, closed, removals, restore
+from operations.copy import CopyFailed
+from operations.management.commands.repeat_removals import (
+    add_list_arguments,
+    describe_waiting,
+)
+
+UNCHANGED = "Nothing was replaced."
+CONFIRM = "restore"
+OLDER = "older"
+# A dropped connection, and being told to stop.
+STOPPING = (signal.SIGHUP, signal.SIGTERM)
+
+
+class Command(BaseCommand):
+    help = "Restore the newest good backup. The site must be stopped."
+    # Django's checks open the database, which may be why it is being restored.
+    requires_system_checks = []
+
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--replace",
+            action="store_true",
+            help="replace the database that is here, which is moved aside",
+        )
+        add_list_arguments(parser)
+
+    def handle(self, *args, replace, list_fd, list_path, **options):
+        self.list_to = {"list_fd": list_fd, "list_path": list_path}
+        database = Path(connection.settings_dict["NAME"])
+        data = Path(settings.DATA_DIR)
+        try:
+            there = database.stat().st_size > 0
+        except FileNotFoundError:
+            there = False
+        if there and not replace and not closed.restore_unfinished():
+            raise CommandError(
+                f"There is a database here already, and {UNCHANGED.lower()} To replace it, run "
+                "it again with --replace. It is moved aside, not deleted."
+            )
+        with _stopped_by_raising():
+            was_closed = closed.is_closed()
+            closed.close()
+            work = data / restore.FETCHING
+            try:
+                self._restore(database, there, work, data / restore.ASIDE)
+            except restore.NeedsUpdate as newer:
+                raise CommandError(f"{newer} {_update_first()} {UNCHANGED}") from None
+            except (
+                restore.NoBackup, restore.Unreadable, restore.NoRoom, backup.BackupFailed,
+                CopyFailed, MissingKey, BadKey, Database.Error, OSError, ValueError,
+            ) as failed:
+                raise CommandError(f"{failed} {UNCHANGED}") from None
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
+                # Given up before anything was replaced, so the site is as it was.
+                if not was_closed and not closed.restore_unfinished():
+                    closed.open_site()
+
+    def _restore(self, database, there, work, aside):
+        if backup.practice_server():
+            self.stdout.write(
+                "This is a practice server: it reads the real backups and removal list, and "
+                "writes nothing to them."
+            )
+        current = self._current(database) if there else None
+        connection.close()
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir(mode=0o700)
+        self.stdout.write("Looking for the newest good backup. This can take a few minutes.")
+        found = restore.find_backup(work, self._go_older)
+        for why in found.skipped:
+            self.stdout.write(f"Passed over: {why}")
+        made = found.snapshot.made_at
+        self.stdout.write(
+            f"The backup to be restored was made {made:%Y-%m-%d %H:%M} UTC, "
+            f"{backup.how_long_ago(made)}. It holds {found.contents.text}."
+        )
+        if current:
+            self.stdout.write(
+                f"The database here now holds {current.text}. It is moved aside, not deleted."
+            )
+        (name,) = backup.BACKED_UP
+        entries = self._removals(found.folder / name)
+        # Always asked, so that there is a moment to see which backup it is and stop.
+        self._confirm(CONFIRM, "to restore that backup")
+        if entries:
+            total = sum(count for _, count in removals.summary(entries))
+            those = "it" if total == 1 else "those"
+            self._confirm(f"remove {total}", f"to go on, and have {those} carried out")
+        # repeat_removals does nothing that isn't in this.
+        closed.agree(entry.name for entry in entries if entry.doable)
+        closed.begin_restore(made)
+        restore.put_in_place(found.folder / name, database, aside)
+        self.stdout.write("The backup is in place.")
+
+    def _removals(self, database):
+        """Say what on the removal list the backup at `database` hasn't got, which is what
+        will be removed once it is in place. Returns the entries. Without the list there is
+        no restore: it couldn't be finished, and the site would be left stopped.
+        """
+        try:
+            entries, lost = removals.preview(database)
+        except removals.ListUnreadable as why:
+            raise CommandError(
+                "The removal list can't be read just now, so what would be removed can't be "
+                f"shown, and a restore couldn't be finished. {why} Try again when it can. "
+                f"{UNCHANGED}"
+            ) from None
+        if not entries:
+            self.stdout.write(
+                "The backup lacks nothing that is on the removal list, so nothing will be removed."
+            )
+            return entries
+        number = sum(count for _, count in removals.summary(entries))
+        if number == 1:
+            self.stdout.write(
+                "1 removal on the list isn't in that backup. It is carried out once the backup "
+                "is in place, unless it says not. It may be about something newer than the backup."
+            )
+        else:
+            self.stdout.write(
+                f"{number} removals on the list aren't in that backup. They are carried out once "
+                "it is in place, except where it says not. Some may be about things newer than "
+                "the backup."
+            )
+        describe_waiting(self, entries, lost, **self.list_to)
+        return entries
+
+    def _current(self, database):
+        waiting = restore.still_to_send()
+        if waiting:
+            raise CommandError(
+                f"{waiting} removals made on this server haven't reached the removal list yet, "
+                "so restoring now would bring back what they removed. The list can't be "
+                f"reached or written just now. Try again when it can. {UNCHANGED}"
+            )
+        if waiting is None:
+            self.stdout.write(
+                "The database here can't be read, so a removal that had not yet reached the "
+                "removal list isn't known of."
+            )
+        return restore.describe(database)
+
+    def _go_older(self, question) -> bool:
+        self.stdout.write(question)
+        self.stdout.write("It may well be had later: the safe choice is to stop and try again.")
+        try:
+            typed = input(f'Type "{OLDER}" to go on to an older backup, or anything else to stop: ')
+        except EOFError:
+            typed = ""
+        return typed.strip() == OLDER
+
+    def _confirm(self, words, to):
+        try:
+            typed = input(f'Type "{words}" {to}, or anything else to stop: ')
+        except EOFError:
+            typed = ""
+        if typed.strip() != words:
+            raise CommandError(f"Stopped. {UNCHANGED}")
+
+
+def _update_first() -> str:
+    """What to do about a backup from a newer version. bunny updates no server on which a
+    restore is unfinished.
+    """
+    if closed.restore_unfinished():
+        return (
+            "A restore on this server isn't finished, so it can't be updated: build a new "
+            'server with that version, as "If it stops part way" in docs/running/restore.md '
+            "says."
+        )
+    return "Install that one first: sudo bunny update <its commit id>."
+
+
+@contextmanager
+def _stopped_by_raising():
+    """A dropped connection ends the program where it stands, unless it is made to raise: what
+    this run set, closing the site, is then undone on the way out.
+    """
+
+    def stop(signum, frame):
+        for each in STOPPING:
+            signal.signal(each, signal.SIG_IGN)  # nothing more gets in the way of tidying
+        raise SystemExit(128 + signum)
+
+    before = [(each, signal.signal(each, stop)) for each in STOPPING]
+    try:
+        yield
+    finally:
+        for each, handler in before:
+            signal.signal(each, handler)

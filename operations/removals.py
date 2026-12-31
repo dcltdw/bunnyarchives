@@ -6,21 +6,29 @@ can delete from, one entry each: a removal and its row happen together or not at
 neither waits for storage. What couldn't be sent, `send_waiting` sends later.
 
 `register` says what counts as a removal: how to notice one in what a save wrote, and how to
-do it again, which is what a restore does with each entry its database doesn't have.
+do it again, which is what a restore does with each entry its database doesn't have:
+`repeat_missing`. A person is first told how many of each kind there are (`preview`,
+`waiting`, `summary`) and agrees to them, as whoever holds a server that has been broken into
+can add entries that remove what they like.
 """
 
 import json
 import logging
 import os
+import re
 import threading
 import time
+import uuid
 from collections import deque
 from collections.abc import Callable, Iterable
-from datetime import UTC
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
 
-from django.db import transaction
+from django.db import OperationalError, transaction
 from django.utils import timezone
 
+from cipherdb.base import open_file
 from core.models import Change, Grant
 from core.records import all_kinds
 from core.save import (
@@ -28,6 +36,7 @@ from core.save import (
     WHEN_MADE,
     Delete,
     Purge,
+    Refusal,
     Restore,
     Update,
     save,
@@ -56,8 +65,35 @@ WHOSE = {
     "setup_state": None,  # never deleted
 }
 
+# What the row of an entry says when a person has had a restore leave it undone.
+SKIPPED = "skipped"
+_NAME = re.compile(
+    r"[0-9]{4}/[0-9]{2}/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json"
+)
+# What the program writes as what, a kind of record, or the name of a part or a tag. Nothing
+# else is taken from an entry, so nothing from one can disguise what is printed.
+_WORD = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+_SHARES = "shares its id with another entry on the list, so neither is done until one is skipped"
+
+# What a person is told of before agreeing: the words for each kind of removal, in order.
+_ACCOUNTS = "accounts deleted"
+_DELETED = "other records deleted"
+_DETAILS = "people whose details are erased"
+_ERASED = "other records whose details are erased"
+_APPS = "authenticator apps removed or reset"
+_TAKEN = "tags or Roles taken from people"
+_DROPPED = "Roles with tags taken out"
+_PASSWORDS = "passwords blanked, so that each needs a new one"
+_UNKNOWN = "of a kind this version doesn't know, so not carried out"
+_DOUBTFUL = "unreadable or doubtful, so not carried out"
+_LABELS = (
+    _ACCOUNTS, _DELETED, _DETAILS, _ERASED, _APPS, _TAKEN, _DROPPED, _PASSWORDS, _UNKNOWN,
+    _DOUBTFUL,
+)
+
 _kinds = {}  # what -> (find, repeat)
-_new = threading.local()  # .ids: rows this thread has written and not yet tried to send
+# .ids: rows this thread has written and not yet tried to send. .repeating: see _unnoted.
+_new = threading.local()
 
 
 class UnknownKind(Exception):
@@ -92,6 +128,8 @@ def repeat(entry: Removal) -> bool:
 
 def note(changes: tuple[Change, ...]) -> None:
     """Write a row for each removal among these lines. For core.save.on_saved."""
+    if getattr(_new, "repeating", False):
+        return
     found = []
     for what, (find, _) in _kinds.items():
         for row in find(changes):
@@ -107,17 +145,17 @@ def note(changes: tuple[Change, ...]) -> None:
     transaction.on_commit(_send_new, robust=True)
 
 
-def destination() -> str | None:
+def destination(*, reading=False) -> str | None:
     """The address of the list's storage, or None if there is none here.
 
     As for backups: BUNNY_REMOVALS if it is set, and otherwise, except on a practice server,
     the bucket BUNNY_REMOVALS_BUCKET names, which the server has had in its settings since it
-    was built.
+    was built. With `reading`, a practice server works it out too, to restore with.
     """
     if given := os.environ.get("BUNNY_REMOVALS"):
         return given
     bucket = os.environ.get("BUNNY_REMOVALS_BUCKET")
-    if not bucket or backup.practice_server():
+    if not bucket or (not reading and backup.practice_server()):
         return None
     if not backup._BUCKET.fullmatch(bucket):
         raise ValueError(f"BUNNY_REMOVALS_BUCKET is {bucket!r}, which is not a bucket's name.")
@@ -125,7 +163,11 @@ def destination() -> str | None:
 
 
 def entry_name(row: Removal) -> str:
-    return f"{row.made_at.astimezone(UTC):%Y/%m}/{row.id}.json"
+    return _name(row.made_at, row.id)
+
+
+def _name(made_at, row_id) -> str:
+    return f"{made_at.astimezone(UTC):%Y/%m}/{row_id}.json"
 
 
 def entry_data(row: Removal) -> bytes:
@@ -227,6 +269,354 @@ def _send(store, entries, done, until=None) -> None:
 
 def _mark(row_id) -> None:
     Removal.objects.filter(pk=row_id, sent_at=None).update(sent_at=timezone.now())
+
+
+# Repeating, after a restore.
+
+
+class ListUnreadable(Exception):
+    """The list couldn't be read, or isn't this site's. Nothing was repeated, or not all."""
+
+
+class NotAgreed(Exception):
+    """There is something to remove that nobody has been asked about. Nothing was repeated."""
+
+
+@dataclass(frozen=True)
+class Repeated:
+    done: int  # entries that were repeated
+    absent: int  # those about something newer than the backup, so not there to remove
+    refused: tuple[str, ...]  # those that couldn't be: each says which and why
+    repeated: tuple[str, ...] = ()  # what `done` were
+    lost: int = 0  # rows that say their entry was stored, when the list hasn't got it
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One entry that is on the list and has no row here."""
+
+    id: uuid.UUID
+    name: str  # what it is stored under, which is its alone
+    row: Removal | None  # None if it can't be read
+    problem: str = ""  # why it can't be done, if it can't
+    shared: bool = False  # another entry has its id
+    role: str = ""  # the name of the Role it is about, if it is about one that is known
+
+    @property
+    def doable(self) -> bool:
+        """Whether a restore or "open" would try to carry it out."""
+        return not self.problem and self.row.what in _kinds
+
+    @property
+    def handle(self) -> str:
+        """What to call it by: its id, or its name if the id doesn't say which."""
+        return _printable(self.name) if self.shared else str(self.id)
+
+    def described(self) -> str:
+        """By ids, tags and Roles only, as this is printed into logs."""
+        if not (row := self.row):
+            return _printable(f"entry {self.handle}: it {self.problem}")
+        what = f"{row.what} ({row.record_kind} {row.record_id})"
+        if row.names:
+            what += f": {', '.join(row.names)}"
+        if self.role:
+            what += f", the Role {self.role!r}"
+        if row.person_id and row.record_kind != "person":  # else it is said already
+            what += f", of the person {row.person_id}"
+        if self.problem:
+            what += f". It {self.problem}"
+        return _printable(f"entry {self.handle}: {what}")
+
+
+def _printable(text: str) -> str:
+    """With nothing that could move the cursor, turn the text round, or fail to be written."""
+    return "".join(each if each.isprintable() else "?" for each in text)
+
+
+def _role_of(row) -> str:
+    """The name of the Role that an entry is about, or that the grant it is about gave."""
+    role_id = row.record_id
+    if row.record_kind == "grant":
+        grants = Grant.all_objects.filter(pk=row.record_id)
+        role_id = grants.values_list("role_id", flat=True).first()
+    elif row.record_kind != "role":
+        return ""
+    names = all_kinds()["role"].all_objects.filter(pk=role_id)
+    return names.values_list("name", flat=True).first() or ""
+
+
+def waiting() -> list[Entry]:
+    """What `repeat_missing` has still to do here. Raises ListUnreadable."""
+    return _missing()[0]
+
+
+def preview(database) -> tuple[list[Entry], int]:
+    """What there would be to do if the database in the file `database` were put in place:
+    the entries it has no row for, and how many it says are stored aren't there. Nothing is
+    changed, and the database in use isn't asked anything: the Roles named are that
+    backup's. Raises ListUnreadable.
+    """
+    return _missing(*_read_database(database))
+
+
+def summary(entries: list[Entry]) -> list[tuple[str, int]]:
+    """How many of each kind of removal there are among these, in words. Records are
+    counted, so a record that two entries are about counts once.
+    """
+    found = {label: set() for label in _LABELS}
+    for entry in entries:
+        row = entry.row
+        if not entry.doable:
+            found[_DOUBTFUL if entry.problem else _UNKNOWN].add(entry.name)
+            continue
+        if row.what in ("deleted", "purged") and row.record_kind == "authenticator":
+            label = _APPS
+        elif row.what == "deleted":
+            label = _ACCOUNTS if row.record_kind == "person" else _DELETED
+        elif row.what == "purged":
+            label = _DETAILS if row.record_kind == "person" else _ERASED
+        else:
+            label = {
+                "taken-away": _TAKEN,
+                "tags-dropped": _DROPPED,
+                "password-changed": _PASSWORDS,
+            }.get(row.what, _UNKNOWN)
+        found[label].add(row.record_id)
+    return [(label, len(each)) for label, each in found.items() if each]
+
+
+def repeat_missing(agreed: set[str] | None = None) -> Repeated:
+    """Repeat every removal on the list that this database has no row for, oldest first.
+
+    Each is done as the program itself, and its entry is saved as a row under its own id in
+    the same transaction, so that neither happens without the other, and no later restore of
+    this database repeats it. What can't be done is left, and listed in `refused`. Nothing is
+    written to storage, so it works on a practice server too.
+
+    With `agreed`, the names of the entries a person has said may be carried out, raises
+    NotAgreed, having done nothing, if there is one to carry out that isn't among them.
+    """
+    done, absent, refused, repeated = 0, 0, [], []
+    entries, lost = _missing()
+    if agreed is not None:
+        if more := sum(entry.doable and entry.name not in agreed for entry in entries):
+            what = "1 removal on the list hasn't" if more == 1 else (
+                f"{more} removals on the list haven't"
+            )
+            raise NotAgreed(f"{what} been agreed to, so nothing was removed.")
+    for entry in entries:
+        if entry.problem:
+            refused.append(entry.described())
+            continue
+        said = entry.described()
+        try:
+            with transaction.atomic(), _unnoted():
+                there = repeat(entry.row)
+                _keep(entry.row)
+        except (UnknownKind, Refusal) as why:
+            refused.append(_printable(f"{said}. {why}"))
+        except OperationalError:
+            raise  # the database itself, and not this entry
+        except Exception as error:
+            # Its type alone: the text of an error can quote what it was given.
+            refused.append(f"{said}. The program failed while doing it ({type(error).__name__}).")
+        else:
+            if there:
+                done += 1
+                repeated.append(said)
+            else:
+                absent += 1
+    return Repeated(done, absent, tuple(refused), tuple(repeated), lost)
+
+
+def unrepeated(handle: str) -> Entry | None:
+    """The entry called this, if it is on the list and has no row here."""
+    return next((entry for entry in _missing()[0] if entry.handle == handle), None)
+
+
+def skip(entry: Entry) -> None:
+    """Never repeat this entry. It stays on the list, which nothing is deleted from: its row
+    here says that it was skipped, and by what name, and a restore goes by the row.
+    """
+    nothing = uuid.UUID(int=0)
+    read = entry.row
+    _keep(
+        Removal(
+            # Of the name, not the entry's id, which another entry may have.
+            id=uuid.uuid5(uuid.NAMESPACE_URL, f"skipped:{entry.name}".encode(errors="surrogatepass")),
+            what=SKIPPED,
+            names=[entry.name],
+            record_kind=read.record_kind if read else "",
+            record_id=read.record_id if read else nothing,
+            person_id=read.person_id if read else None,
+            change_id=read.change_id if read else nothing,
+            made_at=read.made_at if read else timezone.now(),
+        )
+    )
+
+
+def _keep(row):
+    row.sent_at = timezone.now()  # it is on the list already
+    Removal.objects.bulk_create([row])
+
+
+@contextmanager
+def _unnoted():
+    """While an entry is repeated: the save that does it is not another removal."""
+    before = getattr(_new, "repeating", False)
+    _new.repeating = True
+    try:
+        yield
+    finally:
+        _new.repeating = before
+
+
+# What _missing needs of each row.
+_ROW = ("id", "what", "made_at", "names", "sent_at")
+
+
+def _read_database(database) -> tuple[list[tuple], Callable[[Removal], str]]:
+    """Of the database in this file, which isn't the one in use: its removal rows, as _ROW
+    has them, and a _role_of that goes by its Roles.
+    """
+    roles = all_kinds()["role"]._meta.db_table
+    opened = open_file(database, "database", read_only=True)
+    try:
+        table = Removal._meta.db_table
+        found = []
+        # Not there in a database from before there was a list.
+        if opened.execute("SELECT 1 FROM sqlite_master WHERE name = ?", [table]).fetchone():
+            found = opened.execute(f"SELECT {', '.join(_ROW)} FROM {table}").fetchall()
+        names = dict(opened.execute(f"SELECT id, name FROM {roles}").fetchall())
+        given = dict(opened.execute(f"SELECT id, role_id FROM {Grant._meta.db_table}").fetchall())
+    finally:
+        opened.close()
+    rows = [
+        (
+            uuid.UUID(row_id),
+            what,
+            datetime.fromisoformat(made_at).replace(tzinfo=UTC),  # stored in UTC
+            json.loads(listed),
+            sent_at,
+        )
+        for row_id, what, made_at, listed, sent_at in found
+    ]
+
+    def role_of(row):
+        role_id = row.record_id.hex
+        if row.record_kind == "grant":
+            role_id = given.get(role_id)
+        elif row.record_kind != "role":
+            return ""
+        return names.get(role_id) or ""
+
+    return rows, role_of
+
+
+def _missing(rows=None, role_of=_role_of) -> tuple[list[Entry], int]:
+    """Every entry on the list that this database has no row for, oldest first, and how many
+    that it says are stored aren't there. Raises ListUnreadable. With `rows`, as _ROW has
+    them, and `role_of`, those of another database are gone by.
+
+    An entry is done if there is a row for its whole name, not just for its id. Whoever holds
+    the server can add an entry under another month with the id of a real one: an id that more
+    than one name has is left to a person.
+    """
+    try:
+        address = destination(reading=True)
+        store = storage.open_storage(address, patient=True) if address else None
+    except (ValueError, backup.BackupFailed) as error:
+        raise ListUnreadable(str(error)) from None
+    if store is None:
+        raise ListUnreadable("The removal list isn't set up here: BUNNY_REMOVALS isn't set.")
+    try:
+        listed = sorted(store.names())
+    except (storage.Unreachable, FileNotFoundError) as error:
+        raise ListUnreadable(str(error)) from None
+    skipped, done, sent = set(), {}, set()  # names; `done` gives the id of each row's
+    if rows is None:
+        rows = Removal.objects.values_list(*_ROW)
+    for row_id, what, made_at, names, sent_at in rows:
+        name = names[0] if what == SKIPPED else _name(made_at, row_id)
+        if what == SKIPPED:
+            skipped.add(name)
+        else:
+            done[name] = row_id
+        if sent_at:
+            sent.add(name)
+    lost = sent - set(listed)
+    # A list with nothing on it, or another site's, must not pass for one with nothing to do.
+    if sent and lost == sent:
+        raise ListUnreadable(
+            "Not one of the removals that this database says were stored is there, so this "
+            "isn't this site's list, or it isn't all of it."
+        )
+    with_id = {}  # id -> the names that have it, leaving out what a person has skipped
+    for name in listed:
+        if name not in skipped:
+            with_id.setdefault(_id_of(name), []).append(name)
+    row_names = {row_id: name for name, row_id in done.items()}
+    found = []
+    for name in listed:
+        if name in done or name in skipped:
+            continue
+        entry_id = _id_of(name)
+        shared = len(with_id[entry_id]) > 1 or row_names.get(entry_id, name) != name
+        try:
+            row, problem = _read(entry_id, name, store.get(name))
+        except storage.Refused as error:
+            row, problem = None, f"couldn't be read. {error}"
+        except storage.Unreachable as error:
+            raise ListUnreadable(str(error)) from None
+        except Exception as error:  # this entry's trouble, whatever it is, and no other's
+            row, problem = None, f"couldn't be read ({type(error).__name__})."
+        if shared:
+            problem = f"{problem} It {_SHARES}" if problem else _SHARES
+        role = role_of(row) if row else ""
+        found.append(Entry(entry_id, name, row, problem, shared, role))
+    long_ago = datetime.min.replace(tzinfo=UTC)
+    found.sort(key=lambda entry: (entry.row.made_at if entry.row else long_ago, entry.name))
+    return found, len(lost)
+
+
+def _id_of(name) -> uuid.UUID:
+    """The id an entry's name gives it. Something else on the list gets one made from its
+    name, so that it too can be named.
+    """
+    if found := _NAME.fullmatch(name):
+        return uuid.UUID(found[1])
+    return uuid.uuid5(uuid.NAMESPACE_URL, name.encode(errors="surrogatepass"))
+
+
+def _read(entry_id, name, data) -> tuple[Removal | None, str]:
+    """What `entry_data` wrote, as a row, or else why not. One that doesn't make sense is not
+    guessed at, and nothing in one may stop a restore.
+    """
+    if len(data) > storage.MOST_BYTES:
+        return None, "is far larger than any entry, so it wasn't read"
+    try:
+        found = json.loads(data)
+        if found["version"] != 1:
+            return None, "is written in a way this version doesn't know. It may need: sudo bunny update"
+        row = Removal(
+            id=uuid.UUID(found["id"]),
+            what=found["what"],
+            record_kind=found["record_kind"],
+            record_id=uuid.UUID(found["record_id"]),
+            person_id=uuid.UUID(found["person_id"]) if found["person_id"] else None,
+            names=found["names"],
+            change_id=uuid.UUID(found["change_id"]),
+            made_at=datetime.fromisoformat(found["made_at"]),
+        )
+        if not isinstance(row.names, list) or row.made_at.utcoffset() is None:
+            raise ValueError
+        if not all(_WORD.fullmatch(text) for text in (row.what, row.record_kind, *row.names)):
+            raise ValueError
+        if row.id != entry_id or entry_name(row) != name:
+            return None, "says something different from the name it is under"
+    except Exception:  # whatever it is in it that can't be taken
+        return None, "couldn't be understood"
+    return row, ""
 
 
 # What counts as a removal, and how each is done again.

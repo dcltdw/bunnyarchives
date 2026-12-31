@@ -9,7 +9,8 @@ class Removal(models.Model):
     of the removal itself. IDs and names of parts and tags only, never a value.
 
     Rows are never cleared: a restored database counts a removal as in it already by its
-    having this row.
+    having this row. A row whose `what` is "skipped" is of an entry that a person had a
+    restore leave undone for good: its `names` holds the one name on the list it stands for.
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

@@ -134,6 +134,7 @@ install_main() { # commit, address
 
     recover_if_cut_off
     [[ -z $BUSY ]] || die "An update is running. Try again when it has finished."
+    [[ ! -e $(restore_note) ]] || die "$RESTORE_UNFINISHED"
     # Everything that could be wrong is looked at before anything is changed.
     check_settings
     named=$(setting BUNNY_SITE_ADDRESS)

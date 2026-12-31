@@ -1,0 +1,335 @@
+"""Restoring: which backup is put back, and putting it where the database is.
+
+`manage.py restore_backup` does it, run by "sudo bunny restore" with the site stopped. After
+it come the migrations, and repeating what was removed since the backup
+(operations.removals.repeat_missing). See docs/running/restore.md.
+
+Only the database is put back. The settings and the Caddyfile in a backup are the server's that
+made it: a practice server that took them would think it was the real one.
+"""
+
+import errno
+import os
+import re
+import shutil
+import tempfile
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from django.conf import settings
+from django.db import DatabaseError, connection
+from django.db.migrations.loader import MigrationLoader
+
+from cipherdb.base import Database, open_file
+from operations import backup, closed, removals
+from operations.copy import BadCopy, check_copy
+
+# How hard it looks: this many of one day's backups, and this many days that have something.
+TRIES_A_DAY = 6
+DAYS_TRIED = 5
+# Asked this often, with a pause between, before a backup is said to be out of reach.
+TRIES_TO_READ = 3
+RETRY_PAUSE_SECONDS = 10
+SPARE_BYTES = 256 * 1024 * 1024  # free disk wanted beyond the size of what is fetched
+
+# Folders in the data folder: what restores have replaced, and what one is fetching.
+ASIDE = "before-restore"
+FETCHING = "restoring"
+# How long a database that was set aside is kept: as long as backups are, so that what has been
+# purged doesn't stay on the disk for good.
+KEEP_ASIDE = timedelta(days=30)
+# The names put_in_place gives: when it was set aside, and some letters of its own.
+_SET_ASIDE = re.compile(r"(\d{8}T\d{6}Z)-[a-z0-9_]{8}")
+
+
+class NoBackup(Exception):
+    """No backup can be put back. Its text says what there is."""
+
+
+class NeedsUpdate(Exception):
+    """The backup was made by a newer version of the program than this."""
+
+
+class Unreadable(Exception):
+    """A newer backup is, or may be, there and couldn't be had, and nobody has said to go
+    on to an older one.
+    """
+
+
+class NoRoom(Exception):
+    """The disk is too full to fetch a backup."""
+
+
+@dataclass(frozen=True)
+class Contents:
+    """What a database holds, as far as a person can tell one from another."""
+
+    accounts: int | None  # None: it couldn't be read
+    changed: datetime | None  # when something was last changed
+
+    @property
+    def text(self) -> str:
+        if self.accounts is None:
+            return "a database that can't be read"
+        said = f"{self.accounts} account{'' if self.accounts == 1 else 's'}"
+        if self.changed:
+            return f"{said}, last changed {self.changed:%Y-%m-%d %H:%M} UTC"
+        return f"{said}, with nothing ever changed"
+
+
+@dataclass(frozen=True)
+class Found:
+    snapshot: backup.Snapshot
+    folder: Path  # where its files are now
+    contents: Contents
+    skipped: tuple[str, ...]  # what is newer and couldn't be used, and why
+
+
+def describe(path: Path) -> Contents:
+    try:
+        opened = open_file(path, "database", read_only=True)
+        try:
+            (accounts,) = opened.execute(
+                "SELECT count(*) FROM people_person WHERE NOT deleted"
+            ).fetchone()
+            (changed,) = opened.execute("SELECT max(made_at) FROM core_change").fetchone()
+        finally:
+            opened.close()
+        if changed:
+            changed = datetime.fromisoformat(changed).replace(tzinfo=UTC)
+    except (Database.Error, ValueError):
+        return Contents(None, None)
+    return Contents(accounts, changed)
+
+
+def find_backup(work: Path, go_older: Callable[[str], bool] = lambda question: False) -> Found:
+    """Fetch the newest backup that is whole into a folder under `work`, which must be empty.
+
+    A backup that is fetched and found damaged is passed over, and said. One that can't be
+    fetched, and a day that can't be listed, is tried again, and then passed over only if
+    `go_older`, told what would be lost, says so: it may only be out of reach just now.
+
+    Raises NoBackup, NeedsUpdate, Unreadable or NoRoom.
+    """
+    try:
+        _tried(backup.check_reading)
+    except backup.BackupFailed as failed:
+        raise Unreadable(
+            f"The storage couldn't be read, after {TRIES_TO_READ} tries. {failed} Try again later."
+        ) from None
+    skipped, days = [], 0
+    for day in backup.recent_days():
+        try:
+            copies = _tried(lambda day=day: backup.copies_of(day))
+        except backup.BackupFailed as failed:
+            what = f"What is stored for {day} couldn't be read, after {TRIES_TO_READ} tries."
+            _pass_over(
+                go_older,
+                f"{what} {failed}",
+                f"If an older backup is used, everything saved on {day} is lost, and "
+                "everything else saved since that older one.",
+            )
+            skipped.append(f"{what} {failed}")
+            continue
+        if not copies:
+            continue
+        days += 1
+        agreed = False  # to leaving behind a backup of this day that can't be fetched
+        for number, snapshot in enumerate(copies[:TRIES_A_DAY]):
+            into = work / f"{day}-{number}"
+            made = f"{snapshot.made_at:%Y-%m-%d %H:%M} UTC"
+            _check_room(work, snapshot.size)
+            try:
+                _tried(lambda snapshot=snapshot, into=into: _fetch(snapshot, into))
+                for name in backup.BACKED_UP:
+                    check_copy(into / name)
+                (database,) = backup.BACKED_UP
+                unknown = _unknown_changes(into / database)
+            except (backup.BackupFailed, OSError) as failed:
+                _check_for_full_disk(failed)
+                why = failed.strerror if isinstance(failed, OSError) else failed
+                what = f"The backup of {made} couldn't be fetched, after {TRIES_TO_READ} tries."
+                if not agreed:
+                    _pass_over(
+                        go_older,
+                        f"{what} {why}",
+                        f"If an older one is used, everything saved between it and {made} is "
+                        "lost, and everything saved since.",
+                    )
+                    agreed = True
+                skipped.append(f"{what} {why}")
+            except (BadCopy, Database.Error):
+                _check_room(work, 0)  # a full disk mustn't pass for a damaged backup
+                skipped.append(f"The backup of {made} is damaged, or was made with another key.")
+            else:
+                if unknown:
+                    raise NeedsUpdate(
+                        f"The backup of {made} has database changes that this version doesn't "
+                        f"know ({', '.join(unknown)}), so it was made by a newer version."
+                    )
+                return Found(snapshot, into, describe(into / database), tuple(skipped))
+            shutil.rmtree(into, ignore_errors=True)
+        if days >= DAYS_TRIED:
+            break
+    if not days:
+        raise NoBackup(f"There is no backup in storage from the last {backup.LOOK_BACK_DAYS} days.")
+    raise NoBackup(
+        "Not one backup could be used. If every one of them is damaged, the keys on this "
+        "server are most likely not the ones they were made with. " + " ".join(skipped)
+    )
+
+
+def _tried(do):
+    """Do it, and again if it fails: a passing trouble mustn't cost anything."""
+    for turn in range(1, TRIES_TO_READ + 1):
+        try:
+            return do()
+        except (backup.BackupFailed, OSError) as failed:
+            _check_for_full_disk(failed)
+            if turn == TRIES_TO_READ:
+                raise
+            time.sleep(RETRY_PAUSE_SECONDS)
+
+
+def _fetch(snapshot, into):
+    shutil.rmtree(into, ignore_errors=True)  # what a try before this one left
+    backup.fetch(snapshot, into)
+
+
+def _pass_over(go_older, what, lost):
+    if not go_older(f"{what} {lost}"):
+        raise Unreadable(f"{what} Stopped, so that no more is lost than need be. Try again later.")
+
+
+ROOM = 'Make room (see "If the disk is full" in docs/running/server.md), then restore again.'
+
+
+def _check_room(folder, size):
+    needed = (size or 0) + SPARE_BYTES
+    free = shutil.disk_usage(folder).free
+    if free < needed:
+        raise NoRoom(
+            f"The disk has too little room: {free >> 20} MB is free, and about {needed >> 20} "
+            f"MB is wanted to fetch a backup. {ROOM}"
+        )
+
+
+def _check_for_full_disk(failed):
+    if getattr(failed, "errno", None) == errno.ENOSPC or "no space left" in str(failed).lower():
+        raise NoRoom(f"The disk has too little room to fetch a backup. {ROOM}")
+
+
+def _unknown_changes(path) -> list[str]:
+    """Database changes that the database at `path` has and this version doesn't know."""
+    opened = open_file(path, "database", read_only=True)
+    try:
+        applied = set(opened.execute("SELECT app, name FROM django_migrations").fetchall())
+    finally:
+        opened.close()
+    loader = MigrationLoader(None, ignore_no_migrations=True)
+    known = set(loader.disk_migrations)
+    for migration in loader.disk_migrations.values():
+        known.update(migration.replaces)
+    return sorted(f"{app}.{name}" for app, name in applied - known)
+
+
+def still_to_send() -> int | None:
+    """Send the removals that the database now here still has to, and say how many wait: those
+    would not be on the list to be repeated. None if it can't be read, so that isn't known.
+    """
+    try:
+        size = Path(connection.settings_dict["NAME"]).stat().st_size
+    except FileNotFoundError:
+        size = 0
+    if not size or backup.practice_server():  # nothing made on a practice server is sent
+        return 0
+    try:
+        sent, waiting = removals.send_waiting()
+        while sent and waiting:  # one run stops after a while
+            sent, waiting = removals.send_waiting()
+    except DatabaseError:
+        return None
+    return waiting
+
+
+def put_in_place(new: Path, database: Path, aside: Path) -> None:
+    """Move the database that is there, if any, into a folder of its own in `aside`, and put
+    the file `new` where it was. Nothing is written over, and nothing is lost if this is cut
+    off anywhere: run again, it finishes.
+    """
+    database = Path(database)
+    if database.exists():
+        aside.mkdir(mode=0o700, parents=True, exist_ok=True)
+        kept = Path(tempfile.mkdtemp(prefix=f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-", dir=aside))
+        # These hold changes not yet in the file itself, and go with it.
+        beside = [Path(f"{database}{suffix}") for suffix in ("-wal", "-journal")]
+        if beside := [path for path in beside if path.exists()]:
+            # Copies, not second names: once these are gone from beside the old file, and
+            # until the new one takes its place, whatever opens it must not touch what is kept.
+            for path in (database, *beside):
+                shutil.copyfile(path, kept / path.name)
+                os.chmod(kept / path.name, 0o600)
+                _sync(kept / path.name)
+        else:
+            # A second name for it, so that it stays where it is until the new one does.
+            os.link(database, kept / database.name)
+        for folder in (kept, aside, aside.parent):
+            _sync(folder)
+    # SQLite would take what is beside the old one for part of the new one.
+    for suffix in ("-wal", "-shm", "-journal"):
+        Path(f"{database}{suffix}").unlink(missing_ok=True)
+    os.chmod(new, 0o600)
+    _sync(new)
+    os.replace(new, database)
+    _sync(database.parent)
+
+
+def clear_aside(now: datetime) -> int:
+    """Delete the databases that restores set aside more than KEEP_ASIDE before `now`, and
+    what a cut-off restore had fetched that long ago. Returns how many folders went.
+
+    The daily tidy does this (operations.apps). Only a folder with a name that put_in_place
+    gave goes, and its age is read from the name: a database moved aside keeps the time it was
+    last written, which can be far older. So a folder renamed stays for good. Nothing goes
+    while a restore is unfinished.
+    """
+    if closed.restore_unfinished():
+        return 0
+    data = Path(settings.DATA_DIR)
+    due = []
+    for folder in _folders(data / ASIDE):
+        if not (named := _SET_ASIDE.fullmatch(folder.name)):
+            continue
+        try:
+            when = datetime.strptime(named[1], "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+        except ValueError:
+            continue
+        if now - when > KEEP_ASIDE:
+            due.append(folder)
+    for folder in _folders(data):
+        if folder.name == FETCHING:
+            if now - datetime.fromtimestamp(folder.lstat().st_mtime, UTC) > KEEP_ASIDE:
+                due.append(folder)
+    for folder in due:
+        shutil.rmtree(folder)
+    return len(due)
+
+
+def _folders(folder: Path) -> list[Path]:
+    """The folders in `folder`, not counting links to folders. None if it isn't there."""
+    try:
+        with os.scandir(folder) as entries:
+            return [Path(e.path) for e in entries if e.is_dir(follow_symlinks=False)]
+    except FileNotFoundError:
+        return []
+
+
+def _sync(path):
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)

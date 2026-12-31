@@ -13,6 +13,22 @@ starts a fresh one.
 
 ### Added
 
+- Restoring. `sudo bunny restore` puts the newest good backup back, moving the database that was
+  there aside, removes again whatever the removal list says was removed since, signs everyone out,
+  and starts the site closed to all but root mode. `sudo bunny open` lets everyone back in. A
+  damaged backup is passed over, and said; one that can't be fetched or listed is tried again, and
+  an older one is used only after a separate typed word. A restore that is cut off keeps the site
+  stopped until it is run again. The databases that restores set aside are deleted after 30 days,
+  like backups. What was removed again is also kept in a file for root, and
+  `sudo bunny manage who_is <id>` says who an id is, deleted or not. No backup is made while the
+  site is closed. A removal that can't be repeated keeps the site closed until it is put right, or
+  skipped by its ID after a typed confirmation (`sudo bunny manage repeat_removals --skip <ID>`). A
+  server already built gets all this with `sudo bunny update`. `docs/running/restore.md` says how,
+  including a practice restore in Oregon that writes nothing. Before anything is removed, it says
+  how many removals the backup lacks, by kind, lists them, in a file for root too, and has the
+  number typed, as a server that has been broken into could add to the list; `sudo bunny open` asks
+  the same about anything that has come onto the list since. No restore is begun while the removal
+  list can't be read.
 - The removal list, so that restoring a backup can't bring back what was removed. Deletions,
   purges of personal data (a reset authenticator app among them), Roles and tags taken away from
   people, tags taken out of a Role, and changed passwords are added to the removals bucket as they
@@ -21,7 +37,7 @@ starts a fresh one.
   `bunnyarchives-removals-waiting`, emails 25 to 30 minutes after a removal that is still waiting.
   On a server already built the list starts by itself with `sudo bunny update`, and alerts already
   on need their stack updated: `docs/running/server.md` says how. Removals made before this version
-  aren't on the list. Restoring from it comes next.
+  aren't on the list.
 - Alerts by email. Both volunteers are told when the site doesn't answer for 3 minutes, when the
   last good backup is more than 90 minutes old, when the certificate has less than 14 days left,
   or when less than 15% of the disk is free, and again when it is over. The server measures the

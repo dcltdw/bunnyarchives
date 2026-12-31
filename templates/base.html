@@ -18,6 +18,11 @@
       </form>
     </aside>
   {% endif %}
+  {% if request.viewer.root_mode and request.site_closed %}
+    <aside class="setup-banner" aria-label="Closed">
+      <p>The site is closed to everyone else while the restore is checked. When it is right, run <code>sudo bunny open</code> on the server.</p>
+    </aside>
+  {% endif %}
   {% if setup_banner %}
     <aside class="setup-banner" aria-label="Setup">
       <p>This site isn't open yet.</p>

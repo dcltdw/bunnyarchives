@@ -35,7 +35,8 @@
 #     and makes none.
 #     Its apt settings must win over files in /etc/apt/apt.conf.d whose names start 21.
 #
-#   bunny update <full commit id> | manage <command> ... | status | recover | backup    as root
+#   bunny update <full commit id> | manage <command> ... | status | recover | backup
+#   bunny restore [--replace] | open                                               as root
 #     In PATH, and restic is too. "status" prints the commit that is running. A command that
 #     fails exits with something other than 0.
 #     update fetches, and takes only a commit on the repository's main: else it says "main".
@@ -55,6 +56,16 @@
 #     or "bunny recover", finishes it.
 #     status says to run recover when the site or Caddy is stopped, and, with no update to undo,
 #     recover starts them. manage runs manage.py as the user bunny, with site.env's settings.
+#     restore puts the newest backup back and repeats what was removed since it was made. It
+#     replaces a database only with --replace, asks for the word "restore" first and then, if
+#     anything is to be removed, lists it and asks for "remove" and how many. What it listed is
+#     also added to /var/lib/bunnyarchives-update/to-be-removed.txt, for root. It starts the site
+#     closed: every page but signing in refuses, and nothing is backed up until "bunny open".
+#     What it removed again is kept in /var/lib/bunnyarchives-update/removed-again.txt, for
+#     root. "open" says nothing is open while the site doesn't answer.
+#     While /var/lib/bunnyarchives/restore-unfinished is there, as when a restore was cut off,
+#     the site and Caddy stay stopped, commands say "sudo bunny restore", which finishes it, and
+#     the backup and removals units do nothing without failing.
 #
 #   /opt/bunnyarchives/releases/<commit>/ is the repository at that commit, with its packages,
 #     and /opt/bunnyarchives/current links to the one in use. The site's process works in it.
@@ -1088,6 +1099,128 @@ removals_are_sent() {
     pass "listed"
 }
 
+# ---------------------------------------------------------------- restoring
+
+# The HTTP status of a page, which is left in $WORK/page.
+page_status() { # path
+    curl --silent --output "$WORK/page" --write-out '%{http_code}' --max-time 10 \
+        --resolve "$ADDRESS:443:127.0.0.1" --cacert "$WORK/cert.pem" "https://$ADDRESS$1" || true
+}
+
+expect_closed() {
+    [[ $(page_status /) == 403 ]] || fail "the home page isn't refused while the site is closed"
+    grep -qF "Closed while it is restored" "$WORK/page" || fail "it isn't the closed page"
+    [[ $(page_status /sign-in/) == 200 ]] || fail "nobody can sign in while it is closed"
+    answers || fail "/up/ doesn't answer while the site is closed"
+}
+
+# "bunny restore $@", answering what it asks: the word, and, as there is one removal to carry
+# out again, "remove" with that number.
+restore_works() {
+    local status=0
+    timeout 900 bunny restore "$@" <<<$'restore\nremove 1' >"$WORK/restore.log" 2>&1 || status=$?
+    cat "$WORK/restore.log"
+    ((status == 0)) || fail "bunny restore failed with $status"
+}
+
+restore_and_open() {
+    step "bunny restore puts a backup back, removes again what was removed, and starts closed"
+    local out status had command unit
+    on_site "
+from core.models import Role
+from core.save import SYSTEM, Create, save
+save(Create(Role(name='servertest-restore', tags=['Committer', 'LetterReader'])), by=SYSTEM)
+" || fail "couldn't make a role"
+    hold_the_backups
+    out=$(timeout 600 bunny backup 2>&1) || fail "bunny backup failed: $out"
+    grep -qF "Backed up" <<<"$out" || fail "it made no backup: $out"
+    # Since the backup: an account, which restoring loses, and a tag taken away, which it mustn't.
+    add_person after-the-backup@example.org
+    on_site "
+from core.models import Role
+from core.save import SYSTEM, Update, save, versions
+role = Role.objects.get(name='servertest-restore')
+save(Update(role, {'tags': ['LetterReader']}, versions(role)), by=SYSTEM)
+" || fail "couldn't take the tag away"
+
+    status=0
+    timeout 600 bunny restore >"$WORK/restore.log" 2>&1 || status=$?
+    cat "$WORK/restore.log"
+    ((status != 0 && status != 124)) || fail "it replaced a database without --replace"
+    grep -qF -- --replace "$WORK/restore.log" || fail "it didn't say how to replace it"
+    answers || fail "the site was stopped"
+
+    # Answering only the first question: what it would remove is said, and nothing changes.
+    status=0
+    timeout 900 bunny restore --replace <<<restore >"$WORK/restore.log" 2>&1 || status=$?
+    cat "$WORK/restore.log"
+    ((status != 0 && status != 124)) || fail "it restored without being told to remove"
+    grep -qF "Roles with tags taken out: 1" "$WORK/restore.log" || fail "it didn't say what it would remove"
+    grep -qF "Nothing was replaced" "$WORK/restore.log" || fail "it didn't say nothing was replaced"
+    # The program, which isn't root, is handed this file open.
+    local listed=/var/lib/bunnyarchives-update/to-be-removed.txt
+    [[ $(stat -c '%U %a' "$listed") == "root 600" ]] || fail "$listed isn't root's alone"
+    grep -qF "tags-dropped (role " "$listed" || fail "what it would remove isn't listed in $listed"
+    wait_for 60 "the site to answer" answers
+
+    restore_works --replace
+    grep -qF "Repeated 1 removal" "$WORK/restore.log" || fail "it didn't say what it repeated"
+    local kept=/var/lib/bunnyarchives-update/removed-again.txt
+    [[ $(stat -c '%U %a' "$kept") == "root 600" ]] || fail "$kept isn't root's alone"
+    grep -qF "Repeated 1 removal" "$kept" || fail "what was removed again isn't kept in $kept"
+    expect_answer "['LetterReader'] 0" "
+from core.models import Role
+from people.models import Person
+print('ANSWER', Role.objects.get(name='servertest-restore').tags,
+      Person.all_objects.filter(email='after-the-backup@example.org').count())
+"
+    sound
+    expect_private_data
+    expect_closed
+    out=$(bunny status) || fail "bunny status failed: $out"
+    grep -qF "sudo bunny open" <<<"$out" || fail "status doesn't say the site is closed: $out"
+    had=$(stored_backups)
+    timeout 600 bunny backup || fail "bunny backup failed on a closed site"
+    (($(stored_backups) == had)) || fail "a backup was made while the site was closed"
+    pass "restored, and closed"
+
+    step "A restart leaves it closed, and a restore that isn't finished keeps it stopped"
+    restart_the_machine || fail "the units don't start on a closed site"
+    wait_for 60 "the site to answer" answers
+    expect_closed
+    # As a restore that was cut off after it replaced the database leaves it, with a note
+    # that says nothing sensible: that it is there is what counts.
+    runuser -u bunny -- sh -c "echo garbage >$DATA/restore-unfinished"
+    if restart_the_machine; then fail "the units started on a half restored database"; fi
+    if systemctl is-active --quiet bunnyarchives; then fail "the site was started"; fi
+    if systemctl is-active --quiet caddy; then fail "the web server was started"; fi
+    for command in status "manage check" recover open; do
+        status=0
+        # shellcheck disable=SC2086 # the words of the command
+        out=$(timeout 600 bunny $command 2>&1) || status=$?
+        echo "$out"
+        ((status != 0 && status != 124)) || fail "bunny $command went on"
+        grep -qF "sudo bunny restore" <<<"$out" || fail "bunny $command didn't say to restore"
+    done
+    for unit in backup removals; do
+        systemctl start "bunnyarchives-$unit.service" || fail "the $unit unit failed"
+    done
+    (($(stored_backups) == had)) || fail "a backup was made of an unfinished restore"
+    restore_works
+    wait_for 60 "the site to answer" answers
+    systemctl is-active --quiet caddy || fail "the web server isn't running"
+    expect_closed
+    pass "finished"
+
+    step "bunny open lets everyone back in"
+    timeout 600 bunny open || fail "bunny open failed"
+    [[ $(page_status /) == 200 ]] || fail "the site isn't open"
+    out=$(timeout 600 bunny backup 2>&1) || fail "bunny backup failed: $out"
+    grep -qF "Backed up" <<<"$out" || fail "backups didn't begin again: $out"
+    expect_no_secrets
+    pass "open"
+}
+
 # ---------------------------------------------------------------- a server already built
 
 upgrade_from_main() {
@@ -1892,6 +2025,7 @@ main() {
     installing_again
     stop_automatic_updates # before the next, which counts what the timer alone starts
     health_repeats
+    restore_and_open
     it_comes_back_by_itself
     keys_that_cannot_be_had_are_tried_again
 

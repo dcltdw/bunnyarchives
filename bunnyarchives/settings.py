@@ -84,6 +84,7 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "django.middleware.csp.ContentSecurityPolicyMiddleware",
     "core.middleware.CampaignTime",
+    "operations.middleware.ClosedAfterRestore",
     "first_run.middleware.BootstrapLock",
     "core.middleware.Permissions",  # last: see core/middleware.py
 ]
