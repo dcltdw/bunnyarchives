@@ -202,10 +202,35 @@ and restore the newest backup. If you see that line, either:
 
 - [build a new server](#build-a-new-server), which has the newest version and backs up nothing
   before the restore, or
-- [update this one](server.md#update-the-site), and **straight afterwards** run
-  `sudo systemctl stop bunnyarchives-backup.timer` again: an update first makes a backup of what
-  is on the server, and then starts the hourly backups again, the first of them a minute later.
-  The copy is not changed by that.
+- update this one. **An update can remove an older copy of the database kept on the server**,
+  perhaps one from before the damage. So, in this order:
+
+  1. Set those copies aside, and list what you now have:
+
+     ```sh
+     sudo cp -a /var/lib/bunnyarchives/before-update/. /var/lib/bunnyarchives/set-aside
+     sudo ls /var/lib/bunnyarchives/set-aside
+     ```
+
+     If it says *No such file or directory*, there were none: go on. If it shows any other
+     error, don't update: build a new server.
+  2. [Update the server](server.md#update-the-site).
+  3. **Straight afterwards** run `sudo systemctl stop bunnyarchives-backup.timer` again: an
+     update first makes a backup of what is on the server, and then starts the hourly backups
+     again, the first of them a minute later. The copy you made on the AWS website is not changed
+     by that.
+
+  **Nothing deletes the `set-aside` folder by itself**, and it can hold personal data that has
+  since been erased from the site. Delete it once the restored site is open and right. Whether or
+  not the trouble is sorted out by then, no copy may stay more than 30 days after the date at the
+  start of its name (`20260301T...` was made on 1 March 2026):
+
+  ```sh
+  sudo rm -rf /var/lib/bunnyarchives/set-aside
+  ```
+
+  To delete only one copy that has reached that age:
+  `sudo rm /var/lib/bunnyarchives/set-aside/<FILE>`.
 
 Before it asks anything, it says *The backup is taken from the copy*, and the time the copy is of.
 **See that the backup it offers is from before the damage.** The older it is, the more removals
@@ -473,7 +498,7 @@ Instead, it may say:
 | *Not one backup could be used* | The keys may be wrong: see [If only one region has the keys](server.md#if-only-one-region-has-the-keys), and ask whoever writes the program. If the keys are right, the backups may be damaged: see [Going back to an earlier time](#going-back-to-an-earlier-time). |
 | *Try again later*, *restic failed*, or *Gave up waiting for restic* | The storage couldn't be read. Nothing was replaced. Try again later. |
 | *The disk has too little room* | See [If the disk is full](server.md#if-the-disk-is-full), then restore again. |
-| *so it was made by a newer version* | If it says *sudo bunny update*, update first, with the newest version, then restore again. If it says *build a new server*, see [If it stops part way](#if-it-stops-part-way). |
+| *so it was made by a newer version* | If it says *sudo bunny update*, update first, with the newest version, then restore again. If you are undoing damage, [set the database copies aside](#restore-from-the-copy) before you update. If it says *build a new server*, see [If it stops part way](#if-it-stops-part-way). |
 | *The database couldn't be changed* | The site is kept stopped. Run `sudo bunny restore` once more. If it says the same, see [If it stops part way](#if-it-stops-part-way). |
 | *What was removed hasn't all been repeated* | The same. |
 | *The removal list can't be read just now* | Nothing was replaced. Try again later. If a restore wasn't finished already, the site stays stopped until one is. |
@@ -594,7 +619,8 @@ holds root on the closed site, and can sign in and use it.
 
 Updating while the site is closed still trims the copies of the database from before updates, as
 any update to another version that works does: it keeps only the one it has just made and the two
-newest before it, and removes what a copy that was cut off had left.
+newest before it, and removes what a copy that was cut off had left. **If you restored to undo
+damage, [set those copies aside](#restore-from-the-copy) before you update.**
 
 **Skipping one** means it is never done: what it was to remove stays on the site. Do it only when
 you are sure, or have been told to, for one entry at a time. On the server, with the ID or name
@@ -629,6 +655,9 @@ You should see *The site is open.* It reads the removal list once more first. If
 removed, such as something that has come onto the list since, it says how many of each kind,
 lists each entry as in [step 2](#2-restore-the-backup), and asks you to type `remove` and the
 total. If you type anything else, nothing is removed and the site stays closed.
+
+**If you set database copies aside** before an update, delete them once the site is right:
+[nothing else will](#restore-from-the-copy).
 
 **To leave one of them out**, type anything else, then skip it with the ID or name that follows
 the word *entry* (read [Skipping one](#if-a-removal-could-not-be-repeated) first), and run
