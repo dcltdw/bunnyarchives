@@ -31,7 +31,11 @@ When you have finished, press **Terminate** at the top of that window. It ends y
 1. **Find the version.** On GitHub, open the project and then its list of commits, on `main`.
    Copy the full ID of the one you want: 40 letters and digits, which the copy button beside it
    gives you.
-2. **Update**, with that ID in place of `<ID>`:
+2. **If something on the site has been damaged or lost**, first
+   [set the database copies aside](restore.md#set-the-database-copies-aside): an update can remove
+   the last one from before it.
+
+   Then **update**, with that ID in place of `<ID>`:
 
    ```sh
    sudo bunny update <ID>
@@ -114,7 +118,9 @@ worked, still encrypted, is in `/var/lib/bunnyarchives/before-update`. **Each is
 after it was made**, by the daily tidy, so that what has been purged doesn't stay on the server
 for good. What a copy that was cut off left there goes then too. The tidy deletes none of these
 while the database is damaged, or while the site is closed after a restore: see
-[If the tidy keeps old copies](#if-the-tidy-keeps-old-copies).
+[If the tidy keeps old copies](#if-the-tidy-keeps-old-copies). Once there are three, the next
+update that works removes the oldest: if you may need it,
+[set them aside](restore.md#set-the-database-copies-aside) first.
 
 ## Backups
 
@@ -522,7 +528,8 @@ however old, because they may be needed:
   be needed, ask whoever writes the program before you open the site. Updating while the site is
   closed still trims the copies of the database from before updates, as any update to another
   version that works does: it keeps only the one it has just made and the two newest before it,
-  and removes what a copy that was cut off had left.
+  and removes what a copy that was cut off had left. To keep them through an update,
+  [set them aside](restore.md#set-the-database-copies-aside) first.
 - **If the database in use is damaged, missing or can't be checked**: the old copies may be the
   only good data left.
 
@@ -566,7 +573,10 @@ The tidy checks again each day, so there is nothing to switch back on.
   running or cut off. An update removes these itself.
 
 **Delete nothing else**, and above all nothing in `/var/lib/bunnyarchives` (the database and its
-copies) or `/var/lib/bunnyarchives-update`. If that isn't enough, make the disk bigger.
+copies) or `/var/lib/bunnyarchives-update`. The one exception: the copies **you** put in
+`/var/lib/bunnyarchives/set-aside` are deleted when
+[Delete the copies you set aside](restore.md#delete-the-copies-you-set-aside) says, and not
+sooner to make room. If that isn't enough, make the disk bigger.
 
 **To make the disk bigger**, on the AWS website, in Ohio: **EC2**, **Volumes**, tick the server's
 60 GB disk, **Actions**, **Modify volume**, type the new size, **Modify**. Then
