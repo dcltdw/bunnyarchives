@@ -1,0 +1,153 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  bunnyarchives alerts: both volunteers are emailed when the site doesn't answer, or one of the
+  server's own figures is bad or has stopped arriving (operations/health.py). Make it in N.
+  Virginia, where AWS keeps the results of its uptime checks. See "Turn on the alerts" in
+  docs/running/server.md.
+
+Parameters:
+  SiteAddress:
+    Type: String
+    Description: The web address, such as larp.example.org, without https://
+    AllowedPattern: "[a-z0-9][a-z0-9.-]*"
+    ConstraintDescription: a web address in small letters, such as larp.example.org
+  FirstEmail:
+    Type: String
+    Description: Where one volunteer gets the alerts.
+    AllowedPattern: "[^@ ,]+@[^@ ,]+[.][^@ ,]+"
+    ConstraintDescription: one email address
+  SecondEmail:
+    Type: String
+    Description: Where the other volunteer gets them.
+    AllowedPattern: "[^@ ,]+@[^@ ,]+[.][^@ ,]+"
+    ConstraintDescription: one email address
+
+Rules:
+  OnlyInNorthVirginia:
+    Assertions:
+      - Assert: !Equals [!Ref "AWS::Region", us-east-1]
+        AssertDescription: Make this stack in N. Virginia (us-east-1).
+
+Resources:
+  Topic:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: bunnyarchives alerts
+
+  # AWS sends each address an email first, and nothing more until its link has been pressed.
+  FirstVolunteer:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref Topic
+      Protocol: email
+      Endpoint: !Ref FirstEmail
+
+  SecondVolunteer:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref Topic
+      Protocol: email
+      Endpoint: !Ref SecondEmail
+
+  # Amazon asks for /up/ from around the world. It doesn't look at whether the certificate has
+  # expired, which is why the server reports that itself.
+  HealthCheck:
+    Type: AWS::Route53::HealthCheck
+    Properties:
+      HealthCheckConfig:
+        Type: HTTPS
+        FullyQualifiedDomainName: !Ref SiteAddress
+        Port: 443
+        ResourcePath: /up/
+        EnableSNI: true
+        RequestInterval: 30
+        # The alarm below is what waits, for 3 minutes.
+        FailureThreshold: 1
+      HealthCheckTags:
+        - Key: Name
+          Value: !Ref AWS::StackName
+
+  # In every alarm, a figure that hasn't arrived counts as a bad one: a server that is off, or
+  # can't send, must not look healthy. Each also says when it is over.
+  SiteDown:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: bunnyarchives-site-down
+      AlarmDescription: >-
+        The site doesn't answer. See "What each alert means, and what to do" in
+        docs/running/server.md.
+      Namespace: AWS/Route53
+      MetricName: HealthCheckStatus
+      Dimensions:
+        - Name: HealthCheckId
+          Value: !Ref HealthCheck
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 3
+      ComparisonOperator: LessThanThreshold
+      Threshold: 1
+      TreatMissingData: breaching
+      AlarmActions: [!Ref Topic]
+      OKActions: [!Ref Topic]
+
+  # The server's own figures, which it sends every 5 minutes. Three bad ones in a row, so that
+  # an update or a restart sends no email.
+  BackupTooOld:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: bunnyarchives-backup-too-old
+      AlarmDescription: >-
+        The last good backup is more than 90 minutes old, or the server has stopped saying.
+        See "What each alert means, and what to do" in docs/running/server.md.
+      Namespace: bunnyarchives
+      MetricName: BackupAgeMinutes
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 3
+      ComparisonOperator: GreaterThanThreshold
+      Threshold: 90
+      TreatMissingData: breaching
+      AlarmActions: [!Ref Topic]
+      OKActions: [!Ref Topic]
+
+  CertificateRunningOut:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: bunnyarchives-certificate-running-out
+      AlarmDescription: >-
+        The site's certificate has less than 14 days left or can't be read, or the server has
+        stopped saying. See "What each alert means, and what to do" in docs/running/server.md.
+      Namespace: bunnyarchives
+      MetricName: CertificateDaysLeft
+      Statistic: Minimum
+      Period: 300
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 3
+      ComparisonOperator: LessThanThreshold
+      Threshold: 14
+      TreatMissingData: breaching
+      AlarmActions: [!Ref Topic]
+      OKActions: [!Ref Topic]
+
+  DiskNearlyFull:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: bunnyarchives-disk-nearly-full
+      AlarmDescription: >-
+        Less than 15% of the server's disk is free, or the server has stopped saying. See
+        "What each alert means, and what to do" in docs/running/server.md.
+      Namespace: bunnyarchives
+      MetricName: DiskFreePercent
+      Statistic: Minimum
+      Period: 300
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 3
+      ComparisonOperator: LessThanThreshold
+      Threshold: 15
+      TreatMissingData: breaching
+      AlarmActions: [!Ref Topic]
+      OKActions: [!Ref Topic]
+
+  # The removal list adds its alarm here, with RemovalsWaitingMinutes in operations/health.py.

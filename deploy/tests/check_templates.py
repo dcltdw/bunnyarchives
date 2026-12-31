@@ -11,6 +11,7 @@ this computer, or use the network, standing in.
 """
 
 import fnmatch
+import hashlib
 import json
 import re
 import shutil
@@ -22,6 +23,7 @@ from pathlib import Path
 from cfnlint.decode import decode
 
 AWS = Path(__file__).resolve().parent.parent / "aws"
+ROOT = AWS.parent.parent
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 PARAMETERS = {
     "SiteAddress": "larp.example.org",
@@ -33,7 +35,11 @@ PARAMETERS = {
     "AWS::AccountId": "000000000000",
     "AWS::Partition": "aws",
     "AWS::StackName": "made-up-server",
+    "FirstEmail": "volunteer@example.org",
+    "SecondEmail": "other-volunteer@example.org",
 }
+# Of the Server resource's lines, as the server that exists was made. See server-policy.json.
+SERVER_AS_BUILT = "be73e6059a1158bd3562a26668777a912aa06f923a006f7705fe61baa2c66e08"
 NOTHING = object()  # AWS::NoValue
 BACKUPS = "arn:aws:s3:::made-up-backups"
 REMOVALS = "arn:aws:s3:::made-up-removals"
@@ -211,6 +217,30 @@ class ServerIdentityTests(unittest.TestCase):
         for action in ("s3:PutObject", "s3:DeleteObject", "cloudwatch:PutMetricData"):
             self.assertFalse(may(statements, action, f"{BACKUPS}/x"), action)
 
+    def test_the_real_server_sends_figures_under_our_name_only(self):
+        (statement,) = [
+            s for s in self.statements()
+            if s["Effect"] == "Allow" and "cloudwatch:PutMetricData" in as_list(s["Action"])
+        ]
+        self.assertEqual(as_list(statement["Action"]), ["cloudwatch:PutMetricData"])
+        self.assertEqual(
+            statement["Condition"],
+            {"StringEquals": {"cloudwatch:namespace": health_constant("NAMESPACE")}},
+        )
+        self.assertFalse(
+            [s for s in self.statements("true")
+             if s["Effect"] == "Allow" and "cloudwatch:PutMetricData" in as_list(s["Action"])]
+        )
+
+    def test_it_can_neither_silence_nor_set_off_an_alert(self):
+        for practice in ("true", "false"):
+            for action in (
+                "cloudwatch:SetAlarmState", "cloudwatch:PutMetricAlarm",
+                "cloudwatch:DeleteAlarms", "cloudwatch:DisableAlarmActions", "sns:Publish",
+                "sns:Unsubscribe", "route53:UpdateHealthCheck", "route53:DeleteHealthCheck",
+            ):
+                self.assertFalse(self.may(action, "*", practice), action)
+
     def test_the_server_is_given_no_password_or_key(self):
         text = (AWS / "server.yaml").read_text()
         for forbidden in ("AWS::IAM::AccessKey", "AWS::IAM::User", "AmazonSSMManagedInstanceCore",
@@ -224,6 +254,16 @@ class ServerTests(unittest.TestCase):
 
     def server(self, practice="false"):
         return resources(self.template, practice)["Server"]["Properties"]
+
+    def test_the_server_is_as_it_was_built(self):
+        text = (AWS / "server.yaml").read_text()
+        server = text[text.index("\n  Server:\n") + 1 : text.index("\n  Address:\n") + 1]
+        self.assertEqual(
+            hashlib.sha256(server.encode()).hexdigest(),
+            SERVER_AS_BUILT,
+            "Something under Server changed, if only a comment. A server that exists can then "
+            "not have its stack updated at all (server-policy.json).",
+        )
 
     def test_the_names_and_addresses_are_parameters_and_nothing_is_guessed(self):
         parameters = self.template["Parameters"]
@@ -454,6 +494,129 @@ class StorageTests(unittest.TestCase):
     def test_it_can_only_be_made_in_oregon(self):
         (assertion,) = self.template["Rules"]["OnlyInOregon"]["Assertions"]
         self.assertEqual(assertion["Assert"], {"Fn::Equals": [{"Ref": "AWS::Region"}, "us-west-2"]})
+
+
+def health_source():
+    return (ROOT / "operations" / "health.py").read_text()
+
+
+def health_constant(name):
+    (value,) = re.findall(rf'^{name} = "([^"]+)"', health_source(), re.MULTILINE)
+    return value
+
+
+def figures_sent():
+    return set(re.findall(r'^        \("(\w+)", _\w+\),$', health_source(), re.MULTILINE))
+
+
+class AlertsTests(unittest.TestCase):
+    # Each figure's alert: when, the figure to compare with, and which of a period's values.
+    FIGURES = {
+        "BackupAgeMinutes": ("GreaterThanThreshold", 90, "Maximum"),
+        "CertificateDaysLeft": ("LessThanThreshold", 14, "Minimum"),
+        "DiskFreePercent": ("LessThanThreshold", 15, "Minimum"),
+    }
+
+    def setUp(self):
+        self.template = load("alerts.yaml")
+        self.found = resources(self.template)
+
+    def of_type(self, kind):
+        return [r["Properties"] for r in self.found.values() if r["Type"] == kind]
+
+    def alarms(self):
+        return {a["AlarmName"]: a for a in self.of_type("AWS::CloudWatch::Alarm")}
+
+    def test_the_addresses_are_parameters_and_nothing_is_guessed(self):
+        parameters = self.template["Parameters"]
+        self.assertEqual(set(parameters), {"SiteAddress", "FirstEmail", "SecondEmail"})
+        for name, parameter in parameters.items():
+            self.assertNotIn("Default", parameter, name)
+            self.assertEqual(parameter["Type"], "String", name)
+        for name in ("FirstEmail", "SecondEmail"):
+            pattern = parameters[name]["AllowedPattern"]
+            for good in ("volunteer@example.org", "a.b+site@mail.example.co"):
+                self.assertTrue(re.fullmatch(pattern, good), good)
+            for bad in ("", "volunteer", "a@b", "a b@example.org", "a@example.org,b@example.org"):
+                self.assertFalse(re.fullmatch(pattern, bad), bad)
+        server = load("server.yaml")["Parameters"]["SiteAddress"]["AllowedPattern"]
+        self.assertEqual(parameters["SiteAddress"]["AllowedPattern"], server)
+
+    def test_it_can_only_be_made_where_the_uptime_checks_are_kept(self):
+        (assertion,) = self.template["Rules"]["OnlyInNorthVirginia"]["Assertions"]
+        self.assertEqual(assertion["Assert"], {"Fn::Equals": [{"Ref": "AWS::Region"}, "us-east-1"]})
+
+    def test_both_volunteers_are_emailed(self):
+        self.assertEqual(len(self.of_type("AWS::SNS::Topic")), 1)
+        subscriptions = self.of_type("AWS::SNS::Subscription")
+        self.assertEqual(
+            sorted((s["Protocol"], s["Endpoint"], s["TopicArn"]) for s in subscriptions),
+            [("email", "other-volunteer@example.org", "<Topic>"),
+             ("email", "volunteer@example.org", "<Topic>")],
+        )
+
+    def test_amazon_asks_the_site_whether_it_is_up(self):
+        (check,) = self.of_type("AWS::Route53::HealthCheck")
+        config = check["HealthCheckConfig"]
+        self.assertEqual(
+            {k: config[k] for k in ("Type", "FullyQualifiedDomainName", "Port", "ResourcePath")},
+            {"Type": "HTTPS", "FullyQualifiedDomainName": "larp.example.org", "Port": 443,
+             "ResourcePath": "/up/"},
+        )
+        self.assertIs(config["EnableSNI"], True)  # Caddy needs to be told which site
+        self.assertEqual((config["RequestInterval"], config["FailureThreshold"]), (30, 1))
+
+    def test_a_site_that_has_not_answered_for_3_minutes_is_told_of(self):
+        alarm = self.alarms()["bunnyarchives-site-down"]
+        self.assertEqual(
+            (alarm["Namespace"], alarm["MetricName"], alarm["Statistic"]),
+            ("AWS/Route53", "HealthCheckStatus", "Minimum"),
+        )
+        self.assertEqual(alarm["Dimensions"], [{"Name": "HealthCheckId", "Value": "<HealthCheck>"}])
+        self.assertEqual(
+            (alarm["Period"], alarm["EvaluationPeriods"], alarm["DatapointsToAlarm"]), (60, 3, 3)
+        )
+        self.assertEqual((alarm["ComparisonOperator"], alarm["Threshold"]),
+                         ("LessThanThreshold", 1))
+
+    def test_each_figure_that_is_sent_has_its_alert_and_no_other_has_one(self):
+        ours = [a for a in self.alarms().values() if a["Namespace"] != "AWS/Route53"]
+        self.assertEqual(figures_sent(), set(self.FIGURES))
+        self.assertEqual(sorted(a["MetricName"] for a in ours), sorted(self.FIGURES))
+        for alarm in ours:
+            name = alarm["MetricName"]
+            self.assertEqual(alarm["Namespace"], health_constant("NAMESPACE"), name)
+            self.assertNotIn("Dimensions", alarm, name)  # the figures are sent with none
+            self.assertNotIn("Unit", alarm, name)
+            self.assertEqual(
+                (alarm["ComparisonOperator"], alarm["Threshold"], alarm["Statistic"]),
+                self.FIGURES[name],
+                name,
+            )
+            # 15 minutes of it, so that an update or a restart doesn't send email.
+            self.assertEqual(
+                (alarm["Period"], alarm["EvaluationPeriods"], alarm["DatapointsToAlarm"]),
+                (300, 3, 3),
+                name,
+            )
+
+    def test_no_figure_is_bad_news_and_both_the_start_and_the_end_are_told(self):
+        for name, alarm in self.alarms().items():
+            self.assertEqual(alarm["TreatMissingData"], "breaching", name)
+            self.assertEqual(alarm["AlarmActions"], ["<Topic>"], name)
+            self.assertEqual(alarm["OKActions"], ["<Topic>"], name)
+            self.assertIn("docs/running/server.md", alarm["AlarmDescription"], name)
+        self.assertEqual(len(self.alarms()), 4)
+
+    def test_the_guide_names_each_alert_and_makes_the_stack_as_it_is(self):
+        guide = (ROOT / "docs" / "running" / "server.md").read_text()
+        for name in self.alarms():
+            self.assertIn(name, guide)
+        for parameter in self.template["Parameters"]:
+            self.assertIn(f"ParameterKey={parameter},", guide)
+        for parameter in load("server.yaml")["Parameters"]:
+            # The update of a built server keeps every value.
+            self.assertIn(f"ParameterKey={parameter},UsePreviousValue=true", guide)
 
 
 # What the first start would do to the machine, or fetch, standing in. $T/fail-<name> holds how
