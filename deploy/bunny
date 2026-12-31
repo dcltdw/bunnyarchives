@@ -3,7 +3,8 @@
 #
 #   sudo bunny update <commit>      install that version from main, and go back if it fails
 #   sudo bunny manage <command>...  run one of the site's own commands (manage.py)
-#   sudo bunny status               say what is running
+#   sudo bunny status               say what is running, and when the last good backup was
+#   sudo bunny backup               back up now (the hourly timer does the same)
 #   sudo bunny recover              undo an update that was cut off, or start what is stopped
 #
 # The units also run "bunny keys", "bunny retry-keys", "bunny recover --before-start",
@@ -24,6 +25,7 @@
 #   /opt/bunnyarchives/previous            a link to the one before it, which is kept too
 #   /opt/bunnyarchives/programs            Caddy and restic, each under its checksum
 #   /var/lib/bunnyarchives                 the data: the only folder the site can write in
+#   /var/lib/bunnyarchives/backup          the copy that was last backed up (operations/backup.py)
 #   /var/lib/bunnyarchives-update          the log of the last update, root's only
 #   /etc/bunnyarchives/site.env            the settings. No secrets.
 set -euo pipefail
@@ -45,6 +47,8 @@ WEB_SECONDS=20    # how long the web server has to answer
 START_SECONDS=600 # how long a start waits for a running update to say it may go on
 LOCK_SECONDS=120  # how long to wait for another bunny command to finish
 TIDY_SECONDS=900  # how long the daily tidy waits for an update to finish
+BACKUP_WAIT_SECONDS=900   # how long a backup waits for an update to finish
+UPDATE_BACKUP_SECONDS=300 # how long the backup before an update has
 AGAIN_SECONDS=3   # between the two times a version, or the web server, is asked
 # Free disk an update wants, beyond several times the size of the database, and how much it
 # sets aside for going back, beyond the size of the copy.
@@ -112,7 +116,8 @@ check_settings() {
 }
 
 # ------------------------------------------------------------------- locks
-# An update holds both, alone. Whatever else reads or writes the data shares the second.
+# An update holds both, alone. Whatever else reads or writes the data shares the second. A
+# backup lets go of it once it has copied the database (operations/backup.py).
 
 take_update_lock() {
     install -d -m 700 "$RUN"
@@ -155,7 +160,8 @@ be_bunny() {
     done <"$SITE_ENV"
     umask 077
     # No home and no history file: what is typed in "bunny manage shell" is not kept.
-    to_bunny env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/nonexistent PYTHON_HISTORY=/dev/null \
+    # $BIN first, where the pinned Caddy and restic are: it is /usr/local/bin but in the tests.
+    to_bunny env -i PATH="$BIN:/usr/local/bin:/usr/bin:/bin" HOME=/nonexistent PYTHON_HISTORY=/dev/null \
         LANG=C.UTF-8 TERM="${TERM:-dumb}" ${vars[@]+"${vars[@]}"} BUNNY_KEYS_FILE="$KEYS" "$@"
 }
 # The same, and comes back. The locks are closed first, with "exec": a shell that only
@@ -726,6 +732,18 @@ restore() {
 
 # ------------------------------------------------------------------- updating
 
+# A backup before anything is changed, with the version in use. If it fails the update goes on:
+# it keeps a copy of the database of its own on this server, and may be what puts backups right.
+backup_before_update() { # the folder of the version in use
+    local out worked=1
+    out=$(manage_in "$1" backup --within "$UPDATE_BACKUP_SECONDS" 2>&1) || worked=
+    printf '%s\n' "$out" >>"$STATE/last-update.log" 2>/dev/null || true
+    say "$out"
+    [[ -z $worked ]] || return 0
+    say "WARNING: THE BACKUP BEFORE THIS UPDATE FAILED, for the reason above."
+    say "The update goes on, with its own copy of the database on this server. When it has finished, run: sudo bunny backup"
+}
+
 # A version that doesn't know a change already made to the database is an older one, or one
 # from elsewhere: its program would not suit the data. A version that drops an app, or removes
 # a migration without "replaces", is refused too, and must first remove those rows itself.
@@ -875,6 +893,9 @@ cmd_update() {
     STEP="checking the new version"
     check_release "$new" >>"$STATE/last-update.log" 2>&1
     refuse_unknown_changes "$release" "$new"
+    STEP="backing up"
+    say "Making a backup."
+    backup_before_update "$(release_dir "$OLD")"
     check_room
     refuse_during_upgrade # last, so that there is least time for one to begin
 
@@ -957,6 +978,22 @@ cmd_tidy() {
     manage_in "$release" tidy
 }
 
+cmd_backup() {
+    recover_if_cut_off
+    check_settings
+    if ! take_data_lock -s 0; then
+        say "An update is running. The backup is made when it has finished."
+        take_data_lock -s "$BACKUP_WAIT_SECONDS" ||
+            die "The update is still running, so no backup was made."
+    fi
+    [[ ! -e $(marker) ]] || die "An update was cut off. Run: sudo bunny recover"
+    local release
+    release=$(release_dir "$(current_commit)")
+    cd "$release"
+    # In place of this shell, with the lock, which it lets go of once the database is copied.
+    be_bunny "$(release_python "$release")" manage.py backup --lock-fd 9
+}
+
 cmd_status() {
     local commit site web updating=
     recover_if_cut_off
@@ -970,6 +1007,12 @@ cmd_status() {
     say "Site: $site"
     say "Web server: $web"
     if site_answers; then say "Answers: yes"; else say "Answers: no"; fi
+    local backed_up
+    if backed_up=$(manage_in "$(release_dir "$commit")" backup --last 2>&1); then
+        say "$backed_up"
+    else
+        say "Last good backup: couldn't be found out. $backed_up"
+    fi
     # An update stops things and changes them, so nothing is made of that while one runs.
     if [[ -z $updating ]]; then
         settled "$commit" ||
@@ -1056,7 +1099,7 @@ main() {
     umask 022 # versions are read by bunny, whatever the shell that ran this had
     cd /
     case ${1:-} in
-    update | manage | status | recover | may-serve | tidy | keys | retry-keys | settle)
+    update | manage | status | recover | backup | may-serve | tidy | keys | retry-keys | settle)
         need_root "$@"
         ;;
     esac
@@ -1070,11 +1113,12 @@ main() {
     recover) cmd_recover "${2:-}" ;;
     may-serve) cmd_may_serve ;;
     tidy) cmd_tidy ;;
+    backup) cmd_backup ;;
     keys) cmd_keys ;;
     retry-keys) cmd_retry_keys ;;
     settle) settle ;;
     *)
-        echo "Usage: sudo bunny update <commit> | manage <command>... | status | recover" >&2
+        echo "Usage: sudo bunny update <commit> | manage <command>... | status | recover | backup" >&2
         exit 2
         ;;
     esac

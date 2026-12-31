@@ -1,0 +1,413 @@
+"""Hourly backups: the database, the settings file and the Caddyfile, sent with restic.
+
+Where they go is BUNNY_BACKUPS: a folder's full path, or an address that begins "s3:". Left out on
+a server, it is worked out from BUNNY_BACKUPS_BUCKET, which the server has had in its settings
+since its first start. A practice server works nothing out and never backs up. With neither, as on
+a developer's computer, there are no backups.
+
+Each day, by UTC, has a restic "repository" of its own, such as .../daily/2026-12-29, so that no
+backup needs a file older than itself: the storage removes files 30 days after they were stored.
+The server can't delete them sooner, apart from restic's own lock files.
+
+restic gets the "backup" key as its password, in the environment, and nothing else of ours: not
+where the key file is, and nothing that would let it sign in to AWS as whoever runs this. On the
+server it signs in as the server itself. Everything it is given is already encrypted, or holds no
+secret.
+
+Nothing is backed up until the site has been set up. A server built again starts with an empty
+database, and a backup of that would be the newest one, ahead of what has to be put back.
+
+A backup counts as good, and its time is kept (last_good), only once restic has succeeded and
+lists it. The first of a day also fetches the newest of the day before, and opens it: until that
+has worked, no backup of the day counts as good, though each is still stored.
+"""
+
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+from django.conf import settings
+from django.db import connection
+
+from bunnyarchives.keys import get_key
+from core import policies
+from operations.copy import CopyFailed, check_copy, copy_database
+
+BACKED_UP = ("bunnyarchives.sqlite3",)  # the database files, by the names a backup holds them by
+SETTINGS_FILE = Path("/etc/bunnyarchives/site.env")  # it holds no secrets
+BUCKET_REGION = "us-west-2"  # where the storage stack puts the backups bucket
+
+TAKES_AT_MOST = 45 * 60  # seconds for one backup, all of restic's waiting and retrying included
+LOOKING_TAKES_AT_MOST = 10 * 60  # for one question about what is stored
+# How far back newest_copies looks. The storage keeps a file for 30 days, and removes it some
+# time after that.
+LOOK_BACK_DAYS = 40
+# A day's set whose making was cut off can't be finished or removed, so another is made beside it,
+# with "-2" and then "-3" after the date.
+SETS_A_DAY = 3
+
+_SWITCH = {"": False, "0": False, "off": False, "1": True, "on": True}
+_BUCKET = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
+_NO_SET = 10  # how restic exits when there is nothing at the place it is given
+
+
+class BackupFailed(Exception):
+    """No good backup was made, or what is stored couldn't be read. Its text says why."""
+
+
+class AlreadyRunning(Exception):
+    """Another backup is being made, so this one wasn't."""
+
+
+class Refused(Exception):
+    """A practice server makes no backups."""
+
+
+class NotSetUp(Exception):
+    """The site hasn't been set up, so there is nothing to back up yet."""
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    day: date  # whose set it is in
+    id: str
+    made_at: datetime
+
+
+def practice_server() -> bool:
+    value = os.environ.get("BUNNY_PRACTICE", "")
+    if value not in _SWITCH:
+        raise BackupFailed(f"BUNNY_PRACTICE is {value!r}. Use 1 or on, or 0 or off.")
+    return _SWITCH[value]
+
+
+def destination() -> str | None:
+    """Where the days' sets are kept, or None if there are no backups here."""
+    given = os.environ.get("BUNNY_BACKUPS")
+    if given:
+        if not (given.startswith("s3:") or os.path.isabs(given)):
+            raise BackupFailed(
+                f"BUNNY_BACKUPS is {given!r}. Give a folder's full path, or an address that "
+                'begins "s3:".'
+            )
+        return given.rstrip("/")
+    bucket = os.environ.get("BUNNY_BACKUPS_BUCKET")
+    if not bucket or practice_server():
+        return None
+    if not _BUCKET.fullmatch(bucket):
+        raise BackupFailed(f"BUNNY_BACKUPS_BUCKET is {bucket!r}, which is not a bucket's name.")
+    return f"s3:s3.{BUCKET_REGION}.amazonaws.com/{bucket}/daily"
+
+
+def back_up(now: datetime, *, copied=None, within=TAKES_AT_MOST) -> None:
+    """Make a backup, as of `now`, and keep the time if it is good.
+
+    `copied` is called once the database has been copied, after which it isn't touched. All of
+    restic's work is given up on after `within` seconds. Where there are no backups it does
+    nothing. Raises BackupFailed, CopyFailed, Refused, NotSetUp or AlreadyRunning.
+    """
+    if now.utcoffset() is None:
+        raise ValueError("The time of a backup needs a time zone.")
+    now = now.astimezone(UTC).replace(microsecond=0)
+    if practice_server():
+        raise Refused("This is a practice server, so it makes no backups.")
+    stored = destination()
+    if stored is None:
+        return
+    # The test the site itself goes by. Setup, once finished, stays finished, so what is copied
+    # below is of a set-up site too.
+    if not policies.setup_is_finished():
+        raise NotSetUp("The site isn't set up yet, so there is nothing to back up.")
+    give_up = time.monotonic() + within
+    folder = _own_folder()
+    lock = os.open(folder / "lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise AlreadyRunning("A backup is already running.") from None
+        _clear_leftovers(folder)
+        files = _collect(folder / "files")
+        # So that nothing of ours has the database open while the files are sent.
+        connection.close()
+        if copied:
+            copied()
+        repository = _set_to_write(stored, now.date(), give_up)
+        _send(repository, folder / "files", files, now, give_up)
+        _check_the_day_before(stored, now.date(), folder, give_up)
+        _write(folder / "last-good", now.isoformat())
+    finally:
+        os.close(lock)
+
+
+def last_good() -> datetime | None:
+    """When the last good backup was made, or None if there is none that is known of."""
+    try:
+        return datetime.fromisoformat((Path(settings.DATA_DIR) / "backup" / "last-good").read_text())
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def newest_copies() -> Iterator[Snapshot]:
+    """Every stored backup, the newest first. A day without one is passed over.
+
+    It asks as it goes, so taking the first one asks little. A set that can't be read raises
+    BackupFailed: it is never taken for one that isn't there.
+    """
+    stored = _stored()
+    today = _today()
+    # From tomorrow, in case this computer's clock is behind the one that made them.
+    for back in range(-1, LOOK_BACK_DAYS + 1):
+        yield from _newest_of(stored, today - timedelta(days=back))
+
+
+def fetch(snapshot: Snapshot, into: Path) -> None:
+    """Put a backup's files in the folder `into`, which must be empty or not be there."""
+    _restore(_stored(), snapshot, Path(into), time.monotonic() + TAKES_AT_MOST)
+
+
+def _restore(stored, snapshot, into, give_up):
+    if into.exists() and any(into.iterdir()):
+        raise BackupFailed(f"A backup is only fetched into an empty folder, and {into} isn't one.")
+    into.mkdir(mode=0o700, parents=True, exist_ok=True)
+    repository, _ = _day_set(stored, snapshot.day, give_up)
+    if repository is None:
+        raise BackupFailed(f"There is no backup of {snapshot.day} in storage.")
+    _restic(repository, "restore", "--no-lock", snapshot.id, "--target", into, by=give_up)
+
+
+def _check_the_day_before(stored, day, folder, give_up):
+    """Once a day, see that what was stored yesterday can really be had back."""
+    note = folder / "checked"
+    try:
+        if note.read_text() == day.isoformat():
+            return
+    except FileNotFoundError:
+        pass
+    before = day - timedelta(days=1)
+    into = folder / "checking"
+    try:
+        newest = _newest_of(stored, before, give_up)
+        if newest:
+            _restore(stored, newest[0], into, give_up)
+            for name in BACKED_UP:
+                check_copy(into / name)
+    except (BackupFailed, CopyFailed, OSError) as failed:
+        raise BackupFailed(
+            f"The newest backup of {before} couldn't be fetched and opened, so this one doesn't "
+            f"count as good, though it was stored. {failed}"
+        ) from None
+    finally:
+        shutil.rmtree(into, ignore_errors=True)
+    _write(note, day.isoformat())
+
+
+# ------------------------------------------------------------------ this server's side
+
+
+def _today() -> date:
+    return datetime.now(UTC).date()
+
+
+def _own_folder() -> Path:
+    """Where the copy that is sent is kept, with the lock and the notes."""
+    folder = Path(settings.DATA_DIR) / "backup"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    folder.chmod(0o700)
+    return folder
+
+
+def _clear_leftovers(folder):
+    """What a run that was killed left. Only call it while holding the lock."""
+    shutil.rmtree(folder / "checking", ignore_errors=True)
+    for left in (folder / "files").glob(".*.copying-*"):
+        shutil.rmtree(left, ignore_errors=True)
+
+
+def _collect(files: Path) -> list:
+    """Put what is backed up in one folder, and return the names. The database copy stays
+    there, still encrypted, and each run writes over it.
+    """
+    files.mkdir(mode=0o700, exist_ok=True)
+    # One, as copy_database copies only the one database. A second needs more here.
+    (database,) = BACKED_UP
+    copy_database(files / database)
+    names = [database]
+    for name, source in (
+        ("site.env", SETTINGS_FILE),  # a developer's computer has none
+        ("Caddyfile", Path(settings.BASE_DIR) / "deploy" / "Caddyfile"),
+    ):
+        try:
+            data = Path(source).read_bytes()
+        except FileNotFoundError:
+            (files / name).unlink(missing_ok=True)
+            continue
+        _write(files / name, data)
+        names.append(name)
+    return names
+
+
+def _write(path, content):
+    """Whole or not at all, and readable by its owner only."""
+    data = content.encode() if isinstance(content, str) else content
+    new = Path(f"{path}.new")
+    new.unlink(missing_ok=True)
+    with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as file:
+        os.fchmod(file.fileno(), 0o600)
+        file.write(data)
+        file.flush()
+        os.fsync(file.fileno())
+    os.replace(new, path)
+
+
+# ------------------------------------------------------------------ the storage's side
+
+
+def _stored() -> str:
+    stored = destination()
+    if stored is None:
+        raise BackupFailed("Backups aren't set up here: BUNNY_BACKUPS isn't set.")
+    return stored
+
+
+def _sets(stored, day) -> list:
+    """The places that a day's set can be, the usual one first."""
+    first = f"{stored}/{day.isoformat()}"
+    return [first, *(f"{first}-{number}" for number in range(2, SETS_A_DAY + 1))]
+
+
+def _exists(repository, give_up) -> bool:
+    done = _run(repository, "cat", "config", "--no-lock", by=give_up)
+    if done.returncode not in (0, _NO_SET):
+        raise _failure(done, repository)
+    return done.returncode == 0
+
+
+def _set_to_write(stored, day, give_up) -> str:
+    """The day's set, made if there is none. A day has one that can be read: the first of its
+    places that restic finds a set at.
+    """
+    places = _sets(stored, day)
+    for repository in places:
+        if _exists(repository, give_up):
+            return repository
+    for repository in places:
+        done = _run(repository, "init", by=give_up)
+        if done.returncode == 0:
+            return repository
+        # A set that has its key and not its settings file: see SETS_A_DAY. Anything else
+        # that goes wrong must not use up the day's other places.
+        if "already contains" not in done.stderr:
+            raise _failure(done, repository)
+    raise BackupFailed(f"Every one of the sets for {day} is half made, so none can be written.")
+
+
+def _send(repository, folder, names, now, give_up):
+    done = _restic(
+        repository,
+        "backup", "--json", "--host", "bunnyarchives", "--time", f"{now:%Y-%m-%d %H:%M:%S}",
+        *names,
+        by=give_up,
+        cwd=folder,  # so that the backup holds the names alone, not this server's folders
+    )
+    made = None
+    for line in done.stdout.splitlines():
+        try:
+            message = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(message, dict) and message.get("message_type") == "summary":
+            made = message.get("snapshot_id")
+    listed = _snapshots(repository, give_up) or []
+    if not made or not any(each["id"] == made for each in listed):
+        raise BackupFailed("restic finished, but doesn't list the new backup.")
+
+
+def _snapshots(repository, give_up=None) -> list | None:
+    """What is in a set, or None if there is no set there."""
+    done = _run(repository, "snapshots", "--no-lock", "--json", by=give_up)
+    if done.returncode == _NO_SET:
+        return None
+    if done.returncode:
+        raise _failure(done, repository)
+    try:
+        return json.loads(done.stdout) or []
+    except ValueError:
+        raise BackupFailed(f"restic's list of {repository} can't be read.") from None
+
+
+def _day_set(stored, day, give_up=None) -> tuple:
+    """Where the day's set is and what it lists, or (None, []) if there is none."""
+    for repository in _sets(stored, day):
+        listed = _snapshots(repository, give_up)
+        if listed is not None:
+            return repository, listed
+    return None, []
+
+
+def _newest_of(stored, day, give_up=None) -> list:
+    """One day's backups, the newest first."""
+    _, listed = _day_set(stored, day, give_up)
+    found = [Snapshot(day, each["id"], _when(each["time"])) for each in listed]
+    return sorted(found, key=lambda snapshot: snapshot.made_at, reverse=True)
+
+
+def _when(text):
+    return datetime.fromisoformat(text).astimezone(UTC)
+
+
+# ------------------------------------------------------------------ restic
+
+
+def _environment():
+    """All that restic is told besides its arguments. With no home folder and no AWS_
+    variables, the only sign-in it can find is the server's own.
+    """
+    kept = {name: os.environ[name] for name in ("PATH", "TMPDIR") if name in os.environ}
+    return {**kept, "HOME": "/nonexistent", "TZ": "UTC", "RESTIC_PASSWORD": get_key("backup")}
+
+
+def _run(repository, *arguments, by=None, cwd=None) -> subprocess.CompletedProcess:
+    """Run restic on one set. `by` is the monotonic time to give up at."""
+    left = LOOKING_TAKES_AT_MOST if by is None else max(by - time.monotonic(), 1)
+    command = ["restic", "--no-cache", "--repo", repository, *map(str, arguments)]
+    try:
+        return subprocess.run(
+            command,
+            cwd=cwd,
+            env=_environment(),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=left,
+        )
+    except subprocess.TimeoutExpired:
+        reason = f"Gave up waiting for restic, which was working on {repository}."
+    except FileNotFoundError:
+        reason = "restic isn't installed, or isn't on PATH."
+    # Raised out here, so that the error holds nothing of what restic was given.
+    raise BackupFailed(reason)
+
+
+def _restic(repository, *arguments, by=None, cwd=None):
+    """The same, and anything but success is a failure."""
+    done = _run(repository, *arguments, by=by, cwd=cwd)
+    if done.returncode:
+        raise _failure(done, repository)
+    return done
+
+
+def _failure(done, repository) -> BackupFailed:
+    said = done.stderr.replace(get_key("backup"), "[hidden]").strip().splitlines()[-4:]
+    return BackupFailed(
+        f"restic failed (exit {done.returncode}) on {repository}: {' / '.join(said) or 'it said nothing'}"
+    )
