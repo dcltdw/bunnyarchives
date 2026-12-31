@@ -7,6 +7,9 @@ from core import tidy
 
 class Command(BaseCommand):
     help = "Clear old change log lines, run-out sign-ins and whatever else is past its time."
+    # Django's own checks open the database, so a damaged one would stop this with a traceback
+    # before tidy could say what it keeps, and who to tell. An update runs the checks itself.
+    requires_system_checks = []
 
     def handle(self, *args, **options):
         # Counts only: what a command prints can end up in a log.

@@ -62,6 +62,20 @@ _SLACK = datetime.timedelta(days=1)
 
 # What it clears -> how. Each takes the time now and returns how many went.
 _jobs: dict[str, Callable[[datetime.datetime], int]] = {}
+# The same, for those that delete files and write nothing to the database. They come after the
+# others, outside any transaction, so that what they look at first holds up nobody's saving.
+_file_jobs: dict[str, Callable[[datetime.datetime], int]] = {}
+# Said when the tidying of the database fails, so the jobs above aren't run.
+_STOPPED = (
+    "Tidying stopped on an error, so every old copy of the database was kept, however old: "
+    "the database may be damaged. Delete nothing, and tell whoever writes the program."
+)
+
+
+class Kept(Exception):
+    """Raised by a job for files that has kept what it would have deleted. Its text says what
+    it kept, why, and what to do, for whoever runs tidy. The other jobs go on.
+    """
 
 
 def may_clear(change: Change) -> bool:
@@ -77,14 +91,19 @@ def may_clear(change: Change) -> bool:
     return not change.always_logged
 
 
-def add_job(what: str, job: Callable[[datetime.datetime], int]) -> None:
+def add_job(
+    what: str, job: Callable[[datetime.datetime], int], *, files_only: bool = False
+) -> None:
     """Have `run` clear something of another app's as well, as the program starts.
 
     `what` says what it is, for the command to print. core can't import that app, so it asks
     to be told. The job can't write records or the log.
+
+    With `files_only` it writes nothing to the database: see _file_jobs. It may raise Kept.
     """
+    jobs, others = (_file_jobs, _jobs) if files_only else (_jobs, _file_jobs)
     # The same one again is fine: an app may be made ready more than once, as in tests.
-    if _jobs.setdefault(what, job) is not job:
+    if what in others or jobs.setdefault(what, job) is not job:
         raise ValueError(f"There is already another tidy job for {what}.")
 
 
@@ -198,13 +217,26 @@ def run(
 ) -> list[tuple[str, int]]:
     """Clear away what is due. Returns what, and how many of each.
 
-    `say` is told, in words for whoever runs it, if the clock looks wrong.
+    `say` is told, in words for whoever runs it, if the clock looks wrong, and if files that
+    were due are kept. If the database can't be tidied, no job for files is run.
     """
     now = now or timezone.now()
-    # By age first: the other way takes lines that show what the time was.
-    old = _clear_old(now, say or (lambda message: None))
-    done = [("Change log lines", old + _clear_unlogged())]
-    for what, job in _jobs.items():
-        with transaction.atomic():
+    say = say or (lambda message: None)
+    try:
+        # By age first: the other way takes lines that show what the time was.
+        old = _clear_old(now, say)
+        done = [("Change log lines", old + _clear_unlogged())]
+        for what, job in _jobs.items():
+            with transaction.atomic():
+                done.append((what, job(now)))
+    except Exception:
+        if _file_jobs:
+            say(_STOPPED)
+        raise
+    for what, job in _file_jobs.items():
+        try:
             done.append((what, job(now)))
+        except Kept as kept:
+            say(str(kept))
+            done.append((what, 0))
     return done

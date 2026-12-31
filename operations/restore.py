@@ -24,8 +24,9 @@ from django.db import DatabaseError, connection
 from django.db.migrations.loader import MigrationLoader
 
 from cipherdb.base import Database, open_file
+from core import tidy
 from operations import backup, closed, removals
-from operations.copy import BadCopy, check_copy
+from operations.copy import BadCopy, check_copy, check_live
 
 # How hard it looks: this many of one day's backups, and this many days that have something.
 TRIES_A_DAY = 6
@@ -306,7 +307,8 @@ def clear_aside(now: datetime) -> int:
     The daily tidy does this (operations.apps). Only a folder with a name that put_in_place
     gave goes, and its age is read from the name: a database moved aside keeps the time it was
     last written, which can be far older. So a folder renamed stays for good. Nothing goes
-    while a restore is unfinished.
+    while a restore is unfinished, nor unless the database passes its checks: tidy.Kept is
+    raised then, saying what was kept.
     """
     if closed.restore_unfinished():
         return 0
@@ -325,6 +327,7 @@ def clear_aside(now: datetime) -> int:
         if folder.name == FETCHING:
             if now - datetime.fromtimestamp(folder.lstat().st_mtime, UTC) > KEEP_ASIDE:
                 due.append(folder)
+    _keep_unless_whole(due, "old databases that restores set aside or had fetched")
     for folder in due:
         shutil.rmtree(folder)
     return len(due)
@@ -338,18 +341,14 @@ def clear_update_copies(now: datetime) -> int:
     The daily tidy does this (operations.apps). Only a file with a name that deploy/bunny or
     deploy/install.sh gave goes, or a folder named for such a file as operations.copy names
     what it works in, and its age is read from the name. Links are not followed. Nothing goes
-    while the database is missing or empty, as the copies may then be all that is left, and
-    their being there stops deploy/install.sh from making a new one. Nor while a restore is
-    unfinished.
+    while a restore is unfinished. Nor unless the database passes its checks: while it is
+    damaged, missing or empty the copies may be all that is left, and their being there stops
+    deploy/install.sh from making a new one. tidy.Kept is raised then, saying what was kept.
 
     The copy that an unfinished update has to go back to is kept by deploy/bunny, which runs
     no tidy while there is a note of one. That note is root's, so it can't be read here.
     """
-    try:
-        size = Path(connection.settings_dict["NAME"]).stat().st_size
-    except FileNotFoundError:
-        size = 0
-    if not size or closed.restore_unfinished():
+    if closed.restore_unfinished():
         return 0
     copies, left = [], []
     try:
@@ -371,11 +370,30 @@ def clear_update_copies(now: datetime) -> int:
                     found.append(Path(entry.path))
     except FileNotFoundError:
         return 0
+    _keep_unless_whole(copies + left, "old copies of the database from before updates")
     for copy in copies:
         copy.unlink()
     for folder in left:
         shutil.rmtree(folder)  # a link inside goes, and not what it leads to
     return len(copies) + len(left)
+
+
+def _keep_unless_whole(due: list[Path], what: str) -> None:
+    """Raise tidy.Kept, so that nothing in `due` is deleted, unless the database passes its
+    checks now. They take a while on a big one, so nothing is checked while nothing is due.
+    """
+    if not due:
+        return
+    try:
+        check_live(connection.settings_dict["NAME"])
+    except BadCopy as failed:
+        data = Path(settings.DATA_DIR)
+        names = ", ".join(sorted(str(path.relative_to(data)) for path in due))
+        raise tidy.Kept(
+            f"Nothing was deleted of the {what}. Kept, though past 30 days ({len(due)} in "
+            f"{data}): {names}. They may be the only good data left. Why: {failed} "
+            "Delete nothing, and tell whoever writes the program."
+        ) from None
 
 
 def _folders(folder: Path) -> list[Path]:

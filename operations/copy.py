@@ -19,6 +19,7 @@ itself: others could then move pages, or empty the -wal, in the middle of the co
 nothing else: no key, and what it copies stays encrypted.
 """
 
+import contextlib
 import os
 import shutil
 import subprocess
@@ -110,20 +111,48 @@ def check_copy(path: Path) -> None:
             busy, _, _ = opened.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
             if busy:
                 raise BadCopy(f"{path} is in use, so it couldn't be checked.")
-            if opened.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
-                raise BadCopy(damaged)
-            # Every page's checksum, those that hold nothing just now too.
-            if opened.execute("PRAGMA cipher_integrity_check").fetchall():
-                raise BadCopy(damaged)
-            # A database that SQLite made new, say for a wrong name, passes the checks above.
-            if not opened.execute(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'django_migrations'"
-            ).fetchone():
-                raise BadCopy(f"{path} is not a bunnyarchives database: it lacks our tables.")
+            _check_whole(opened, path, damaged)
         finally:
             opened.close()
     except (Database.Error, UnicodeDecodeError):
         raise BadCopy(damaged) from None
+
+
+def check_live(path: Path) -> None:
+    """Raise BadCopy unless the database in use, at `path`, is whole, by the same checks as a
+    copy. Anything that stops a check from running raises it too: what isn't known to be
+    whole isn't taken to be.
+
+    It reads on a connection of its own that can't write, so saving goes on meanwhile. Not to
+    be called while this process holds the write lock, which would hold saving off.
+    """
+    path = Path(path)
+    try:
+        if not path.stat().st_size:
+            raise BadCopy(f"There is no database at {path}: the file is empty.")
+        damaged = f"The database at {path} is damaged, or couldn't be checked."
+        with contextlib.closing(open_file(path, "database", read_only=True)) as opened:
+            _check_whole(opened, path, damaged)
+    except BadCopy:
+        raise
+    except FileNotFoundError:
+        raise BadCopy(f"There is no database at {path}.") from None
+    except Exception:
+        raise BadCopy(f"The database at {path} is damaged, or couldn't be checked.") from None
+
+
+def _check_whole(opened, path, damaged):
+    """SQLite's check, SQLCipher's, and that the tables are ours."""
+    if opened.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+        raise BadCopy(damaged)
+    # Every page's checksum, those that hold nothing just now too.
+    if opened.execute("PRAGMA cipher_integrity_check").fetchall():
+        raise BadCopy(damaged)
+    # A database that SQLite made new, say for a wrong name, passes the checks above.
+    if not opened.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'django_migrations'"
+    ).fetchone():
+        raise BadCopy(f"{path} is not a bunnyarchives database: it lacks our tables.")
 
 
 def _refuse_a_missing_database(source):

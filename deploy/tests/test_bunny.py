@@ -707,6 +707,22 @@ class BunnyTests(BunnyTestCase):
         self.assertEqual(done.returncode, 0, done.output)
         self.assertFalse(left.exists(), done.output)
 
+    def test_the_tidy_keeps_the_copies_while_the_database_is_damaged(self):
+        copy = self.old_copy()
+        data = bytearray(self.database.read_bytes())
+        data[-4096:] = bytes([0xA5]) * 4096  # its last page, overwritten
+        self.database.write_bytes(data)
+        done = self.bunny("main tidy")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertTrue(copy.exists(), done.output)
+        self.assertIn("Nothing was deleted", done.output)
+        self.assertIn("tell whoever writes the program", done.output)
+
+    def test_the_usage_message_names_the_tidy(self):
+        done = self.bunny("main no-such-command")
+        self.assertEqual(done.returncode, 2, done.output)
+        self.assertIn("| tidy", done.output)
+
     def test_nothing_else_runs_during_an_update(self):
         holding = "take_update_lock && take_data_lock -x 0 || exit 9\n"
 

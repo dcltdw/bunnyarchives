@@ -112,7 +112,8 @@ Going back after an update that worked would also lose whatever was saved since,
 writes the program. A copy of the database from before each of the last three updates that
 worked, still encrypted, is in `/var/lib/bunnyarchives/before-update`. **Each is deleted 30 days
 after it was made**, by the daily tidy, so that what has been purged doesn't stay on the server
-for good. What a copy that was cut off left there goes then too.
+for good. What a copy that was cut off left there goes then too. The tidy deletes none of these
+while the database is damaged: see [If the tidy keeps old copies](#if-the-tidy-keeps-old-copies).
 
 ## Backups
 
@@ -412,7 +413,9 @@ which.
 
 ## Run a command
 
-The site's own commands, those that the README starts with `python manage.py`, are run like this:
+The site's own commands, those that the README starts with `python manage.py`, are run like this.
+The one exception is `tidy`, which is run as `sudo bunny tidy`: that checks the server's clock
+first, as a wrong clock can make it delete too much.
 
 ```sh
 sudo bunny manage <command>
@@ -466,6 +469,33 @@ version would start on a half-changed database.
 If it says *The old version was put back, but doesn't answer*, the data is back and the trouble
 is something else: `sudo journalctl -u bunnyarchives -n 50` shows what the site says as it
 starts.
+
+## If the tidy keeps old copies
+
+Each day the tidy deletes old copies of the database that are past their 30 days: those made
+before updates, and those that a restore set aside. First it checks that the database in use is
+healthy. **If it is damaged, missing or can't be checked, every old copy is kept**, because they
+may be the only good data left.
+
+The tidy emails nobody. A damaged database also stops the hourly backups, so the alert
+[Backups are too old](#backups-are-too-old) will most likely arrive if your alerts are on. You see
+what the tidy kept when you run `sudo bunny tidy`, or in what the daily one said:
+
+```sh
+sudo journalctl -u bunnyarchives-tidy -n 30
+```
+
+It says one of these, with *tell whoever writes the program*:
+
+- *Nothing was deleted of the old ...*, followed by what was kept, where it is, and why.
+- *Tidying stopped on an error, so every old copy of the database was kept*. It stopped before
+  it got as far as the copies.
+
+**Do as it says**: delete nothing, and tell whoever writes the program. Send them those lines.
+Ask them before you restore or change anything. Once the database is healthy again, the next
+daily tidy deletes the old copies that are past their time.
+
+The tidy checks again each day, so there is nothing to switch back on.
 
 ## If the disk is full
 

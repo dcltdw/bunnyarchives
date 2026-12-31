@@ -1334,7 +1334,7 @@ main() {
     retry-keys) cmd_retry_keys ;;
     settle) settle ;;
     *)
-        echo "Usage: sudo bunny update <commit> | manage <command>... | status | recover | backup | restore [--replace] | open" >&2
+        echo "Usage: sudo bunny update <commit> | manage <command>... | status | recover | backup | restore [--replace] | open | tidy" >&2
         exit 2
         ;;
     esac

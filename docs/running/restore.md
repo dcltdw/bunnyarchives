@@ -189,7 +189,9 @@ empty one. It is moved into a folder of its own in `/var/lib/bunnyarchives/befor
 for the time it was set aside.
 
 Those folders are deleted after 30 days, as backups are, by the daily tidy, so that what has been
-purged doesn't stay on the server for good. To keep one longer, give it another name:
+purged doesn't stay on the server for good. (Not while the database is damaged: see
+[If the tidy keeps old copies](server.md#if-the-tidy-keeps-old-copies).) To keep one longer, give
+it another name:
 
 ```sh
 sudo ls /var/lib/bunnyarchives/before-restore

@@ -12,7 +12,11 @@ class OperationsConfig(AppConfig):
         from operations import removals, restore
 
         on_saved(removals.note)
-        tidy.add_job("Old databases that restores set aside", restore.clear_aside)
         tidy.add_job(
-            "Old copies of the database from before updates", restore.clear_update_copies
+            "Old databases that restores set aside", restore.clear_aside, files_only=True
+        )
+        tidy.add_job(
+            "Old copies of the database from before updates",
+            restore.clear_update_copies,
+            files_only=True,
         )

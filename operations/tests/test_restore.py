@@ -1213,14 +1213,18 @@ class UpdateCopiesTidyTests(BunnyTestCase):
         old = self.copy(self.NOW - self.MONTH * 10)
         left = self.left(self.NOW - self.MONTH * 10)
         database = self.data / "bunnyarchives.sqlite3"
+        whole = connection.settings_dict["NAME"]
         with mock.patch.dict(connection.settings_dict, NAME=str(database)):
-            self.assertEqual(restore.clear_update_copies(self.NOW), 0)
+            with self.assertRaises(tidy.Kept):
+                restore.clear_update_copies(self.NOW)
             database.touch()
-            self.assertEqual(restore.clear_update_copies(self.NOW), 0)
+            with self.assertRaises(tidy.Kept):
+                restore.clear_update_copies(self.NOW)
             self.assertTrue(old.exists())
             self.assertTrue(left.exists())
-            database.write_bytes(b"made up")
-            self.assertEqual(restore.clear_update_copies(self.NOW), 2)
+        # The control, with the test's own database, which passes the checks.
+        self.assertEqual(connection.settings_dict["NAME"], whole)
+        self.assertEqual(restore.clear_update_copies(self.NOW), 2)
         self.assertFalse(old.exists())
         self.assertFalse(left.exists())
 
