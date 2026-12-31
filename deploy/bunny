@@ -9,6 +9,7 @@
 #   sudo bunny recover              undo an update that was cut off, or start what is stopped
 #   sudo bunny restore [--replace]  put the newest good backup back (docs/running/restore.md)
 #   sudo bunny open                 let everyone back in, once a restore has been checked
+#   sudo bunny tidy                 clear what is past its time (a timer does it each day)
 #
 # The units also run "bunny keys", "bunny retry-keys", "bunny recover --before-start",
 # "bunny may-serve", "bunny tidy" and "bunny send-removals", and an update runs "bunny settle".
@@ -37,6 +38,8 @@
 #   /var/lib/bunnyarchives/backup          the copy that was last backed up (operations/backup.py)
 #   /var/lib/bunnyarchives/before-restore  the databases that restores have replaced, each for 30
 #     days (operations/restore.py)
+#   /var/lib/bunnyarchives/before-update   the copies of the database from before updates: the
+#     last three, each for 30 days at most (operations/restore.py)
 #   /var/lib/bunnyarchives-update          the log of the last update, root's only,
 #     removed-again.txt, what restores have removed again, and to-be-removed.txt, what
 #     "restore" and "open" have asked about
@@ -251,7 +254,8 @@ install_units() {
 
 # After an update that worked: keeps the copy just made and the two newest before it. Run as
 # bunny, whose folder it is. A failed try's copy is removed when it is put back, so these are
-# the copies from before the last three updates that worked.
+# the copies from before the last three updates that worked. The daily tidy also deletes each
+# after 30 days (operations/restore.py).
 prune_copies() {
     as_bunny python3 -I -c '
 import shutil, sys
@@ -1125,6 +1129,8 @@ cmd_open() {
 cmd_manage() {
     [[ ${1:-} != restore_backup ]] ||
         die "Use: sudo bunny restore, which stops the site first. Nothing was done."
+    [[ ${1:-} != tidy ]] ||
+        die "Use: sudo bunny tidy, which checks the server's clock first: a wrong clock can delete too much. Nothing was done."
     recover_if_cut_off
     check_settings
     take_data_lock -s 0 ||
@@ -1145,6 +1151,7 @@ cmd_tidy() {
         return 0
     fi
     take_data_lock -s "$TIDY_SECONDS" || die "$(busy_with) is running, so nothing was tidied."
+    # While there is a note, nothing is tidied: the copy it names must not be deleted as old.
     [[ ! -e $(marker) ]] || die "An update was cut off. Run: sudo bunny recover"
     if [[ -e $(restore_note) ]]; then
         say "A restore isn't finished, so nothing was tidied."

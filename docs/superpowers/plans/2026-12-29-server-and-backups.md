@@ -382,6 +382,9 @@ def test_a_failed_copy_leaves_no_file_and_releases_the_lock(self): ...
   `/opt/bunnyarchives/releases/<commit>`, and a link names the current one.
   1. Fetch and install the new version beside the old one, and run `manage.py check`.
   2. Stop the site. Copy the database to `before-update/`, keeping the last three.
+     The daily tidy also deletes each copy 30 days after it was made, like backups: kept longer,
+     it would hold what was purged later (dcltdw's decision, 2026-12-31). What a copy that was
+     cut off left there goes at the same age.
   3. Migrate, switch the link, start, and wait up to 30 seconds for `/up/`.
   4. If any of step 3 fails, put back the copy and the link, start the old version, and say so.
 - [ ] **Step 6: Write the units.** The site runs as `bunny` with `UMask=0077`, `ProtectSystem=strict`,
