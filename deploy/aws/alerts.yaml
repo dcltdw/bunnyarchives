@@ -151,4 +151,23 @@ Resources:
       AlarmActions: [!Ref Topic]
       OKActions: [!Ref Topic]
 
-  # The removal list adds its alarm here, with RemovalsWaitingMinutes in operations/health.py.
+  # What was removed is added to the removal list at once, or a minute later.
+  RemovalsWaiting:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: bunnyarchives-removals-waiting
+      AlarmDescription: >-
+        Something removed has waited more than 15 minutes to be added to the removal list, or
+        the server has stopped saying. See "What each alert means, and what to do" in
+        docs/running/server.md.
+      Namespace: bunnyarchives
+      MetricName: RemovalsWaitingMinutes
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 3
+      ComparisonOperator: GreaterThanThreshold
+      Threshold: 15
+      TreatMissingData: breaching
+      AlarmActions: [!Ref Topic]
+      OKActions: [!Ref Topic]

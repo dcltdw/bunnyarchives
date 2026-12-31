@@ -1,10 +1,12 @@
 # Measures the figures that AWS watches, and sends them: see operations/health.py. The timer beside
 # this runs it every 5 minutes.
 #
-# It only reads: no database, no keys, and none of bunny's locks, so it never waits, and it goes on
-# reporting while the site is stopped. It isn't run through bunny, so it needs nothing of the bunny
-# that is installed: an update puts this file in place while the bunny before it is still there.
-# Only the newer one enables the timer.
+# It only reads, and takes none of bunny's locks, so it never waits, and it goes on reporting while
+# the site is stopped. One figure, for the removal list, is counted from the database with a
+# connection that can't write; without the database or the keys that figure is left out and the
+# rest are still sent. It isn't run through bunny, so it needs nothing of the bunny that is
+# installed: an update puts this file in place while the bunny before it is still there. Only the
+# newer one enables the timer.
 #
 # Nothing here may start bunnyarchives-keys.service: see bunnyarchives-backup.service. Nor is it
 # ordered after the site or the web server: their start can be waiting for a running update.
@@ -20,6 +22,10 @@ Group=bunny
 EnvironmentFile=/etc/bunnyarchives/site.env
 # So that no AWS sign-in left in a folder is used instead of the server's own.
 Environment=HOME=/nonexistent
+# The database's key, if it has been fetched. Reading the database needs to make the files SQLite
+# keeps beside it, when the site isn't running to have made them.
+Environment=BUNNY_KEYS_FILE=/run/bunnyarchives-keys/keys.json
+ReadWritePaths=-/var/lib/bunnyarchives
 ExecStart=/opt/bunnyarchives/current/.venv/bin/python /opt/bunnyarchives/current/manage.py report_health
 # Every connection it makes gives up by itself sooner. Whatever hangs, this ends it, so that
 # the next one can run. A run that is still going is never joined by a second.

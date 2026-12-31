@@ -6,6 +6,7 @@ from unittest import mock
 from django.core.exceptions import ImproperlyConfigured
 from django.db import IntegrityError, connection
 from django.db.models import F
+from django.utils import timezone
 
 from core import save as saving
 from core import testing
@@ -19,6 +20,7 @@ from core.save import (
     Update,
     after_save,
     from_log,
+    on_saved,
     save,
     to_log,
     versions,
@@ -398,6 +400,69 @@ class CheckTests(SaveTestCase):
         with self.assertRaisesMessage(ImproperlyConfigured, "notes"):
             save(Create(Sample()), by=ada)
         self.assertEqual(Change.objects.count(), 0)
+
+
+class SavedHookTests(SaveTestCase):
+    def setUp(self):
+        for name in ("_checks", "_saved_hooks"):
+            patcher = mock.patch.object(saving, name, [])
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_a_hook_is_given_every_line_written_after_the_checks(self):
+        seen = []
+        on_saved(lambda changes: seen.append(("hook", changes)))
+
+        @after_save("note")
+        def look(ops, by):
+            seen.append(("check", None))
+
+        done = save(Create(Note(title="A")), by=ada)
+        self.assertEqual(seen, [("check", None), ("hook", done.changes)])
+
+    def test_what_a_hook_writes_is_part_of_the_save(self):
+        def refuse(changes):
+            Note.all_objects.count()
+            raise Refusal("Not that.")
+
+        note = self.make()
+        self.remember(note)
+        on_saved(refuse)
+        with self.assertRaisesMessage(Refusal, "Not that."):
+            save(Update(note, {"title": "B"}, versions(note)), by=ada)
+        self.assert_unchanged(note)
+
+    def test_a_hook_is_not_called_for_a_save_that_is_refused(self):
+        note = self.make()
+        seen = []
+        on_saved(seen.append)
+
+        @after_save("note")
+        def never(ops, by):
+            raise Refusal("Not that.")
+
+        edit = Update(note, {"title": "B"}, versions(note))
+        self.assertRaises(Refusal, save, edit, by=ada)
+        stale = Update(note, {"title": "C"}, {"title": uuid.uuid4()})
+        self.assertRaises(StaleEdit, save, stale, by=ada)
+        self.assertEqual(seen, [])
+
+    def test_a_save_that_is_done_again_reaches_a_hook_once(self):
+        note = self.make()
+        ahead = timezone.now() + datetime.timedelta(seconds=30)
+        save(Update(note, {"status": "one"}), by=ada, made_at=ahead)
+        seen = []
+        on_saved(seen.append)
+        done = save(Update(note, {"status": "two"}), by=ada)
+        self.assertEqual(seen, [done.changes])
+        self.assertGreater(done.changes[0].made_at, ahead)
+
+    def test_a_hook_registered_twice_runs_once(self):
+        seen = []
+        on_saved(seen.append)
+        on_saved(seen.append)
+        save(Create(Note(title="A")), by=ada)
+        self.assertEqual(len(seen), 1)
 
 
 # Finding 3

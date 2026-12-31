@@ -198,4 +198,5 @@ NOT_RECORDS = {
     "people.FailedSignIn": "a count for the lock on signing in: nothing to audit or sync",
     "people.UsedCode": "so a code works only once, for a minute or so: nothing to audit or sync",
     "first_run.WrongSetupCode": "a count for the lock on the setup code: nothing to audit or sync",
+    "operations.Removal": "the removal list, written only as save makes a removal it lists",
 }

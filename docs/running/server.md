@@ -210,7 +210,7 @@ alert that stays on sends nothing more. Each email names its alert. To see which
 website, at the top right, choose **US East (N. Virginia)**, then search for **CloudWatch** and open
 it, then **All alarms**. The alerts are set up once: see [Turn on the alerts](#10-turn-on-the-alerts).
 
-Amazon asks the site whether it is up. The other three go by figures that the server sends every
+Amazon asks the site whether it is up. The other four go by figures that the server sends every
 5 minutes, and **a figure that stops arriving turns its alert on too**, after about half an hour,
 so that a server that is off can't look healthy. To see the figures now,
 [sign in to the server](#sign-in-to-the-server) and type:
@@ -219,12 +219,13 @@ so that a server that is off can't look healthy. To see the figures now,
 sudo bunny manage report_health
 ```
 
-You should see three lines, then *Sent.*:
+You should see four lines, then *Sent.*:
 
 ```text
 BackupAgeMinutes: 23.0
 CertificateDaysLeft: 71.4
 DiskFreePercent: 82.1
+RemovalsWaitingMinutes: 0.0
 Sent.
 ```
 
@@ -279,7 +280,38 @@ certificate has run out, nobody can open the site.
 `bunnyarchives-disk-nearly-full`: less than 15% of the server's disk is free. See
 [If the disk is full](#if-the-disk-is-full). Don't leave it: with no room, nothing can be saved.
 
-### All three of the server's alerts at once
+### Removals are waiting
+
+`bunnyarchives-removals-waiting`: something removed on the site has waited more than 15 minutes to
+be added to the removal list, or the server has stopped saying. The removal list is a second record
+of what has been removed, kept in the removals bucket, so that getting back an older backup can't
+bring those things back. **What was removed stays removed on the site all the same.** But until the
+list has it, restoring a backup could bring it back. On the server:
+
+```sh
+sudo bunny manage send_removals
+sudo systemctl list-timers bunnyarchives-removals.timer
+sudo journalctl -u bunnyarchives-removals -n 30
+```
+
+The first sends what waits, and says how many it sent and how many still wait, or nothing at all
+when none do. The server does the same every minute by itself, so there is nothing more to do once
+none wait: the alert goes off by itself.
+
+| The first or the last says | What to do |
+|---|---|
+| *Storage couldn't be reached* | AWS or the network may be in trouble. It is tried again every minute: look again later. If it is still so after a day, tell whoever writes the program. |
+| *Storage answered, and didn't do it* | Tell whoever writes the program, with that line. |
+| *already has a different entry* | **Don't leave this one.** Nothing was written over, but this removal can't get onto the list by itself, so restoring a backup could bring it back. The alert stays on for good and sends no more emails, so it can't tell you if another removal gets stuck. Tell whoever writes the program the same day, with that line. |
+| Anything else | Tell whoever writes the program, with what it says. |
+
+**If the second lists no timer**, `sudo bunny status` shows the version in use: run
+`sudo bunny update <ID>` with that ID, which switches it on again.
+
+**If `sudo bunny manage report_health` shows no *RemovalsWaitingMinutes*,** the server can't read
+the database to count them. A line above says why. Run `sudo bunny status`.
+
+### All four of the server's alerts at once
 
 The server's figures have stopped arriving. It is off, stuck, not allowed to send, or can't reach
 AWS. These emails come 25 to 30 minutes after the figures stop. If the site doesn't answer,
@@ -313,7 +345,7 @@ No email tells you any of these, so look.
        --query 'MetricAlarms[].[AlarmName,StateValue]' --output table
    ```
 
-   All four should say `OK`. For any that doesn't, see above what it means.
+   All five should say `OK`. For any that doesn't, see above what it means.
 3. **Does the server need a restart?** Some security updates take effect only after one, and Ubuntu
    leaves a file behind to say so. On the server:
 
@@ -995,7 +1027,7 @@ for each of you**. That section also says how to put back an address that is mis
 
 On the server, `sudo bunny manage report_health` should end with *Sent.*, and
 *CertificateDaysLeft* should be more than 14 ([what the figures look
-like](#what-each-alert-means-and-what-to-do)). About 20 minutes later, all four alerts should be
+like](#what-each-alert-means-and-what-to-do)). About 20 minutes later, all five alerts should be
 `OK`:
 
 ```sh
@@ -1021,11 +1053,11 @@ second email follows:
 sudo systemctl start caddy
 ```
 
-For the other three, in CloudShell, tell AWS to take each to be on. You should both get an email
+For the other four, in CloudShell, tell AWS to take each to be on. You should both get an email
 for each, and, within a few minutes, another as it goes off again by itself:
 
 ```sh
-for alert in backup-too-old certificate-running-out disk-nearly-full; do
+for alert in backup-too-old certificate-running-out disk-nearly-full removals-waiting; do
     aws cloudwatch set-alarm-state --region us-east-1 --alarm-name "bunnyarchives-$alert" \
         --state-value ALARM --state-reason "Trying the alert"
 done
@@ -1080,3 +1112,72 @@ Two steps, once, then [Turn on the alerts](#10-turn-on-the-alerts). Neither rest
 
 Then, on the server, `sudo bunny manage report_health` should end with *Sent.*, and
 *CertificateDaysLeft* should be more than 14.
+
+## Add the alert for removals to alerts made before it
+
+Once, if you turned on the alerts before the site had a removal list. Do the steps in this order:
+an alert made before its figure arrives is on at once. If the alerts aren't on at all yet, do
+[Turn on the alerts](#10-turn-on-the-alerts) instead: it makes all of them.
+
+1. [Update the site](#update-the-site) to a version that has the removal list.
+2. **See that the server sends the figure.** On the server:
+
+   ```sh
+   sudo bunny manage report_health
+   ```
+
+   There should be a line *RemovalsWaitingMinutes: 0.0*, and *Sent.* at the end. If there isn't,
+   or the figure isn't 0, see [Removals are waiting](#removals-are-waiting) first. Then wait
+   15 minutes, so that AWS has had the figure a few times.
+3. **Update the alerts' stack**, which adds the alert. In CloudShell, in Ohio, with the full ID of
+   the same version in place of `<ID>`:
+
+   ```sh
+   cd ~/bunnyarchives
+   git fetch
+   git checkout <ID>
+   ```
+
+   If the first line fails, there is no copy of the program there: type
+   `cd ~ && git clone https://github.com/dcltdw/bunnyarchives.git`, then the three lines again.
+   Then:
+
+   ```sh
+   aws cloudformation update-stack --region us-east-1 \
+       --stack-name bunnyarchives-alerts \
+       --template-body file://deploy/aws/alerts.yaml \
+       --parameters \
+           ParameterKey=SiteAddress,UsePreviousValue=true \
+           ParameterKey=FirstEmail,UsePreviousValue=true \
+           ParameterKey=SecondEmail,UsePreviousValue=true
+   ```
+
+   **Type the lines that say `UsePreviousValue=true` as they are, with no addresses of your own.**
+   Who is told then stays as it is. Typing addresses there could take off one of you who was put
+   in by hand ([Who gets the alerts](#who-gets-the-alerts)). **It should print a `StackId`. If it
+   prints an error, stop here**, and tell whoever writes the program. Otherwise:
+
+   ```sh
+   aws cloudformation wait stack-update-complete --region us-east-1 \
+       --stack-name bunnyarchives-alerts
+   aws cloudformation describe-stacks --region us-east-1 --stack-name bunnyarchives-alerts \
+       --query 'Stacks[0].StackStatus' --output text
+   ```
+
+   The last should print `UPDATE_COMPLETE`. If it prints anything else, tell whoever writes the
+   program.
+
+About 20 minutes later, all five alerts should be `OK`:
+
+```sh
+aws cloudwatch describe-alarms --region us-east-1 \
+    --query 'MetricAlarms[].[AlarmName,StateValue]' --output table
+```
+
+**Try the new one.** You should both get an email, and, within a few minutes, another as it goes
+off again by itself:
+
+```sh
+aws cloudwatch set-alarm-state --region us-east-1 --alarm-name bunnyarchives-removals-waiting \
+    --state-value ALARM --state-reason "Trying the alert"
+```

@@ -230,6 +230,36 @@ class KeyTests(DatabaseFileTestCase):
         self.assertNotIn("cd" * 32, "".join(seen))
 
 
+class LookingTests(DatabaseFileTestCase):
+    """open_file(read_only=True), for a look that must change nothing, as report_health takes."""
+
+    def look(self):
+        opened = connector.open_file(self.path, "database", read_only=True)
+        self.addCleanup(opened.close)
+        return opened
+
+    def test_it_reads_and_can_write_nothing(self):
+        self.create_table()
+        Thing.objects.using("scratch").bulk_create([thing()])
+        opened = self.look()
+        self.assertEqual(
+            opened.execute("SELECT count(*) FROM cipherdb_tests_thing").fetchone(), (1,)
+        )
+        with self.assertRaisesMessage(connector.Database.OperationalError, "readonly"):
+            opened.execute("DELETE FROM cipherdb_tests_thing")
+        # With the database's own connection gone too, and so its side files.
+        opened.close()
+        self.db.close()
+        self.assertEqual(
+            self.look().execute("SELECT count(*) FROM cipherdb_tests_thing").fetchone(), (1,)
+        )
+
+    def test_a_missing_database_is_not_made(self):
+        self.path.parent.mkdir()
+        self.assertRaises(connector.Database.OperationalError, self.look)
+        self.assertEqual(list(self.path.parent.iterdir()), [])
+
+
 class MustExistTests(DatabaseFileTestCase):
     """As on a server, where a new database would be a new, empty site (must_exist)."""
 

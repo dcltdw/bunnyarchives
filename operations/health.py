@@ -9,22 +9,29 @@ healthy. So a figure that can't be measured is left out, with one exception: a c
 can't be read is one with 0 days left. And a site that has never been backed up has a very old
 backup, not none.
 
-Nothing here reads the database or the keys, so it goes on reporting when the site can't run.
+Only the removal list's figure needs the database and its key, which it reads with a connection
+that can't write. Everything else is measured without them, so it goes on being reported when the
+site can't run.
 """
 
+import contextlib
 import logging
 import os
 import shutil
 import socket
 import ssl
-from datetime import datetime
+from datetime import UTC, datetime
 
 import boto3
 import botocore.session
 from botocore.config import Config
 from django.conf import settings
+from django.db import connections
 
+from cipherdb.base import open_file
+from core.save import MAX_CLOCK_AHEAD
 from operations import backup
+from operations.models import Removal
 
 NAMESPACE = "bunnyarchives"  # deploy/aws/server.yaml lets the server send to this one only
 REGION = "us-east-1"
@@ -39,13 +46,11 @@ def measure(now: datetime) -> dict[str, float]:
     if now.utcoffset() is None:
         raise ValueError("The time of a measurement needs a time zone.")
     figures = {}
-    # The removal list adds RemovalsWaitingMinutes here, and its alert in
-    # deploy/aws/alerts.yaml. Not before there is something to send: an alert with no figure
-    # is one that is on.
     for name, figure in (
         ("BackupAgeMinutes", _backup_age_minutes),
         ("CertificateDaysLeft", _certificate_days_left),
         ("DiskFreePercent", _disk_free_percent),
+        ("RemovalsWaitingMinutes", _removals_waiting_minutes),
     ):
         try:
             figures[name] = float(figure(now))
@@ -89,6 +94,32 @@ def _certificate_days_left(now):
 def _disk_free_percent(now):
     disk = shutil.disk_usage(settings.DATA_DIR)
     return 100 * disk.free / disk.total
+
+
+def _removals_waiting_minutes(now):
+    """How long the oldest removal still to be sent has waited: 0 when none waits, and never
+    0 while one does. It is counted from the database, not by what sends them, so it grows
+    when that has stopped running.
+    """
+    oldest = _oldest_waiting()
+    if oldest is None:
+        return 0
+    # As for a backup, a time well ahead of the clock would look new for a long time.
+    if oldest > now + MAX_CLOCK_AHEAD:
+        return VERY_OLD_MINUTES
+    return max((now - oldest).total_seconds() / 60, 1)
+
+
+def _oldest_waiting() -> datetime | None:
+    """When the oldest removal still to be sent was made. Raises if that can't be found out."""
+    database = connections["default"].settings_dict
+    opened = open_file(database["NAME"], database["OPTIONS"]["key_name"], read_only=True)
+    with contextlib.closing(opened):
+        (made,) = opened.execute(
+            f"SELECT min(made_at) FROM {Removal._meta.db_table} WHERE sent_at IS NULL"
+        ).fetchone()
+    # Django keeps a time as text, in UTC.
+    return None if made is None else datetime.fromisoformat(str(made)).replace(tzinfo=UTC)
 
 
 # ------------------------------------------------------------------ sending

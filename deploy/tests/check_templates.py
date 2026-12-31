@@ -515,6 +515,7 @@ class AlertsTests(unittest.TestCase):
         "BackupAgeMinutes": ("GreaterThanThreshold", 90, "Maximum"),
         "CertificateDaysLeft": ("LessThanThreshold", 14, "Minimum"),
         "DiskFreePercent": ("LessThanThreshold", 15, "Minimum"),
+        "RemovalsWaitingMinutes": ("GreaterThanThreshold", 15, "Maximum"),
     }
 
     def setUp(self):
@@ -607,7 +608,7 @@ class AlertsTests(unittest.TestCase):
             self.assertEqual(alarm["AlarmActions"], ["<Topic>"], name)
             self.assertEqual(alarm["OKActions"], ["<Topic>"], name)
             self.assertIn("docs/running/server.md", alarm["AlarmDescription"], name)
-        self.assertEqual(len(self.alarms()), 4)
+        self.assertEqual(len(self.alarms()), 5)
 
     def test_the_guide_names_each_alert_and_makes_the_stack_as_it_is(self):
         guide = (ROOT / "docs" / "running" / "server.md").read_text()
@@ -638,15 +639,36 @@ class AlertsGuideTests(unittest.TestCase):
     def test_the_wait_is_not_typed_along_with_the_update(self):
         # After an update that was refused, the wait says nothing for up to an hour.
         blocks = self.blocks(self.guide)
-        (update,) = [b for b in blocks if "cloudformation update-stack" in b]
-        self.assertNotIn(" wait ", update)
-        (wait,) = [b for b in blocks if "wait stack-update-complete" in b]
-        self.assertLess(blocks.index(update), blocks.index(wait))
+        updates = [b for b in blocks if "cloudformation update-stack" in b]
+        waits = [b for b in blocks if "wait stack-update-complete" in b]
+        self.assertEqual(len(updates), 2)  # the server's stack, and the alerts'
+        self.assertEqual(len(waits), 2)
+        for update, wait in zip(updates, waits):
+            self.assertNotIn(" wait ", update)
+            self.assertLess(blocks.index(update), blocks.index(wait))
+            (stack,) = re.findall(r"--stack-name (\S+)", update)
+            self.assertIn(f"--stack-name {stack}", wait)
+
+    def test_the_removals_alert_is_added_without_typing_who_is_told(self):
+        # A volunteer may have been put in by hand since: typing the addresses again could
+        # take them off.
+        section = self.section("## Add the alert for removals to alerts made before it")
+        (update,) = [b for b in self.blocks(section) if "cloudformation update-stack" in b]
+        self.assertIn("--stack-name bunnyarchives-alerts", update)
+        self.assertIn("--region us-east-1", update)
+        self.assertNotIn("ParameterValue", update)
+        for parameter in load("alerts.yaml")["Parameters"]:
+            self.assertIn(f"ParameterKey={parameter},UsePreviousValue=true", update)
+        # The figure has to be arriving before there is an alert for it, or the alert is on.
+        before = section.split("cloudformation update-stack")[0]
+        for first in ("(#update-the-site)", "report_health", "RemovalsWaitingMinutes", "15 minutes"):
+            self.assertIn(first, before)
 
     def test_each_start_in_the_clone_is_one_that_works_from_anywhere(self):
         # "cd bunnyarchives", typed inside the clone, goes into the package folder.
         for heading in ("### 10. Turn on the alerts",
-                        "## Add the alerts to a server built before them"):
+                        "## Add the alerts to a server built before them",
+                        "## Add the alert for removals to alerts made before it"):
             section = self.section(heading)
             self.assertNotRegex(section, r"(?m)^ *cd bunnyarchives$", heading)
             blocks = self.blocks(section)
@@ -753,9 +775,9 @@ class FirstStartTests(unittest.TestCase):
         )
         settings = (done.folder / "site.env-at-install").read_text().splitlines()
         lines = [line for line in settings if not line.startswith("#")]
-        # The buckets' names, for the backups and the list of removals to come: the stack can't
-        # change the server afterwards. Not BUNNY_BACKUPS or BUNNY_REMOVALS, which will switch
-        # those on.
+        # The buckets' names, for the backups and the list of removals: the stack can't change
+        # the server afterwards. Not BUNNY_BACKUPS or BUNNY_REMOVALS, which would be used in
+        # place of what the names give.
         self.assertEqual(
             lines,
             [
