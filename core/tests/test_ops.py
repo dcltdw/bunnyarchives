@@ -1,4 +1,4 @@
-"""Server settings (§22): the site's name and time zone, and the screen for them."""
+"""Server settings (§22): the site's name, time zone and colours, and the screen for them."""
 
 import datetime
 from unittest import mock
