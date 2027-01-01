@@ -166,7 +166,7 @@ A registration is always in one of these states:
 
 - **Deletion is a "marked for deletion" bit, not removal.** It is fundamentally a **filter**, not a security control — deleted objects drop out of default views and out of reports.
 - **Account deletion** is invokable by the player ("delete my account") or by staff with `AccountDeleter`. **If staff delete an account, its owner is emailed**, including the date their personal data will be removed. A **deleted account cannot be logged into.**
-- **The confirmation screen lists what is kept**, for everyone: name, attendance and payment history, signed waivers, wiki notes, and entries in the audit log.
+- **The confirmation screen lists what is kept**, for everyone: name, attendance and payment history, signed waivers, wiki notes, and entries in the audit log. It also says how long backups keep what is erased ([Removals and Backups](#removals-and-backups)).
 - **PII is hard-deleted. Everything else is soft-deleted.** Character sheets and PELs persist with the delete bit set.
   - **PII is defined (resolved — blocker cleared): contact channels (email, phone), medical data (dietary needs, allergies, severe-allergy flags, meal selections incl. free text), the month a minor turns 18, third-party contact data (emergency contact, all fields), and credentials (password hash).**
   - **Not PII — survives deletion: name, participation record (attendance history, payment facts), waivers, and creative output** (sheets, PELs, comments, annotations — soft-deleted).
@@ -195,7 +195,8 @@ A registration is always in one of these states:
 - **Restoring from a backup must not bring back anything that was removed.** Otherwise a restore could let a banned person back in.
 - **These are repeated after any restore, before the site reopens**: deletions, purges of personal data, bans, removals of tags and Roles, removals from wiki groups, and, on the wikis, take-downs, moderator removals and updates to published pages (§25).
 - **They are therefore recorded separately from the database**, at the moment they happen, and copied to where the backups are kept. The record says what was removed, but doesn't hold the removed content.
-- **Erased personal data stays in backups until they expire, up to 30 days later** (§20). The delete-account screen says so.
+- **Erased personal data stays in backups until they expire, about 30 days later** (§20). **There is an exception: a copy of the backups as they were at an earlier time**, which the volunteers make only on purpose, to recover from damage. Nobody can remove such a copy for 30 days after it is made, so erased data can then stay for about 60 days. Either way, AWS can take a few days more to remove a backup or a copy.
+- **The delete-account screen says both**, in words like these: *"Apart from what is kept, we erase your personal details 7 days after you delete your account. They then stay in our backups for about 30 days more. If we have to go back to older backups to repair the site, that makes a new copy of those backups, which nobody can delete for 30 days. Those details can then stay for about 60 days after we erase them."*
 
 ### Bans
 
@@ -746,6 +747,7 @@ Bunnyarchives must run on what a small volunteer team can afford and look after.
 - **At most one hour of work can be lost.** Backups run every hour and store only what changed, with a full copy once a day.
 - **They cover everything needed to rebuild the site**: the database, uploaded files such as signed waivers, the server's settings, and both wikis (§25).
 - **Backups are kept for 30 days, then deleted.** Nobody can change or delete one before then, so a mistake or a break-in can't destroy them.
+- **There is an exception: a copy of the backups as they were at an earlier time**, made on purpose to go back past damage. It can't be removed for 30 days after it is made, so what it holds, erased personal data included, can stay for about 60 days (§5).
 - **They are encrypted and stored in a different region from the server.** The same hosting account may hold both (R16).
 - **Keys and passwords are kept apart from the backups and from the server.** Without them a backup can't be opened.
 - **Rebuilding the site follows written steps and a setup script.** Anything that needs approval in advance, such as sending email from the backup region, is arranged beforehand.
@@ -996,7 +998,7 @@ Consolidated register of risks that have been surfaced and **deliberately accept
 
 | # | Risk | Context |
 |---|---|---|
-| R8 | ~~Backup retention may resurrect hard-deleted PII~~ **RESOLVED**: removals are recorded separately and repeated after any restore (§5). Backups expire after 30 days (§20). | §5, §20 |
+| R8 | ~~Backup retention may resurrect hard-deleted PII~~ **RESOLVED**: removals are recorded separately and repeated after any restore (§5). Backups expire after 30 days (§20); a copy made to go back to an earlier time can keep erased data for about 60 (§5). | §5, §20 |
 | R11 | ~~Refusal emails carry edit content outside the permission system~~ **RESOLVED**: notice-plus-link only; diff viewed in-app (§12). | §12, §18 |
 | R9 | ~~Undelete after PII purge restores an identity-less stub~~ **RESOLVED**: post-purge undelete re-attaches an email and runs Forgot Password (§5). | §5 |
 
