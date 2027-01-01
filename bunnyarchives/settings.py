@@ -76,6 +76,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "bunnyarchives.static_files.StaticFiles",
+    "core.logo.SendLogo",  # here, as it is sent whoever is asking
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -127,6 +128,12 @@ TEMPLATES = [
         },
     }
 ]
+
+# An uploaded file is only held in memory: Django's temporary files aren't encrypted. One
+# over FILE_UPLOAD_MAX_MEMORY_SIZE (2.5 MB) is dropped, as if none had been chosen. Before
+# that, Django's ASGI handler writes a whole request over that size to a temporary file: on a
+# server none arrives, as Caddy refuses one over 2 MB (deploy/Caddyfile).
+FILE_UPLOAD_HANDLERS = ["django.core.files.uploadhandler.MemoryFileUploadHandler"]
 
 STATIC_URL = "/static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]

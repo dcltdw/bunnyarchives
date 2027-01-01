@@ -13,10 +13,12 @@ from django.test import Client, override_settings
 from django.urls import get_resolver
 from django.utils import timezone
 
+from core import logo
 from core.grants import give
 from core.models import Role
 from core.save import SYSTEM
 from core.testing import BunnyTestCase
+from core.tests.helpers import logo_address
 from core.tests.test_pages import every_route
 from operations import backup, closed
 from people.models import Person
@@ -133,6 +135,14 @@ class NoteTests(DataFolder, BunnyTestCase):
         self.assertFalse((self.data / "daily").exists())
 
 
+def assert_uploaded_logo_is_sent(test):
+    """Signed out, the page a visitor gets shows the uploaded logo, and they are sent it."""
+    address = logo_address(Client().get("/"))
+    test.assertTrue(address.startswith("/logo/"), address)
+    response = Client().get(address)
+    test.assertEqual((response.status_code, response.content), (200, b"a made-up logo"))
+
+
 class AgreedTests(DataFolder, BunnyTestCase):
     def test_what_was_agreed_to_is_kept_until_the_restore_ends(self):
         self.assertEqual(closed.agreed(), set())
@@ -227,6 +237,12 @@ class PagesTests(DataFolder, RootModeTestCase):
         self.assert_closed(client.post("/roles/new/", {"name": "Made Up", "tags": []}))
         self.assertFalse(Role.all_objects.filter(name="Made Up").exists())
 
+    def test_an_uploaded_logo_is_sent_while_closed(self):
+        logo.change(b"a made-up logo", by=SYSTEM)
+        closed.close()
+        self.assert_closed(Client().get("/"))
+        assert_uploaded_logo_is_sent(self)
+
     def test_open_again_everything_answers_as_before(self):
         closed.close()
         closed.open_site()
@@ -245,3 +261,13 @@ class NewSiteTests(DataFolder, BunnyTestCase):
                 response = (self.client.post if post else self.client.get)("/setup/")
                 self.assertContains(response, CLOSED_PAGE, status_code=403)
         self.assertEqual(self.client.get("/up/").status_code, 200)
+
+    def test_an_uploaded_logo_is_sent_while_being_set_up_and_while_closed(self):
+        logo.change(b"a made-up logo", by=SYSTEM)
+        with self.subTest("being set up"):
+            self.assertContains(Client().get("/"), "<h1>Not open yet</h1>", status_code=403)
+            assert_uploaded_logo_is_sent(self)
+        closed.close()
+        with self.subTest("closed too"):
+            self.assertContains(Client().get("/"), CLOSED_PAGE, status_code=403)
+            assert_uploaded_logo_is_sent(self)

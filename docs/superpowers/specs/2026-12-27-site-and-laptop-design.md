@@ -118,7 +118,7 @@ Other parts use Core. Core uses none of them.
   copy, which replaces the original when it is committed.
 - **Uploaded files are kept in a second encrypted database file (call)**, so they get the same
   encryption and backups as everything else. Unencrypted copies are never written to disk, even
-  for a moment.
+  for a moment. The site's logo is the exception: it is kept with the server settings (#94).
 - Times are stored in UTC and shown in the campaign's time zone, chosen at install **(call)**.
 - Money is stored in whole cents.
 

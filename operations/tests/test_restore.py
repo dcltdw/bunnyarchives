@@ -1830,6 +1830,19 @@ class WholeRestoreTests(SimpleTestCase):
         self.python("from first_run.testing import set_up_site; set_up_site()")
         self.assertIn("nothing was written", self.manage("backup", expect=1))
 
+    def test_a_logo_saved_before_a_backup_is_there_after_a_restore(self):
+        change_to = "from core import logo; logo.change(b'{}', by=SYSTEM)"
+        self.manage("migrate", "-v", "0")
+        self.python("from first_run.testing import set_up_site; set_up_site()")
+        self.python(change_to.format("the logo that was backed up"))
+        self.manage("backup")
+        self.python(change_to.format("a later logo"))
+        self.manage("restore_backup", "--replace", typed="restore\n")
+        said = self.python(
+            "import base64; print(base64.b64decode(SiteLogo.objects.get().picture))"
+        )
+        self.assertIn("b'the logo that was backed up'", said)
+
     def test_after_a_restore_a_rebuilt_server_backs_up_with_nothing_to_confirm(self):
         self.a_site_with_a_backup()
         self.a_rebuilt_server_set_up_as_new()

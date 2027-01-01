@@ -10,12 +10,15 @@ from django.template.loader import render_to_string
 from django.test import Client, RequestFactory
 from django.utils.html import strip_tags
 
+from core import logo
 from core.access import Viewer
 from core.grants import give
 from core.save import SYSTEM
 from core.testing import BunnyTestCase
+from core.tests.helpers import logo_address
 from operations import closed
 from people.models import Person
+from people.sign_in import set_password
 from people.tests.helpers import RIGHT, make_person
 
 ADA = "ada@example.org"
@@ -214,3 +217,27 @@ class HeaderTests(BunnyTestCase):
             f'<a class="logo" href="/" aria-hidden="true" tabindex="-1"><img {LOGO}></a>', header
         )
         self.assertIn('<p class="name"><a href="/">bunnyarchives</a></p>', header)
+
+    def assert_uploaded_logo_is_sent(self, response):
+        """Where the page gets its logo from answers with the uploaded one, to its visitor."""
+        address = logo_address(response)
+        self.assertTrue(address.startswith("/logo/"), address)
+        self.assertEqual(self.client.get(address).content, b"a made-up logo")
+
+    def test_an_uploaded_logo_shows_with_a_temporary_password(self):
+        ada = make_person(ADA, name="Ada")
+        set_password(ada, RIGHT, by=SYSTEM, must_change=True)
+        logo.change(b"a made-up logo", by=SYSTEM)
+        self.client.post("/sign-in/", {"email": ADA, "password": RIGHT})
+        response = self.client.get("/change-password/")
+        self.assertContains(response, "temporary")
+        self.assert_uploaded_logo_is_sent(response)
+
+    def test_an_uploaded_logo_shows_while_a_code_is_due(self):
+        ada = make_person(ADA, name="Ada")
+        give(ada.pk, tag="TagAdmin", by=SYSTEM)
+        logo.change(b"a made-up logo", by=SYSTEM)
+        self.client.post("/sign-in/", {"email": ADA, "password": RIGHT})
+        response = self.client.get("/code/set-up/")
+        self.assertTrue(response.wsgi_request.code_due)
+        self.assert_uploaded_logo_is_sent(response)

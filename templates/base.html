@@ -37,7 +37,7 @@
   {% endif %}
   <header>
     {# The name says the same, so a keyboard or screen reader meets only that. #}
-    <a class="logo" href="{% url 'home' %}" aria-hidden="true" tabindex="-1"><img src="{% static 'logo.webp' %}" alt=""></a>
+    <a class="logo" href="{% url 'home' %}" aria-hidden="true" tabindex="-1"><img src="{{ logo }}" alt=""></a>
     <p class="name"><a href="{% url 'home' %}">{{ site_name }}</a></p>
     {% if user.is_authenticated %}
       <details class="account" name="menu">

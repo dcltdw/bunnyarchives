@@ -250,6 +250,9 @@ The site is then closed, as nothing says it was set up. Either delete the databa
 or keep it and run `python manage.py start_setup`: root holders who have set up their app count,
 and if nothing is missing the command opens the site and says it is already set up.
 
+**If you have a database from before a logo could be uploaded**, keep it: install the packages
+again (step 1), as there is a new one, then run `python manage.py migrate`.
+
 ### Policies and server settings
 
 Give your account the `PolicyAdmin` and `OpsAdmin` tags:
@@ -271,12 +274,18 @@ give(ada.pk, tag='OpsAdmin', by=SYSTEM)
   log is kept, how many people may hold root, the rulebook edition and new player registration.
   Apart from opening a new site, nothing asks for the waivers or the rulebook edition yet.
 - **Root tag count min/max** has to suit whoever holds root at the time, once the site is open.
-- **Server settings** are the site's name, the time zone that pages show times in, and the colours.
+- **Server settings** are the site's name, the time zone that pages show times in, the colours and
+  the logo.
   Passwords and keys never go there. The zones offered come from the machine's time zone data
   (`tzdata` on Linux; macOS has it). A machine without it offers only UTC.
 - **Colours** are ready-made sets: **Plain**, black and white, which is the one to begin with, and
   **Library**, dark wood, parchment and amber. Each has a light and a dark form, and a visitor's
   device says which they see.
+- **Logo** is the picture at the top of every page, which visitors who aren't signed in see too.
+  Upload a PNG, JPEG or WebP picture smaller than 2 MB, or go back to the default one. What is kept
+  is a fresh copy, shrunk to fit 512 by 256 pixels and with hidden details, such as where a photo
+  was taken, dropped. It is kept in the database, so backups hold it. The change log says who
+  changed it and when, but not what the picture was.
 - If someone else changes the same setting while you have its form open, yours is kept under
   **My edits awaiting merge** and theirs stays.
 
@@ -337,9 +346,10 @@ These are environment variables, set with `export` like the one above.
 
 A real server has [Caddy](https://caddyserver.com), a web server, in front of the program. Caddy
 gets the `https` certificate, sends plain `http` visitors to `https`, answers only to the site's
-own address, and refuses anything larger than 2 MB. It takes in the whole of a form before it
-passes it to the program, and gives a visitor 2 minutes to send one, so that slow ones don't shut
-others out. Setting up a whole server isn't written yet. These are the two parts that run on it:
+own address, and refuses anything larger than 2 MB, saying why. It takes in the whole of a form
+before it passes it to the program, and gives a visitor 2 minutes to send one, so that slow ones
+don't shut others out. Setting up a whole server isn't written yet. These are the two parts that
+run on it:
 
 - `deploy/serve.sh` starts the program, on port 8000, reachable only from the server itself. It
   takes each visitor's address, which the lock on signing in counts, from Caddy and nobody else.

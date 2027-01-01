@@ -21,6 +21,7 @@ from django.db import DatabaseError, transaction
 from django.utils.functional import SimpleLazyObject
 
 from bunnyarchives.keys import BadKey, MissingKey
+from core import logo
 from core.merge import Refused, save_or_keep
 from core.models import OpsParameter
 from core.names import check_name
@@ -189,6 +190,7 @@ def context(request) -> dict:
     return {
         "site_name": SimpleLazyObject(lambda: _to_draw_with("site-name")),
         "colours": SimpleLazyObject(_colours_to_draw_with),
+        "logo": SimpleLazyObject(logo.address),
     }
 
 

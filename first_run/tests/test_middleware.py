@@ -55,6 +55,7 @@ OPEN_DURING_SETUP = {
     "policy_list",
     "edit_policy",
     "server_settings",
+    "change_logo",
 }
 
 

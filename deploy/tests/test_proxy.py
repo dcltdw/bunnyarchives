@@ -49,6 +49,7 @@ LOGGED = "logged@example.org"
 # A body one byte over the 2 MB the Caddyfile allows, to be sent without saying how long it is.
 # Only one byte over, so that nothing is left to send when it is refused.
 OVER_THE_LIMIT = [b"a" * 100_000] * 20 + [b"a"]
+TOO_BIG = b"That was too big to send. The most is 2 MB. Go back and choose a smaller file."
 
 # Run on the servers' own database once it is migrated.
 PREPARE = """
@@ -376,7 +377,8 @@ class ProxyTests(SimpleTestCase):
         connection.putheader("Content-Type", "application/x-www-form-urlencoded")
         connection.putheader("Content-Length", "2100000")
         connection.endheaders()
-        self.assertEqual(connection.getresponse().status, 413)
+        answer = connection.getresponse()
+        self.assertEqual((answer.status, answer.read()), (413, TOO_BIG))
         # One that doesn't say is cut off at the limit, and no page sees it.
         response = self.browser().request(
             "POST",
@@ -385,7 +387,7 @@ class ProxyTests(SimpleTestCase):
             {"Content-Type": "application/x-www-form-urlencoded"},
             encode_chunked=True,
         )
-        self.assertEqual(response.status, 413)
+        self.assertEqual((response.status, response.body), (413, TOO_BIG))
         # A smaller one does reach the program, which refuses it for having no CSRF token.
         response = self.browser().request(
             "POST",
