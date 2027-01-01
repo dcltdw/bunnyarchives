@@ -552,8 +552,9 @@ restored*. If the browser warns about the certificate, wait a few minutes and do
 ## 4. Get a root holder in
 
 Open `https://<ADDRESS>/sign-in/`, and sign in with your password and the code from your
-authenticator app, as they were at the time of the backup. Then press **Switch to root mode** at
-the top, and give your password again. A banner says that the site is closed to everyone else.
+authenticator app, as they were at the time of the backup. Then press your name at the top,
+**Switch to root mode**, and give your password again. A banner says that the site is closed to
+everyone else.
 
 **If your password was changed since the backup**, it no longer works: the list of removals
 holds no passwords, so the old one is emptied rather than brought back. **If your authenticator
@@ -613,8 +614,8 @@ Go through all of these: on the site in root mode, and on the server.
 
    It gives their name and email address, unless those have been removed for good.
 3. **Everyone in a *password-changed* line can't sign in** until they are given a new password:
-   **People**, at the top of the site, then **Set a temporary password** beside their name. Note
-   who they are, to do it and tell them.
+   open the **People** menu at the top of the site, then **People**, then **Set a temporary
+   password** beside their name. Note who they are, to do it and tell them.
 4. **Everything else saved after the backup is gone**: new accounts, edits, things given to
    people. Make again what matters.
 5. Open **People's access**: the right people hold root and the other Roles.

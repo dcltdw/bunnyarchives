@@ -36,41 +36,70 @@
     </aside>
   {% endif %}
   <header>
-    <a href="{% url 'home' %}">{{ site_name }}</a>
+    {# The name says the same, so a keyboard or screen reader meets only that. #}
+    <a class="logo" href="{% url 'home' %}" aria-hidden="true" tabindex="-1"><img src="{% static 'logo.webp' %}" alt=""></a>
+    <p class="name"><a href="{% url 'home' %}">{{ site_name }}</a></p>
     {% if user.is_authenticated %}
-      <span>Signed in as {{ user.name|default:user.email }}</span>
+      <details class="account" name="menu">
+        <summary><span class="unseen">Signed in as </span>{{ user.name|default:user.email }}</summary>
+        <ul class="menu">
+          {% if not request.code_due %}
+            {% if not setup_banner %}<li><a href="{% url 'awaiting_list' %}">My edits awaiting merge</a></li>{% endif %}
+            <li><a href="{% url 'change_password' %}">Change password</a></li>
+            {% if not request.viewer.root_mode and "root" in request.viewer.active %}
+              <li><a href="{% url 'root_mode' %}">Switch to root mode</a></li>
+            {% endif %}
+          {% endif %}
+          <li>
+            <form method="post" action="{% url 'sign_out' %}">
+              {% csrf_token %}
+              <button type="submit">Sign out</button>
+            </form>
+          </li>
+        </ul>
+      </details>
       {% if not request.code_due %}
-        {% if not setup_banner %}<a href="{% url 'awaiting_list' %}">My edits awaiting merge</a>{% endif %}
-        <a href="{% url 'change_password' %}">Change password</a>
-        {% if request.viewer.root_mode or "Staff" in request.viewer.active %}
-          <a href="{% url 'people_list' %}">People</a>
-        {% endif %}
-        {% if request.viewer.root_mode or "AccountManager" in request.viewer.active %}
-          <a href="{% url 'add_account' %}">Add an account</a>
-        {% endif %}
-        {% if request.viewer.root_mode or "TagAdmin" in request.viewer.active %}
-          <a href="{% url 'role_list' %}">Roles</a>
-          <a href="{% url 'access_list' %}">People's access</a>
-        {% endif %}
-        {% if request.viewer.root_mode or "PolicyAdmin" in request.viewer.active %}
-          <a href="{% url 'policy_list' %}">Policies</a>
-        {% endif %}
-        {% if request.viewer.root_mode or "OpsAdmin" in request.viewer.active %}
-          <a href="{% url 'server_settings' %}">Server settings</a>
-        {% endif %}
-        {% if not setup_banner %}{% if request.viewer.root_mode or "RootLogReader" in request.viewer.active %}
-          <a href="{% url 'root_log' %}">Root log</a>
-        {% endif %}{% endif %}
-        {% if not request.viewer.root_mode and "root" in request.viewer.active %}
-          <a href="{% url 'root_mode' %}">Switch to root mode</a>
+        {# A menu's condition is that of any of its links, and the nav's is that of either menu. #}
+        {% if request.viewer.root_mode or "Staff" in request.viewer.active or "AccountManager" in request.viewer.active or "TagAdmin" in request.viewer.active or "PolicyAdmin" in request.viewer.active or "OpsAdmin" in request.viewer.active or "RootLogReader" in request.viewer.active and not setup_banner %}
+          <nav aria-label="Site">
+            {% if request.viewer.root_mode or "Staff" in request.viewer.active or "AccountManager" in request.viewer.active or "TagAdmin" in request.viewer.active %}
+              <details name="menu">
+                <summary>People</summary>
+                <ul class="menu">
+                  {% if request.viewer.root_mode or "Staff" in request.viewer.active %}
+                    <li><a href="{% url 'people_list' %}">People</a></li>
+                  {% endif %}
+                  {% if request.viewer.root_mode or "AccountManager" in request.viewer.active %}
+                    <li><a href="{% url 'add_account' %}">Add an account</a></li>
+                  {% endif %}
+                  {% if request.viewer.root_mode or "TagAdmin" in request.viewer.active %}
+                    <li><a href="{% url 'role_list' %}">Roles</a></li>
+                    <li><a href="{% url 'access_list' %}">People's access</a></li>
+                  {% endif %}
+                </ul>
+              </details>
+            {% endif %}
+            {% if request.viewer.root_mode or "PolicyAdmin" in request.viewer.active or "OpsAdmin" in request.viewer.active or "RootLogReader" in request.viewer.active and not setup_banner %}
+              <details name="menu">
+                <summary>Site</summary>
+                <ul class="menu">
+                  {% if request.viewer.root_mode or "PolicyAdmin" in request.viewer.active %}
+                    <li><a href="{% url 'policy_list' %}">Policies</a></li>
+                  {% endif %}
+                  {% if request.viewer.root_mode or "OpsAdmin" in request.viewer.active %}
+                    <li><a href="{% url 'server_settings' %}">Server settings</a></li>
+                  {% endif %}
+                  {% if not setup_banner %}{% if request.viewer.root_mode or "RootLogReader" in request.viewer.active %}
+                    <li><a href="{% url 'root_log' %}">Root log</a></li>
+                  {% endif %}{% endif %}
+                </ul>
+              </details>
+            {% endif %}
+          </nav>
         {% endif %}
       {% endif %}
-      <form method="post" action="{% url 'sign_out' %}">
-        {% csrf_token %}
-        <button type="submit">Sign out</button>
-      </form>
     {% else %}
-      <a href="{% url 'sign_in' %}">Sign in</a>
+      <p class="account"><a href="{% url 'sign_in' %}">Sign in</a></p>
     {% endif %}
   </header>
   <main>

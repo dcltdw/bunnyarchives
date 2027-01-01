@@ -640,7 +640,7 @@ class OpensOnceWonTests(NewSiteTestCase):
         second = self.sets_up_app(BEA, bea)
         self.assertFalse(is_locked())
         response = second.get("/")
-        self.assertContains(response, "<h1>bunnyarchives</h1>")
+        self.assertContains(response, "<h1>Welcome</h1>")
         self.assertNotContains(response, "open yet")
         self.assertEqual(Authenticator.objects.count(), 2)
 

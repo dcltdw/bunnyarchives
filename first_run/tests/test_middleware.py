@@ -197,6 +197,6 @@ class OpenTests(NewSiteTestCase):
         self.add_waiver()
         self.set_edition()
         response = self.client.get("/")
-        self.assertContains(response, "<h1>bunnyarchives</h1>")
+        self.assertContains(response, "<h1>Welcome</h1>")
         self.assertNotContains(response, BANNER)
         self.assertNotContains(response, "setup-banner")

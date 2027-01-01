@@ -1,30 +1,192 @@
 /* Everything here is our own: no fonts or pictures from other sites. */
 
+/* Every colour has its name here. core/tests/test_colours.py checks that each set can be read. */
 :root {
   color-scheme: light dark;
+  --bg: #ffffff;
+  --text: #000000;
+  --soft: #595959;
+  --line: #767676;
+  --panel: #f2f2f2;
+  --link: #0000ee;
+
+  /* Laid over the page's colour, whichever set that is from. */
+  --tint-root: rgb(220 0 0 / 0.15);
+  --tint-setup: rgb(255 150 0 / 0.18);
+  --tint-loses: rgb(220 0 0 / 0.15);
+  --tint-yours: rgb(0 120 255 / 0.18);
+  --tint-current: rgb(255 140 0 / 0.18);
+}
+
+/* Not light-dark(), which older phones don't know. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #121212;
+    --text: #ffffff;
+    --soft: #b8b8b8;
+    --line: #8a8a8a;
+    --panel: #262626;
+    --link: #4ade80;
+  }
 }
 
 body {
   margin: 0 auto;
-  max-width: 40rem;
-  padding: 1rem;
+  width: min(95%, 100% - 2rem);
+  padding: 1rem 0;
+  background: var(--bg);
+  color: var(--text);
   font-family: system-ui, sans-serif;
   line-height: 1.5;
+  /* A long name or address wraps, so a narrow screen needn't scroll sideways. */
+  overflow-wrap: break-word;
 }
 
+a {
+  color: var(--link);
+}
+
+:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+/* The logo spans the name, with the account menu beside it, and the other menus below. */
 header {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template: "logo name account" 1fr "logo nav nav" auto / auto 1fr auto;
   align-items: center;
-  gap: 0.5rem 1rem;
-  border-bottom: 1px solid;
+  column-gap: 1rem;
+  border-bottom: 1px solid var(--line);
   padding-bottom: 0.5rem;
-  font-weight: bold;
   overflow-wrap: anywhere;
 }
 
-header > :nth-child(2) {
-  margin-left: auto;
+header a {
+  color: var(--text);
+  text-decoration: none;
+}
+
+header a:hover,
+header a:focus-visible {
+  text-decoration: underline;
+}
+
+.logo {
+  grid-area: logo;
+}
+
+.logo img {
+  display: block;
+  width: 7rem;
+  height: 7rem;
+  border-radius: 0.5rem;
+}
+
+.name {
+  grid-area: name;
+  margin: 0;
+  font-size: 1.75rem;
+  font-weight: bold;
+}
+
+/* Capped, so that a long name or email address leaves the site's name its room. */
+.account {
+  grid-area: account;
+  justify-self: end;
+  max-width: min(20rem, 40vw);
+  margin: 0;
+}
+
+nav {
+  grid-area: nav;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+header details {
+  position: relative;
+}
+
+header summary {
+  border: 1px solid var(--line);
+  border-radius: 0.3rem;
+  background: var(--panel);
+  padding: 0.25rem 0.5rem;
+  list-style: none;
+  cursor: pointer;
+}
+
+header summary::-webkit-details-marker {
+  display: none;
+}
+
+/* The second, which screen readers don't read out, is passed over by a browser without it. */
+header summary::after {
+  content: " \25BE";
+  content: " \25BE" / "";
+}
+
+/* Over the page, so that opening one moves nothing. */
+.menu {
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  width: max-content;
+  min-width: 100%;
+  margin: 0.25rem 0 0;
+  border: 1px solid var(--line);
+  border-radius: 0.3rem;
+  background: var(--panel);
+  padding: 0.25rem 0;
+  list-style: none;
+}
+
+.account .menu {
+  right: 0;
+  left: auto;
+}
+
+.menu a {
+  display: block;
+  padding: 0.25rem 1rem;
+}
+
+/* Inside the menu, or the outline would run over its edge. */
+.menu a:focus-visible {
+  outline-offset: -2px;
+}
+
+.menu form {
+  margin: 0;
+  padding: 0.25rem 1rem;
+}
+
+/* A phone. The menus are placed against the header, so an open one can't run off the screen. */
+@media (max-width: 40rem) {
+  header {
+    position: relative;
+    grid-template: "logo name" auto "account account" auto "nav nav" auto / auto 1fr;
+    row-gap: 0.5rem;
+  }
+
+  header details {
+    position: static;
+  }
+
+  .account {
+    justify-self: start;
+    max-width: 100%;
+  }
+
+  .menu,
+  .account .menu {
+    right: 0;
+    left: 0;
+    width: auto;
+    min-width: 0;
+  }
 }
 
 /* The words and the frame say it is root mode. The colour only helps. */
@@ -37,7 +199,7 @@ header > :nth-child(2) {
   margin-bottom: 1rem;
   border: 6px double;
   padding: 0 1rem 0.5rem;
-  background: rgb(220 0 0 / 0.15);
+  background: var(--tint-root);
   font-weight: bold;
 }
 
@@ -46,7 +208,7 @@ header > :nth-child(2) {
   margin-bottom: 1rem;
   border: 6px double;
   padding: 0 1rem;
-  background: rgb(255 150 0 / 0.18);
+  background: var(--tint-setup);
   font-weight: bold;
   overflow-wrap: anywhere;
 }
@@ -54,7 +216,7 @@ header > :nth-child(2) {
 /* Set apart from the step's own form, which is what Enter and Tab should reach first. */
 .close-wizard {
   margin-top: 2rem;
-  border-top: 1px solid;
+  border-top: 1px solid var(--line);
 }
 
 /* The wizard's steps. The one being shown is marked by more than colour. */
@@ -75,7 +237,7 @@ header > :nth-child(2) {
 }
 
 .log li {
-  border-top: 1px solid;
+  border-top: 1px solid var(--line);
 }
 
 .log p {
@@ -94,6 +256,16 @@ input,
 button {
   font: inherit;
   padding: 0.25rem 0.5rem;
+}
+
+input,
+button,
+select,
+textarea {
+  border: 1px solid var(--line);
+  border-radius: 0.3rem;
+  background: var(--panel);
+  color: var(--text);
 }
 
 input {
@@ -129,7 +301,7 @@ select {
 }
 
 .item {
-  border-top: 1px solid;
+  border-top: 1px solid var(--line);
 }
 
 /* Long names and addresses wrap, so a narrow screen needn't scroll sideways. */
@@ -140,7 +312,7 @@ select {
 }
 
 .people li {
-  border-top: 1px solid;
+  border-top: 1px solid var(--line);
   padding: 0.5rem 0;
 }
 
@@ -168,7 +340,7 @@ select {
 .loses {
   border: 4px double;
   padding: 0 0.5rem;
-  background: rgb(220 0 0 / 0.15);
+  background: var(--tint-loses);
 }
 
 .saved {
@@ -191,8 +363,9 @@ select {
 
 footer {
   margin-top: 2rem;
-  border-top: 1px solid;
+  border-top: 1px solid var(--line);
   padding-top: 0.5rem;
+  color: var(--soft);
 }
 
 /* The word in the first column says which a line is; the colour only helps. */
@@ -218,11 +391,11 @@ footer {
 }
 
 .diff tr.yours {
-  background: rgb(0 120 255 / 0.18);
+  background: var(--tint-yours);
 }
 
 .diff tr.current {
-  background: rgb(255 140 0 / 0.18);
+  background: var(--tint-current);
 }
 
 /* The QR code brings its own white background, so it reads in the dark theme too. */

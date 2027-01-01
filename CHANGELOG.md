@@ -321,6 +321,11 @@ starts a fresh one.
 
 ### Changed
 
+- The top of each page has a picture, a painting of a rabbit in a library, and its links are in
+  menus: **People** and **Site**, and one under your name for what is your own, with **Sign out**.
+  Nobody sees a link they didn't see before, or loses one. The menus need no JavaScript. Pages are
+  wider, using 95% of the window, and colours are black and white with green links in dark and blue
+  ones in light. The front page's heading is now **Welcome**.
 - The copies of the database that updates and installs keep on the server, in
   `/var/lib/bunnyarchives/before-update`, are now deleted 30 days after they were made, so that
   what has been purged since doesn't stay there. No more than the last three are kept, as before.
