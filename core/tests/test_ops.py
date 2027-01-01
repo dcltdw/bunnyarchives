@@ -3,10 +3,11 @@
 import datetime
 from unittest import mock
 
-from django.db import connection
+from django.db import DatabaseError, connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from bunnyarchives.keys import MissingKey
 from core import ops
 from core.merge import save_or_keep
 from core.models import AwaitingMerge, Change, OpsParameter
@@ -71,6 +72,10 @@ class ValueTests(BunnyTestCase):
         ):
             self.assert_refused("site-name", value, message)
 
+    def test_a_set_the_program_does_not_have_is_refused(self):
+        for value in ("", "Library", "midnight"):
+            self.assert_refused("colours", value, "Choose one of the sets of colours on the list.")
+
     def test_the_rules_hold_however_a_setting_is_saved(self):
         with self.assertRaises(Refusal):
             save(Create(OpsParameter(name="time-zone", value="Nowhere")), by=ada)
@@ -117,15 +122,19 @@ class OpsScreenTests(ScreenTestCase):
         self.made_at = datetime.datetime(2026, 7, 1, 12, tzinfo=datetime.UTC)
 
     def forms(self):
-        """What each form was loaded with: the site's name, then the time zone."""
+        """What each form was loaded with: the site's name, the time zone, then the colours."""
         return STATE.findall(self.client.get(PAGE).content.decode())
 
     def send(self, name, value, state=None):
-        state = state or self.forms()[["site-name", "time-zone"].index(name)]
+        state = state or self.forms()[["site-name", "time-zone", "colours"].index(name)]
         return self.client.post(PAGE, {"setting": name, "state": state, "value": value})
 
     def test_each_setting_is_changed_by_its_own_form(self):
-        for name, value in (("site-name", "Winter & Co"), ("time-zone", "Europe/Paris")):
+        for name, value in (
+            ("site-name", "Winter & Co"),
+            ("time-zone", "Europe/Paris"),
+            ("colours", "library"),
+        ):
             with self.subTest(name):
                 self.assertRedirects(
                     self.send(name, value), PAGE, fetch_redirect_response=False
@@ -135,6 +144,7 @@ class OpsScreenTests(ScreenTestCase):
         self.assertContains(page, "The change was saved.")
         self.assertContains(page, 'value="Winter &amp; Co"')
         self.assertContains(page, '<option value="Europe/Paris" selected>')
+        self.assertContains(page, '<option value="library" selected>Library</option>')
 
     def test_the_page_says_that_passwords_and_keys_dont_belong_there(self):
         self.assertContains(self.client.get(PAGE), "Passwords and keys don&#x27;t belong here")
@@ -146,6 +156,45 @@ class OpsScreenTests(ScreenTestCase):
                 page = self.client.get(url)
                 self.assertContains(page, "Winter &lt;Court&gt;</a>")
                 self.assertContains(page, "Winter &lt;Court&gt;</title>")
+
+    def test_every_page_uses_the_colours_chosen(self):
+        signed_out = self.client_class()
+        for colours in ("plain", "library"):
+            change("colours", colours, by=ada)
+            for client, url, status in (
+                (self.client, "/", 200),
+                (signed_out, "/sign-in/", 200),
+                (self.client, "/nowhere/", 404),
+            ):
+                with self.subTest(url, colours=colours):
+                    self.assertContains(
+                        client.get(url),
+                        f'<html lang="en" data-colours="{colours}">',
+                        status_code=status,
+                    )
+
+    def test_a_stored_set_that_has_gone_is_drawn_as_plain(self):
+        change("colours", "library", by=ada)
+        with mock.patch.dict(ops.COLOUR_SETS, {"plain": "Plain"}, clear=True):
+            for url in ("/", PAGE):
+                with self.subTest(url):
+                    self.assertContains(self.client.get(url), 'data-colours="plain"')
+            page = self.client.get(PAGE)
+            self.assertContains(page, '<option value="" selected>Choose a set of colours</option>')
+            self.assertNotContains(page, '<option value="library"')
+            self.assertRedirects(
+                self.send("colours", "plain"), PAGE, fetch_redirect_response=False
+            )
+        self.assertEqual(get("colours"), "plain")
+
+    def test_pages_are_plain_if_the_database_cannot_be_read(self):
+        change("colours", "library", by=ada)
+        signed_out = self.client_class()
+        for error in (DatabaseError("malformed"), MissingKey("database")):
+            with self.subTest(error), mock.patch.object(ops, "_row", side_effect=error):
+                self.assertContains(
+                    signed_out.get("/nowhere/"), 'data-colours="plain"', status_code=404
+                )
 
     def test_a_bad_value_is_refused_with_the_reason_and_kept_in_the_box(self):
         response = self.send("site-name", " Winter ")

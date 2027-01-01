@@ -23,8 +23,9 @@ declare("ops.edit", NeedsTags("OpsAdmin"), "change the server settings")
 declare("ops_parameter.read", NeedsTags("OpsAdmin"), "see a server setting")
 
 _LOADED = "core.ops-form"  # the salt of what a form was loaded with
-# What the template calls each setting's form. Not "site_name": every page has that already.
-_BOXES = {"site-name": "site", "time-zone": "zone"}
+# What the template calls each setting's form. Not "site_name" or "colours": every page has
+# those already.
+_BOXES = {"site-name": "site", "time-zone": "zone", "colours": "colour_box"}
 
 
 @page("ops.edit", during_setup=True)
@@ -73,7 +74,7 @@ def _read_state(state, name) -> dict | None:
 
 
 def _page(request, wrong="", errors=(), typed=None, state=None):
-    """Both forms, with what is stored now.
+    """Every setting's form, with what is stored now.
 
     `wrong` is the setting that the errors are about. With `state`, its box holds `typed`
     and its form carries what it was first loaded with.
@@ -95,6 +96,8 @@ def _page(request, wrong="", errors=(), typed=None, state=None):
     context = boxes | {
         "zones": zones,
         "known_zone": boxes["zone"]["value"] in zones,
+        "colour_sets": ops.COLOUR_SETS,
+        "known_colours": boxes["colour_box"]["value"] in ops.COLOUR_SETS,
         "saved": saved_just_now(request),
     }
     return render(request, "server_settings.html", context)

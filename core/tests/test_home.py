@@ -27,7 +27,7 @@ class HomePageTests(BunnyTestCase):
 
     def test_page_suits_phones_and_screen_readers(self):
         page = self.client.get("/")
-        self.assertContains(page, '<html lang="en">')
+        self.assertContains(page, '<html lang="en" data-colours="plain">')
         self.assertContains(page, '<meta name="viewport" content="width=device-width, initial-scale=1">')
         self.assertContains(page, "<title>bunnyarchives</title>")
         self.assertContains(page, "<h1>Welcome</h1>")

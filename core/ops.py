@@ -42,6 +42,10 @@ logger = logging.getLogger(__name__)
 # Entries in the system's list that aren't places or zones anyone should choose.
 _NOT_ZONES = {"Factory", "localtime", "posixrules"}
 
+# The ready-made sets of colours: what is stored, and what it is called. Each is drawn by
+# static/site.css, which a test holds to this list.
+COLOUR_SETS: dict[str, str] = {"plain": "Plain", "library": "Library"}
+
 
 @functools.cache
 def time_zones() -> frozenset[str]:
@@ -71,6 +75,11 @@ def _check_time_zone(value):
         raise Refusal("That isn't a time zone this server knows. Choose one from the list.")
 
 
+def _check_colours(value):
+    if not isinstance(value, str) or value not in COLOUR_SETS:
+        raise Refusal("Choose one of the sets of colours on the list.")
+
+
 @dataclass(frozen=True)
 class Setting:
     label: str
@@ -81,6 +90,7 @@ class Setting:
 SETTINGS: dict[str, Setting] = {
     "site-name": Setting("Site name", "bunnyarchives", _check_site_name),
     "time-zone": Setting("Time zone", "UTC", _check_time_zone),
+    "colours": Setting("Colours", "plain", _check_colours),
 }
 
 
@@ -166,9 +176,20 @@ def campaign_zone() -> datetime.tzinfo:
         return datetime.UTC
 
 
+def _colours_to_draw_with() -> str:
+    """The set of colours for a page: the default one if the stored set has gone, as after
+    an update that drops it.
+    """
+    name = _to_draw_with("colours")
+    return name if name in COLOUR_SETS else SETTINGS["colours"].default
+
+
 def context(request) -> dict:
     """What every template may use. Looked up only if the template does."""
-    return {"site_name": SimpleLazyObject(lambda: _to_draw_with("site-name"))}
+    return {
+        "site_name": SimpleLazyObject(lambda: _to_draw_with("site-name")),
+        "colours": SimpleLazyObject(_colours_to_draw_with),
+    }
 
 
 def _names_named(ops):
