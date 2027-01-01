@@ -98,7 +98,7 @@ header a:focus-visible {
   margin: 0;
 }
 
-nav {
+header nav {
   grid-area: nav;
   display: flex;
   flex-wrap: wrap;

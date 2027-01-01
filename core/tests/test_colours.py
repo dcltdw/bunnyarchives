@@ -12,6 +12,16 @@ _DARK = re.compile(r"@media \(prefers-color-scheme: dark\) \{((?:[^{}]*\{[^{}]*\
 _SET = re.compile(r':root(?:\[data-colours="([a-z-]+)"\])?\s*\{([^{}]*)\}')
 _COLOUR = re.compile(r"--([a-z-]+):\s*(#[0-9a-f]{6});")
 _TINT = re.compile(r"--(tint-[a-z]+):\s*rgb\((\d+) (\d+) (\d+) / ([\d.]+)\);")
+# A declaration of a property that can paint.
+_PAINTS = re.compile(
+    r"[{;]\s*([a-z-]*(?:color|background|border|outline|shadow|decoration|fill|stroke|rule|filter)"
+    r"[a-z-]*)\s*:([^;{}]*)"
+)
+# All that may be written there: our names, sizes, and words that are no colour of their own.
+_NO_COLOUR = re.compile(
+    r"var\(--[a-z-]+\)|-?[\d.]+(?:px|rem|em|%)?"
+    r"|\b(?:solid|double|none|underline|collapse|light|dark|inherit|currentColor|transparent)\b"
+)
 
 
 def stylesheet() -> str:
@@ -118,6 +128,11 @@ class ColourTests(SimpleTestCase):
         rest = re.sub(r"(?m)^\s*--[a-z-]+:.*$", "", css)
         self.assertNotRegex(rest, r"#[0-9a-fA-F]{3,8}\b")
         self.assertNotIn("rgb(", rest)
+        # Nor any other way of writing one, such as "red" or "hsl()".
+        painted = _PAINTS.findall(rest)
+        self.assertTrue(painted)
+        for name, value in painted:
+            self.assertEqual(_NO_COLOUR.sub("", value).strip(), "", f"{name}:{value}")
         # And no name is used that was never given a colour, which a browser passes over.
         used = set(re.findall(r"var\(--([a-z-]+)\)", css))
         self.assertLessEqual(used, set(re.findall(r"--([a-z-]+):", css)))

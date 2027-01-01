@@ -265,7 +265,7 @@ give(ada.pk, tag='OpsAdmin', by=SYSTEM)
 "
 ```
 
-They are in the **Site** menu at the top of each page.
+**Policies** and **Server settings** are then in the **Site** menu at the top of each page.
 
 - **Policies** are the campaign's own settings: required waivers, audit logging, how long the change
   log is kept, how many people may hold root, the rulebook edition and new player registration.
