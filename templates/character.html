@@ -15,6 +15,7 @@
     <p>{% if again %}When you have made the changes, send it back.{% else %}Send it to be approved when it is ready.{% endif %} You can still change the sheet while it waits.</p>
     <form method="post" action="{% url 'submit_character' character.pk %}">
       {% csrf_token %}
+      <input type="hidden" name="seen" value="{{ seen }}">
       <p><button type="submit">{% if again %}Submit again{% else %}Submit for approval{% endif %}</button></p>
     </form>
   {% endif %}

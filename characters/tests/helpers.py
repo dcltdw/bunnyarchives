@@ -89,7 +89,7 @@ def character(owner, name="Robin", **values):
 
 
 def submitted(made):
-    sheets.submit(made, by=acting(made.owner))
+    sheets.submit(made, sheets.submission(made), by=acting(made.owner))
     return made
 
 

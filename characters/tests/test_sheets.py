@@ -637,7 +637,7 @@ class ApprovalTests(Sheet, BunnyTestCase):
             save, update(self.stored(), changes_wanted="More."), by=SYSTEM,
         )
         npc = character(self.staff, "The Miller", npc=True)
-        self.assert_refused("An NPC isn't approved.", sheets.submit, npc, by=acting(self.staff))
+        self.assert_refused("An NPC isn't approved.", sheets.submit, npc, "", by=acting(self.staff))
         self.assert_refused(
             "An NPC isn't approved.", save, update(npc, approval="awaiting"), by=SYSTEM
         )

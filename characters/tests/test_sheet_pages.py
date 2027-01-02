@@ -98,6 +98,15 @@ class SheetPageTestCase(SkillTestCase):
         self.assertEqual(shown.status_code, 200)
         return shown, {"seen": boxes(shown)["seen"]}
 
+    def submit_form(self, client=None, on=None):
+        """What the Submit button on the sheet sends."""
+        shown = (client or self.player).get(address(on or self.mine))
+        return {"seen": boxes(shown)["seen"]}
+
+    def submit(self, client=None, on=None):
+        url = address(on or self.mine, "submit/")
+        return (client or self.player).post(url, self.submit_form(client, on))
+
     def answer(self, answer, client=None, on=None, **more):
         _, form = self.approval_form(client, on)
         sent = form | {"answer": answer} | more
@@ -201,7 +210,7 @@ class ApprovalPageTests(SheetPageTestCase):
         shown = self.player.get(address(self.mine))
         self.assertIn("Approval: Not submitted", words(shown))
         self.assertContains(shown, "Submit for approval")
-        self.assertRedirects(self.player.post(address(self.mine, "submit/")), address(self.mine))
+        self.assertRedirects(self.submit(), address(self.mine))
         shown = self.player.get(address(self.mine))
         self.assertIn("Approval: Awaiting approval", words(shown))
         self.assertNotContains(shown, address(self.mine, "submit/"))
@@ -225,7 +234,7 @@ class ApprovalPageTests(SheetPageTestCase):
         self.assertIn(link, email.body)
         self.assertNotIn("river.", email.body + email.subject)
 
-        self.player.post(address(self.mine, "submit/"))
+        self.submit()
         self.assertNotIn("Say which river.", words(self.player.get(address(self.mine))))
         Email.objects.all().delete()
         self.assertRedirects(self.answer("approve"), address(self.mine))
@@ -348,6 +357,37 @@ class ApprovalPageTests(SheetPageTestCase):
                 response = self.approver.post(url, sent)
                 self.assertContains(response, "This page couldn&#x27;t be read")
                 self.assertContains(response, "2,000 characters at most.")
+
+    def test_a_submit_from_an_old_tab_does_not_wipe_what_is_asked(self):
+        url = address(self.mine, "submit/")
+        asked = "An approver has asked for changes since you were shown this page"
+        before = self.submit_form()
+        self.assertRedirects(self.player.post(url, before), address(self.mine))
+        # Pressed twice, which is no mistake.
+        self.assertRedirects(self.player.post(url, before), address(self.mine))
+        self.answer("changes", wanted="Say which river.")
+        # The tab from before it was submitted, and then one from before the second asking.
+        self.assertContains(self.player.post(url, before), asked)
+        again = self.submit_form()
+        self.player.post(url, again)
+        self.answer("changes", wanted="And which year.")
+        response = self.player.post(url, again)
+        self.assertContains(response, asked)
+        self.assertContains(response, f'href="{address(self.mine)}"')
+        found = stored(self.mine)
+        self.assertEqual(
+            (found.approval, found.changes_wanted), ("changes_requested", "And which year.")
+        )
+        self.assertRedirects(self.submit(), address(self.mine))
+        self.assertEqual(stored(self.mine).approval, "awaiting")
+
+    def test_a_submit_that_does_not_say_what_was_shown_does_nothing(self):
+        form = self.submit_form()
+        for sent in ({}, {"seen": ""}, {"seen": form["seen"] + "x"}):
+            with self.subTest(sent):
+                response = self.player.post(address(self.mine, "submit/"), sent)
+                self.assertContains(response, "This page couldn&#x27;t be read")
+        self.assertEqual(stored(self.mine).approval, "not_submitted")
 
     def test_nothing_goes_back_for_approval(self):
         approved(self.mine, self.approver.person)

@@ -20,6 +20,7 @@ from core.save import Refusal
 from core.views.warning import note_saved, nothing_changed
 
 UNREADABLE = "This page couldn't be read, so nothing was done. Here is the character as it is now."
+NOT_SUBMITTED = "This page couldn't be read, so the character wasn't submitted."
 CHANGED = (
     "This character has changed since you were shown it, so nothing was done. Here it is as it "
     "is now."
@@ -40,10 +41,12 @@ def submit_character(request, character_id):
     # A link changes nothing. Someone who had to sign in first arrives this way.
     if not posted:
         return redirect("show_character", character.pk)
+    back = reverse("show_character", args=[character.pk])
     try:
-        sheets.submit(character, by=request.viewer.actor())
+        sheets.submit(character, request.POST.get("seen", ""), by=request.viewer.actor())
+    except Unreadable:
+        return nothing_changed(request, NOT_SUBMITTED, back)
     except Refusal as refusal:
-        back = reverse("show_character", args=[character.pk])
         return nothing_changed(request, str(refusal), back)
     note_saved(request)
     return redirect("show_character", character.pk)

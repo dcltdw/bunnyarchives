@@ -93,6 +93,9 @@ def show_character(request, character_id):
     character = seen(request, character_id)
     viewer = request.viewer
     mine = character.owner_id == viewer.person_id
+    # Signed first, which brings the character up to date: what is shown of it is no older than
+    # what the Submit button carries.
+    offered = sheets.submission(character) if mine else ""
     waiting = character.approval == Character.AWAITING
     unsent = character.approval in (Character.NOT_SUBMITTED, Character.CHANGES_REQUESTED)
     context = _sheet(request, character) | {
@@ -100,6 +103,7 @@ def show_character(request, character_id):
         "may_edit": may(viewer, "character.edit", character).allowed,
         "may_submit": mine and unsent and not character.npc,
         "again": character.approval == Character.CHANGES_REQUESTED,
+        "seen": offered,
         "may_approve": waiting and may(viewer, "character.approve").allowed,
         # The link is there whatever the notes hold.
         "may_read_notes": may(viewer, "staff_notes.read").allowed,

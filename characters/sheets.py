@@ -38,6 +38,10 @@ DELETED = "This character has been deleted."
 APPROVED_ALREADY = "This character has been approved already."
 NOT_WAITING = "This character isn't waiting for approval."
 NPC_NOT_APPROVED = "An NPC isn't approved."
+ASKED_SINCE = (
+    "An approver has asked for changes since you were shown this page, so the character wasn't "
+    "submitted. Read what is asked on its sheet first."
+)
 GONE = "That skill isn't on this sheet any more."
 LOCKED = "That skill is locked, so only staff can change it."
 
@@ -110,14 +114,30 @@ def swap(held_skill: HeldSkill, skill, by) -> Saved:
         return save(Delete(old), Create(new), by=by)
 
 
-def submit(character: Character, by) -> Saved:
-    """Ask for approval. Asking again while it waits changes nothing. Raises Refusal."""
+def submission(character: Character) -> str:
+    """What the Submit button carries: signed, where approval stood and what was asked.
+
+    Brings `character` up to date, so show it afterwards.
+    """
+    return asked_about(_as_offered(character))
+
+
+def submit(character: Character, seen: str, by) -> Saved:
+    """Ask for approval, from a page that showed `seen`, the character's `submission`.
+
+    Submitting clears what an approver asked, so it isn't done from a page that doesn't show
+    what is asked now. Asking again while it waits changes nothing. Raises Refusal, or
+    core.editing.Unreadable.
+    """
     with transaction.atomic():
         stored = _stored(character)
         if stored.npc:
             raise Refusal(NPC_NOT_APPROVED)
         if stored.approval == Character.APPROVED:
             raise Refusal(APPROVED_ALREADY)
+        waiting = stored.approval == Character.AWAITING
+        if not waiting and not same_as_asked(seen, _as_offered(stored)):
+            raise Refusal(ASKED_SINCE)
         values = {"approval": Character.AWAITING, "changes_wanted": ""}
         return save(Update(character, values), by=by)
 
@@ -168,6 +188,10 @@ def same_as_read(character: Character, seen: str) -> bool:
     Brings `character` up to date. Raises core.editing.Unreadable.
     """
     return same_as_asked(seen, _as_read(character, held(character)))
+
+
+def _as_offered(character) -> list:
+    return [(character, ("approval", "changes_wanted"))]
 
 
 def _as_read(character, skills) -> list:
