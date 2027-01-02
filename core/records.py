@@ -174,6 +174,14 @@ class Record(Guarded):
         """
         return False
 
+    def only_some_may_read(self) -> bool:
+        """Whether only some may know what this record holds, whichever the part.
+
+        The root log then names its parts without their values, as it does a confidential
+        part: see core.root_log.
+        """
+        return False
+
     def event_id_for_log(self) -> uuid.UUID | None:
         """The event this record belongs to. None unless a type says otherwise."""
         return None

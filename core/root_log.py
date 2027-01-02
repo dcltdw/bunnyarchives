@@ -5,8 +5,10 @@ and `note_root` adds one when root mode starts or ends. Lines are never cleared 
 can delete one, so a medical, contact or confidential part is named without its values: they
 could otherwise never be removed, after an event say (P24). The tag that reads this log may
 also be given to someone who may not read a confidential one, which is what a part is
-declared as if only some may read it (core.records.Part). The change log has the values, for
-as long as it keeps its line. A password or other credential is in neither.
+declared as if only some may read it (core.records.Part). The same goes for every part of a
+record that only some may know of, such as an NPC (core.records.Record.only_some_may_read).
+The change log has the values, for as long as it keeps its line. A password or other
+credential is in neither.
 
 While someone in root mode has a request being answered, whatever is saved goes in this log
 under their name, even if the page saved it in another. What they save in their own name is
@@ -65,13 +67,14 @@ def note_root(actor, what: str) -> None:
     _write(at=now, made_at=now, made_where=here(), actor_id=actor.person_id, what=what)
 
 
-def log_change(change: Change, part: Part | None, *, actor_id) -> None:
+def log_change(change: Change, part: Part | None, *, actor_id, only_some=False) -> None:
     """For core.save only: the line for a change made in root mode, as it writes that.
 
     `part` says what kind of part was changed. None: the line is about the record itself.
-    `actor_id` is who was in root mode, which the change needn't name.
+    `actor_id` is who was in root mode, which the change needn't name. `only_some` says that
+    only some may read the record it is about, whatever the part (core.records.Record).
     """
-    hidden = part is not None and part.named_only_in_root_log
+    hidden = part is not None and (part.named_only_in_root_log or only_some)
     _write(
         at=change.received_at,
         made_at=change.made_at,
