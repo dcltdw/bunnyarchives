@@ -41,6 +41,8 @@ class Because(Enum):
     SIGNED_IN = auto()
     STATUS = auto()
     WRONG_STATUS = auto()
+    KIND = auto()  # what sort of record it is
+    WRONG_KIND = auto()
     MISSING_TAGS = auto()  # also when only root mode would do
     NOT_OWNER = auto()
     NOT_SIGNED_IN = auto()

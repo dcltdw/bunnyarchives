@@ -10,6 +10,7 @@ urlpatterns = [
     path("", include("mail.urls")),
     path("", include("people.urls")),
     path("", include("events.urls")),
+    path("", include("characters.urls")),
     path("", include("first_run.urls")),
     path("", include("operations.urls")),
 ]

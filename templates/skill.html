@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+
+{% block title %}{{ skill.name }} – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>{{ skill.name }}</h1>
+  {% if saved %}<p class="saved" role="status">The change was saved.</p>{% endif %}
+  <p><a href="{% url 'skill_list' %}">All skills</a></p>
+  {% include "_skill.html" %}
+  {% if copy %}<p><a href="{% url 'show_skill' copy.pk %}">See the working copy of this skill</a></p>{% endif %}
+  {% if may_edit %}<p><a href="{% url 'edit_skill' skill.pk %}">Change this skill</a></p>{% endif %}
+  {% if may_share %}
+    <h2>Share</h2>
+    <p>Let all staff see it. You are asked again first.</p>
+    <form method="post" action="{% url 'share_skill' skill.pk %}">
+      {% csrf_token %}
+      <p><button type="submit">Share</button></p>
+    </form>
+  {% endif %}
+  {% if may_commit %}
+    <h2>Commit</h2>
+    <p>Bring it into use. You are asked again first.</p>
+    <form method="post" action="{% url 'commit_skill' skill.pk %}">
+      {% csrf_token %}
+      <p><button type="submit">Commit</button></p>
+    </form>
+  {% endif %}
+  {% if may_revise %}
+    <h2>Revise</h2>
+    <p>Change a working copy of it. This version stays in use until the copy is committed.</p>
+    <form method="post" action="{% url 'revise_skill' skill.pk %}">
+      {% csrf_token %}
+      <p><button type="submit">Revise</button></p>
+    </form>
+  {% endif %}
+  {% if may_delete %}
+    <h2>Delete</h2>
+    <p>You are asked again first.</p>
+    <form method="post" action="{% url 'delete_skill' skill.pk %}">
+      {% csrf_token %}
+      <p><button type="submit">Delete</button></p>
+    </form>
+  {% endif %}
+  {% if may_put_back %}
+    <h2>Put back</h2>
+    <form method="post" action="{% url 'put_back_skill' skill.pk %}">
+      {% csrf_token %}
+      <p><button type="submit">Put back</button></p>
+    </form>
+  {% endif %}
+{% endblock %}

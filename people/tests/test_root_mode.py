@@ -15,6 +15,7 @@ import core.views.home
 import people.root_mode
 import people.views.password
 import people.views.root_mode
+from characters.models import Skill
 from core import access, logo
 from core.access import HoldsRoot
 from core.grants import give, take_away
@@ -503,6 +504,7 @@ class LookTests(RootModeTestCase):
             "key": "audit-retention",
             "email_id": Email.objects.get().pk,  # the one about the edit that wasn't saved
             "event_id": Event.objects.get().pk,
+            "skill_id": Skill.objects.get().pk,
         }
         shown = {}
         for route in self.routes(get_resolver("bunnyarchives.urls").url_patterns):
@@ -525,6 +527,7 @@ class LookTests(RootModeTestCase):
         starts = datetime.datetime(2035, 3, 3, 15, tzinfo=datetime.UTC)
         ends = starts + datetime.timedelta(hours=8)
         save(Create(Event(name="Made Up Night", starts_at=starts, ends_at=ends)), by=SYSTEM)
+        save(Create(Skill(name="Made Up Art")), by=SYSTEM)
         every = {
             "home",
             "sign_in",
@@ -552,6 +555,12 @@ class LookTests(RootModeTestCase):
             "show_event",
             "new_event",
             "edit_event",
+            # The steps a skill takes are buttons' presses too.
+            "skill_list",
+            "show_skill",
+            "new_skill",
+            "edit_skill",
+            "add_skill_list",
             # The setup wizard's: on a site that is set up, each is the "not found" page.
             "setup",
             "setup_site",

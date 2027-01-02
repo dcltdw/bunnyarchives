@@ -1,0 +1,10 @@
+<section class="item">
+  <h3><a href="{% url 'show_skill' skill.pk %}{% if skill.deleted %}?deleted=1{% endif %}">{{ skill.name }}</a></h3>
+  {% if skill.status != "committed" or skill.custom and skill.deleted %}
+    <p><strong>{% if skill.revises_id %}Working copy{% else %}{{ skill.get_status_display }}{% endif %}{% if skill.custom %}, custom{% endif %}</strong></p>
+  {% endif %}
+  {% if skill.needs_prep %}<p>Needs preparation</p>{% endif %}
+  {% if tick and skill.status == "working" %}
+    <p><label class="check"><input type="checkbox" name="skill" value="{{ skill.pk }}"> Commit <span class="unseen">{{ skill.name }}</span></label></p>
+  {% endif %}
+</section>
