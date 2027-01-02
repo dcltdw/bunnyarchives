@@ -1,8 +1,8 @@
 """The skills of a character's sheet: adding one, swapping one for another, taking one off.
 
 Nothing here asks first: each is undone by doing the opposite while the skill isn't locked.
-What is locked for whom, and who may give a custom one, are asked by characters.sheets, as it
-saves.
+What is locked for whom, and who may give a custom one, are in characters.sheet_rules, and
+hold however it is saved.
 """
 
 from django.shortcuts import redirect, render

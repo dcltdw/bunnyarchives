@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from characters import catalog, sheets
 from characters.models import Character, HeldSkill, Skill, StaffNotes
+from characters.sheet_rules import approval_locks
 from characters.tests.helpers import (
     acting,
     approved,
@@ -26,6 +27,7 @@ from core.policies import change
 from core.save import (
     SYSTEM,
     WHEN_MADE,
+    Actor,
     Create,
     Delete,
     Refusal,
@@ -37,8 +39,10 @@ from core.save import (
 from core.status import DRAFT, WORKING
 from core.testing import BunnyTestCase, BunnyTransactionTestCase
 from events.tests.helpers import HOUR, published_event
+from operations import removals
+from operations.models import Removal
 
-CHECK_IN = "characters.sheets.checked_in_since"
+CHECK_IN = "characters.sheet_rules.checked_in_since"
 NOT_ON_LIST = "That skill isn't on the list, so it wasn't added."
 HELD_ALREADY = "That skill is on this sheet already."
 LOCKED = "That skill is locked, so only staff can change it."
@@ -385,6 +389,129 @@ class CapTests(Sheet, BunnyTestCase):
         self.assert_refused(
             NOT_ON_LIST, save, Create(HeldSkill(character=self.mine, skill=working)), by=SYSTEM
         )
+
+
+class HoweverSavedTests(Sheet, BunnyTestCase):
+    """Who may do what with a lock, a custom skill and approval holds of any save, not only
+    of characters.sheets.
+    """
+
+    NOT_APPROVER = "Only a character approver can approve a character or ask for changes."
+    WHEN = "The time of approval is when it is approved, and no other."
+
+    def setUp(self):
+        super().setUp()
+        skill_cap(4)
+
+    def approving(self, **values):
+        found = Character.all_objects.get(pk=self.mine.pk)
+        values = {
+            "approval": "approved",
+            "approved_at": WHEN_MADE,
+            "approved_skills": approval_locks(found.pk),
+        } | values
+        return update(found, **values)
+
+    def root(self):
+        return Actor(self.player.pk, root_mode=True)
+
+    def test_a_locked_skill_is_not_dropped_by_its_player(self):
+        self.pick(self.swimming, self.climbing)
+        self.pick(self.firewalking, by=self.giver)
+        custom = holding(self.mine, self.firewalking)
+        self.assert_refused(LOCKED, save, Delete(custom), by=acting(self.player))
+        approved(self.mine, self.approver)
+        swimming = holding(self.mine, self.swimming)
+        self.assert_refused(LOCKED, save, Delete(swimming), by=acting(self.player))
+        # Along with one that may go, in one save, neither goes.
+        self.pick(self.juggling)
+        both = (Delete(holding(self.mine, self.juggling)), Delete(swimming))
+        self.assert_refused(LOCKED, save, *both, by=acting(self.player))
+        sheets.drop(holding(self.mine, self.juggling), by=acting(self.player))
+        save(Delete(swimming), by=acting(self.staff))
+        save(Delete(holding(self.mine, self.climbing)), by=self.root())
+        save(Delete(custom), by=SYSTEM)  # a removal repeated after a restore
+        self.assertEqual(names(self.mine), [])
+
+    def test_a_skill_that_is_not_locked_is_dropped_however_it_is_saved(self):
+        self.pick(self.swimming)
+        save(Delete(holding(self.mine, self.swimming)), by=acting(self.player))
+        self.assertEqual(names(self.mine), [])
+
+    def test_a_character_with_locked_skills_is_still_deleted_by_its_player(self):
+        self.pick(self.firewalking, by=self.giver)
+        approved(self.mine, self.approver)
+        sheets.delete(self.mine, by=acting(self.player))  # its skills go with it
+        self.assertFalse(HeldSkill.objects.filter(character=self.mine).exists())
+
+    def test_a_custom_skill_is_given_by_who_may_give_it(self):
+        given = HeldSkill(character=self.mine, skill=self.firewalking)
+        for by in (self.player, self.staff, self.approver):
+            with self.subTest(by.name):
+                self.assert_refused(NOT_ON_LIST, save, Create(given), by=acting(by))
+        save(Create(given), by=acting(self.giver))
+        save(Delete(given), by=acting(self.staff))
+        # Nor is one put back by someone who couldn't give it.
+        self.assert_refused(NOT_ON_LIST, save, Restore(given), by=acting(self.staff))
+        save(Restore(given), by=acting(self.giver))
+        for by in (SYSTEM, self.root()):
+            other = character(person(f"{uuid.uuid4()}@example.org"), "Wren")
+            save(Create(HeldSkill(character=other, skill=self.firewalking)), by=by)
+
+    def test_only_an_approver_answers(self):
+        submitted(self.mine)
+        for by in (self.player, self.staff):
+            with self.subTest(by.name):
+                self.assert_refused(
+                    self.NOT_APPROVER, save, self.approving(), by=acting(by)
+                )
+                self.assert_refused(
+                    self.NOT_APPROVER, save,
+                    update(
+                        Character.objects.get(pk=self.mine.pk),
+                        approval="changes_requested",
+                        changes_wanted="Nothing.",
+                    ),
+                    by=acting(by),
+                )
+        save(
+            update(
+                Character.objects.get(pk=self.mine.pk),
+                approval="changes_requested",
+                changes_wanted="Say which river.",
+            ),
+            by=acting(self.approver),
+        )
+        # Nor is what is asked reworded by someone who couldn't ask it.
+        reworded = update(Character.objects.get(pk=self.mine.pk), changes_wanted="Nothing.")
+        self.assert_refused(self.NOT_APPROVER, save, reworded, by=acting(self.player))
+        # Submitting clears it, which is the player's to do.
+        submitted(self.mine)
+        save(self.approving(), by=self.root())
+        self.assertEqual(Character.objects.get(pk=self.mine.pk).approval, "approved")
+
+    def test_a_deleted_character_is_not_approved_behind_its_back(self):
+        submitted(self.mine)
+        save(Delete(self.mine), by=SYSTEM)
+        self.assert_refused(self.NOT_APPROVER, save, self.approving(), by=acting(self.player))
+
+    def test_the_time_of_approval_is_the_time_of_the_save(self):
+        submitted(self.mine)
+        for at in (timezone.now() - DAY, timezone.now() + DAY):
+            for by in (acting(self.approver), SYSTEM):
+                with self.subTest(at=at, by=by):
+                    self.assert_refused(
+                        self.WHEN, save, self.approving(approved_at=at), by=by
+                    )
+        save(self.approving(), by=acting(self.approver))
+
+    def test_a_removal_repeated_after_a_restore_takes_a_locked_skill(self):
+        self.pick(self.firewalking, by=self.giver)
+        approved(self.mine, self.approver)
+        held = holding(self.mine, self.firewalking)
+        entry = Removal(what="deleted", record_kind="held_skill", record_id=held.pk)
+        self.assertIs(removals.repeat(entry), True)
+        self.assertEqual(names(self.mine), [])
 
 
 class TwoAtOnceTests(Sheet, BunnyTransactionTestCase):

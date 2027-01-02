@@ -1,9 +1,8 @@
 """Character sheets: what one holds, picking its skills, and approval (§6).
 
-Who may change a sheet is for the page to ask. Two things are asked here, inside the
-transaction that saves, as they turn on what is stored at that moment: whether a skill is
-locked for whoever is taking it off, and whether they may give a custom one. What a sheet may
-be is in characters.sheet_rules, and holds however it is saved.
+Who may change a sheet is for the page to ask. What a sheet may be, which skills are locked,
+and who may give a custom skill or answer an approval, is in characters.sheet_rules, and holds
+however it is saved.
 
 An answer to a character waiting for approval is to what the approver read: their page
 carries the sheet's `fingerprint`, and nothing is done if the sheet differs from it by then.
@@ -15,20 +14,16 @@ from django.db import transaction
 from django.urls import reverse
 
 from characters.models import Character, HeldSkill, StaffNotes
-from characters.sheet_rules import (
+from characters.sheet_rules import (  # noqa: F401  (counted and is_locked are offered here too)
     HELD_ALREADY,
-    NOT_ON_LIST,
     approval_locks,
     counted,
-    held,  # noqa: F401  (part of this module's interface)
+    held,
+    is_locked,
 )
-from core import ops, policies
-from core.access import Viewer, may
+from core import ops
 from core.editing import asked_about, same_as_asked
-from core.grants import tags_of
 from core.save import WHEN_MADE, Create, Delete, Refusal, Saved, Update, save
-from core.tags import NEEDS_SECOND_STEP
-from events.rules import checked_in_since
 from mail import queue, sending
 
 # What of a sheet is typed into it. The player's name is their account's.
@@ -43,7 +38,6 @@ ASKED_SINCE = (
     "submitted. Read what is asked on its sheet first."
 )
 GONE = "That skill isn't on this sheet any more."
-LOCKED = "That skill is locked, so only staff can change it."
 
 APPROVED_EMAIL, CHANGES_EMAIL = "character-approved", "character-changes"
 queue.add_kind(APPROVED_EMAIL, "A character was approved")
@@ -68,48 +62,27 @@ def delete(character: Character, by) -> Saved:
         return save(Delete(_stored(character)), by=by)
 
 
-def is_locked(held_skill: HeldSkill) -> bool:
-    """Whether this skill is locked for its character's player. Staff can change it anyway.
-
-    A custom one always is. Otherwise, with P33 off, approval locks the skills a character
-    has, which it writes down, and one picked later locks once its player is checked in to
-    play. That is worked out each time, so a check-in that is undone unlocks what it locked.
-    """
-    character = held_skill.character
-    if character.npc:
-        return False
-    if held_skill.skill.custom:
-        return True
-    if character.approval != Character.APPROVED or policies.get("players-change-skills"):
-        return False
-    return str(held_skill.pk) in character.approved_skills or checked_in_since(
-        character.owner_id, held_skill.created_at
-    )
-
-
 def pick(character: Character, skill, by) -> Saved:
     """Put `skill` on the sheet. Raises Refusal."""
     # Each of these takes the write lock as it starts, so what is read still holds at the save.
     with transaction.atomic():
         character = _stored(character)
-        _check_may_give(skill, by)
         return save(Create(HeldSkill(character=character, skill=skill)), by=by)
 
 
 def drop(held_skill: HeldSkill, by) -> Saved:
     """Take a skill off its sheet. Raises Refusal."""
     with transaction.atomic():
-        return save(Delete(_changeable(held_skill, by)), by=by)
+        return save(Delete(_on_the_sheet(held_skill)), by=by)
 
 
 def swap(held_skill: HeldSkill, skill, by) -> Saved:
     """Take a skill off its sheet and put `skill` on it, in one save. Raises Refusal."""
     with transaction.atomic():
-        old = _changeable(held_skill, by)
+        old = _on_the_sheet(held_skill)
         # For itself it would be a new pick, and so a locked one would be locked no longer.
         if old.skill_id == skill.pk:
             raise Refusal(HELD_ALREADY)
-        _check_may_give(skill, by)
         new = HeldSkill(character=old.character, skill=skill)
         return save(Delete(old), Create(new), by=by)
 
@@ -237,25 +210,10 @@ def _stored(character) -> Character:
     return found
 
 
-def _changeable(held_skill, by) -> HeldSkill:
-    """The skill as it is on its sheet now, if `by` may take it off."""
+def _on_the_sheet(held_skill) -> HeldSkill:
+    """The skill as it is on its sheet now."""
     found = HeldSkill.objects.filter(pk=held_skill.pk, skill__deleted=False)
     found = found.select_related("character", "skill").first()
     if found is None:
         raise Refusal(GONE)
-    if is_locked(found) and not _may(by, "character.change_locked"):
-        raise Refusal(LOCKED)
     return found
-
-
-def _check_may_give(skill, by):
-    # Said as of any skill that isn't there, so that it tells a player of no custom one.
-    if skill.custom and not _may(by, "character.give_custom"):
-        raise Refusal(NOT_ON_LIST)
-
-
-def _may(by, action: str) -> bool:
-    """core.access.may, for whoever is saving. No tag asked about this way needs a code."""
-    held_tags = tags_of(by.person_id)
-    viewer = Viewer(by.person_id, held_tags, held_tags - NEEDS_SECOND_STEP, by.root_mode)
-    return may(viewer, action).allowed

@@ -732,7 +732,7 @@ class SkillPageTests(SheetPageTestCase):
     def test_each_skill_says_whether_it_is_locked(self):
         checked_in = []
         self.enterContext(
-            mock.patch("characters.sheets.checked_in_since", lambda *_: bool(checked_in))
+            mock.patch("characters.sheet_rules.checked_in_since", lambda *_: bool(checked_in))
         )
         skill_cap(4)
         self.pick(self.player, self.swimming)
