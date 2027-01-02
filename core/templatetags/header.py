@@ -13,7 +13,13 @@ register = template.Library()
 # (what the menu is called, its links). A link is (the page's name, its words, the tag it
 # takes or None for anyone signed in, whether it is offered while the site is being set up).
 MENUS = (
-    ("Campaign", (("event_list", "Events", None, False),)),
+    (
+        "Campaign",
+        (
+            ("event_list", "Events", None, False),
+            ("skill_list", "Skills", None, False),
+        ),
+    ),
     (
         "People",
         (

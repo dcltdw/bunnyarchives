@@ -609,6 +609,16 @@ Go through all of these: on the site in root mode, and on the server.
    **Look for things that had been put back**: a Role that was taken away by mistake and then
    given back, say, is taken away again. Put back what should be there, or ask whoever writes the
    program if you can't.
+
+   Two things to do with skills:
+
+   - **A skill that was deleted and put back after the backup** is deleted again. Someone with
+     `DeletedContentReader`, and the tag that changes that skill, ticks **Also include deleted
+     skills** on **Skills**, opens it and puts it back.
+   - **A revision that was committed after the backup** is lost from the skill, which has its
+     older text again, and its working copy is deleted. Put the working copy back in the same
+     way, check its text, and have it committed again. It holds what it held at the backup. If
+     it was changed after that, or wasn't made yet, revise the skill and type the changes again.
 2. **To see who a person is**, deleted or not, take the long ID after *person* and, on the
    server:
 

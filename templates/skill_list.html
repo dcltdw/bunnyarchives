@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+
+{% block title %}Skills – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Skills</h1>
+  {% if saved %}<p class="saved" role="status">The change was saved.</p>{% endif %}
+  {% if may_add %}<p><a href="{% url 'new_skill' %}">Add a skill</a></p>{% endif %}
+  {% if may_add_list %}<p><a href="{% url 'add_skill_list' %}">Add a list of skills</a></p>{% endif %}
+  {% if may_see_deleted %}
+    <form method="get" action="{% url 'skill_list' %}">
+      <label class="check"><input type="checkbox" name="deleted" value="1"{% if with_deleted %} checked{% endif %}> Also include deleted skills</label>
+      <p><button type="submit">Show</button></p>
+    </form>
+  {% endif %}
+  {% if custom or pending or with_deleted %}<h2>In use</h2>{% endif %}
+  {% for skill in in_use %}
+    {% include "_skill_item.html" %}
+  {% empty %}
+    <p>No skills are in use yet.</p>
+  {% endfor %}
+  {% if custom %}
+    <h2>Custom skills</h2>
+    <p>Players can't pick these: staff give them.</p>
+    {% for skill in custom %}
+      {% include "_skill_item.html" %}
+    {% endfor %}
+  {% endif %}
+  {% if pending %}
+    <h2>Not committed yet</h2>
+    {% if to_commit %}
+      <form method="post" action="{% url 'commit_skills' %}">
+        {% csrf_token %}
+        {% for skill in pending %}
+          {% include "_skill_item.html" with tick=committer %}
+        {% endfor %}
+        <p><button type="submit">Commit the ticked skills</button></p>
+      </form>
+    {% else %}
+      {% for skill in pending %}
+        {% include "_skill_item.html" %}
+      {% endfor %}
+    {% endif %}
+  {% endif %}
+  {% if with_deleted %}
+    <h2>Deleted</h2>
+    {% for skill in deleted_skills %}
+      {% include "_skill_item.html" %}
+    {% empty %}
+      <p>No skill has been deleted.</p>
+    {% endfor %}
+  {% endif %}
+{% endblock %}

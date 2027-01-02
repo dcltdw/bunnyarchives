@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block title %}Add a list of skills – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Add a list of skills</h1>
+  <p><a href="{% url 'skill_list' %}">All skills</a></p>
+  {% if errors %}
+    <ul class="errorlist" role="alert">
+      {% for error in errors %}<li>{{ error }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+  <p>Each is added as Working: staff can see it, and players can't until it is committed. None is a custom skill.</p>
+  <form method="post" action="{% url 'add_skill_list' %}">
+    {% csrf_token %}
+    <div class="field">
+      <label for="names">One name on each line, {{ most }} at most</label>
+      <textarea id="names" name="names" rows="12">
+{{ names }}</textarea>
+    </div>
+    <p><button type="submit">Add the skills</button></p>
+  </form>
+{% endblock %}

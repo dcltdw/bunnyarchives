@@ -1,0 +1,7 @@
+{% if staff %}
+  <p><strong>{% if skill.deleted %}Deleted.{% elif skill.status == "draft" %}Draft: only {% if mine %}you{% else %}its owner{% endif %} can see it.{% elif skill.revises_id %}Working copy: players see the skill as it was until this is committed.{% elif skill.status == "working" %}Working: staff can see it, and players can't.{% elif skill.custom %}Committed: staff can give it.{% else %}Committed: players can see it.{% endif %}</strong></p>
+  {% if skill.custom %}<p>A custom skill: only staff give it.</p>{% endif %}
+  {% if original %}<p>Working copy of <a href="{% url 'show_skill' original.pk %}">{{ original.name }}</a>.</p>{% endif %}
+{% endif %}
+{% if skill.needs_prep %}<p>Needs preparation before an event.</p>{% endif %}
+{% if skill.description %}<p class="message">{{ skill.description }}</p>{% endif %}

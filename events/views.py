@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from core.access import AnyOf, InStatus, NeedsTags, SignedIn, declare, may
 from core.editing import Unreadable, changed, loaded, reloaded
+from core.forms import text_box, told
 from core.merge import Refused, save_or_keep
 from core.pages import page, require
 from core.save import Create, Delete, Refusal, save
@@ -70,27 +71,6 @@ class _Time(forms.DateTimeField):
         return time
 
 
-class _Text(forms.CharField):
-    def to_python(self, value):
-        # A browser sends each line ending as two characters, which are kept as one.
-        return super().to_python(value).replace("\r\n", "\n")
-
-
-def _text(label, longest, *, strip=False, needed=""):
-    """Not trimmed unless asked, so that an untouched box is left as it was saved.
-
-    `needed`, if given, says that the box may not be left empty.
-    """
-    messages = {"max_length": f"{longest:,} characters at most.", "required": needed}
-    return _Text(
-        label=label,
-        required=bool(needed),
-        max_length=longest,
-        strip=strip,
-        error_messages=messages,
-    )
-
-
 def _time(label):
     asked = "give a date and a time."
     return _Time(label=label, error_messages={"required": asked, "invalid": asked})
@@ -107,11 +87,11 @@ class EventForm(forms.Form):
     """What the boxes may hold. What an event may be is events.rules's to say."""
 
     # A name can't be saved with a space at either end, so trimming one alters nothing stored.
-    name = _text("Name", _length("name"), strip=True, needed=NEEDS_NAME)
+    name = text_box("Name", _length("name"), strip=True, needed=NEEDS_NAME)
     starts_at = _time("Start")
     ends_at = _time("End")
-    place = _text("Place", _length("place"))
-    description = _text("Description", _length("description"))
+    place = text_box("Place", _length("place"))
+    description = text_box("Description", _length("description"))
     capacity = forms.IntegerField(
         label="Capacity",
         required=False,
@@ -125,11 +105,7 @@ class EventForm(forms.Form):
     )
 
     def messages(self):
-        return [
-            told if told == NEEDS_NAME else f"{self.fields[box].label}: {told}"  # a sentence
-            for box, errors in self.errors.items()
-            for told in errors
-        ]
+        return told(self, NEEDS_NAME)
 
 
 PARTS = tuple(EventForm.base_fields)  # the parts the edit form shows

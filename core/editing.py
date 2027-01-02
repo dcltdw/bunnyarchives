@@ -9,10 +9,13 @@ The state is signed, not hidden: give `loaded`, and `reloaded`, only the parts t
 shows to whoever is asking now. It is not permission: it isn't tied to a person and doesn't
 expire, so a page asks who may edit each time it is sent, and reads what was typed with a form
 that holds only what that viewer may edit.
+
+A question before a step, such as committing, carries what it showed in the same way
+(`asked_about`), so that a yes is to what was read (`changed_since_asked`).
 """
 
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 
 from django.core import signing
 from django.db.models import OuterRef, Subquery
@@ -23,10 +26,13 @@ from core.save import Update
 from core.values import _cleaned, _same, from_log, to_log
 
 _SALT = "core.editing"
+_ASKED = "core.editing.asked"  # so that neither state is taken for the other
 
 
 class Unreadable(Exception):
-    """The state of a form was altered, is not this record's, or lacks a box that was sent."""
+    """The state of a form was altered, is not this record's, or lacks a box that was sent. Or
+    what a question carried was altered, or is missing.
+    """
 
 
 def loaded(record: Record, parts: tuple[str, ...]) -> str:
@@ -90,6 +96,42 @@ def reloaded(
         before, after = (from_log(field, each[name][0]) for each in (shown, now))
         moved = moved or not _same(field, before, after)
     return _signed(record, now | {name: shown[name] for name in keep}), moved
+
+
+def asked_about(shown: Iterable[tuple[Record, tuple[str, ...]]]) -> str:
+    """What a question is to carry: signed, these parts of each record as it shows them.
+
+    Brings the records up to date, so show them afterwards.
+    """
+    state = {_key(record): _values(record, parts) for record, parts in shown}
+    return signing.dumps(state, salt=_ASKED, compress=True)
+
+
+def changed_since_asked(
+    state: str, shown: Iterable[tuple[Record, tuple[str, ...]]]
+) -> list[Record]:
+    """Which of these records aren't as the question showed them, or weren't shown at all.
+
+    Call it in the transaction that saves the step, or a change could slip in between. Brings
+    the records up to date. One that was shown and isn't given now is not noticed. Raises
+    Unreadable if `state` was altered or isn't a question's.
+    """
+    try:
+        asked = signing.loads(state, salt=_ASKED)
+    except signing.BadSignature:
+        raise Unreadable from None
+    return [
+        record for record, parts in shown if asked.get(_key(record)) != _values(record, parts)
+    ]
+
+
+def _key(record) -> str:
+    return f"{record.kind}:{record.pk}"
+
+
+def _values(record, parts) -> dict:
+    """{part: value} as stored. Values, not versions: changed and changed back is what was read."""
+    return {name: value for name, (value, _) in _shown_now(record, parts).items()}
 
 
 def _shown_now(record, parts) -> dict:

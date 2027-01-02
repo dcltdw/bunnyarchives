@@ -7,7 +7,14 @@ from django.core import signing
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
-from core.editing import Unreadable, changed, loaded, reloaded
+from core.editing import (
+    Unreadable,
+    asked_about,
+    changed,
+    changed_since_asked,
+    loaded,
+    reloaded,
+)
 from core.merge import Refused, save_or_keep
 from core.models import AwaitingMerge
 from core.save import SYSTEM, Actor, Create, Delete, Update, save, versions
@@ -231,3 +238,62 @@ class EditingTests(BunnyTestCase):
         save(Delete(self.note), by=SYSTEM)
         self.assertIsInstance(self.send(form, ada, title="Dinner"), Refused)
         self.assertEqual(AwaitingMerge.objects.get().submitted, "Dinner")
+
+
+class AskedTests(BunnyTestCase):
+    """A question before a step carries what it showed, so that a yes is to what was read."""
+
+    def setUp(self):
+        self.note = Note(title="Supper", body="Soup")
+        self.sample = Sample(count=3)
+        save(Create(self.note), Create(self.sample), by=SYSTEM)
+
+    def shown(self):
+        return [
+            (Note.all_objects.get(pk=self.note.pk), ("title", "body")),
+            (Sample.all_objects.get(pk=self.sample.pk), ("count",)),
+        ]
+
+    def change(self, record, **values):
+        save(Update(record, values, versions(record)), by=SYSTEM)
+
+    def test_what_has_not_changed_since_it_was_read(self):
+        state = asked_about(self.shown())
+        self.change(self.note, status="old")  # which the question didn't show
+        self.assertEqual(changed_since_asked(state, self.shown()), [])
+
+    def test_the_records_that_have_changed_are_said(self):
+        state = asked_about(self.shown())
+        self.change(self.sample, count=4)
+        self.assertEqual(changed_since_asked(state, self.shown()), [self.sample])
+        self.change(self.note, body="Stew")
+        self.assertEqual(changed_since_asked(state, self.shown()), [self.note, self.sample])
+
+    def test_changed_and_changed_back_is_what_was_read(self):
+        state = asked_about(self.shown())
+        self.change(self.note, title="Dinner")
+        self.change(self.note, title="Supper")
+        self.assertEqual(changed_since_asked(state, self.shown()), [])
+
+    def test_what_was_not_shown_counts_as_changed(self):
+        state = asked_about(self.shown()[:1])
+        self.assertEqual(changed_since_asked(state, self.shown()), [self.sample])
+        more = [(self.note, ("title", "body", "status"))]
+        self.assertEqual(changed_since_asked(state, more), [self.note])
+
+    def test_both_bring_the_records_up_to_date(self):
+        stale = [(self.note, ("title",))]
+        self.change(Note.all_objects.get(pk=self.note.pk), title="Dinner")
+        state = asked_about(stale)
+        self.assertEqual(self.note.title, "Dinner")
+        self.change(Note.all_objects.get(pk=self.note.pk), title="Lunch")
+        changed_since_asked(state, stale)
+        self.assertEqual(self.note.title, "Lunch")
+
+    def test_only_what_a_question_carried_is_read(self):
+        state = asked_about(self.shown())
+        for sent in ("", state + "x", loaded(self.note, ("title", "body"))):
+            with self.subTest(sent[:10]), self.assertRaises(Unreadable):
+                changed_since_asked(sent, self.shown())
+        with self.assertRaises(Unreadable):  # nor is it a form's state
+            changed(state, self.note, {"title": "Dinner"})

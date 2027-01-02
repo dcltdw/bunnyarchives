@@ -91,6 +91,7 @@ INSTALLED_APPS = [
     "mail",
     "people",
     "events",
+    "characters",
     "first_run",
     "operations",
 ]

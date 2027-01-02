@@ -65,6 +65,7 @@ WHOSE = {
     "setup_state": None,  # never deleted
     "site_logo": None,  # never deleted
     "event": None,
+    "skill": None,  # the campaign's list, whoever wrote it
 }
 
 # What the row of an entry says when a person has had a restore leave it undone.

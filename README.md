@@ -10,7 +10,7 @@ Repo created at: 2026-08-20T20:04:31Z
 So far there is only the setup wizard, a front page, signing in (with a code from an authenticator
 app for those who need one), changing your password, screens for Roles and for who holds which Roles
 and tags, a list of people and accounts set up by staff, root mode and its log, policies and server
-settings, events, and a list of your edits awaiting merge. You need a Mac or Linux computer with
+settings, events, the skill list, and a list of your edits awaiting merge. You need a Mac or Linux computer with
 Python 3.15, and these commands typed in a terminal, in this folder.
 
 1. Install the packages it needs, kept apart from the rest of your computer:
@@ -308,6 +308,33 @@ give(ada.pk, tag='OpsAdmin', by=SYSTEM)
   **My edits awaiting merge** and theirs stays. Boxes you didn't touch change nothing.
 
 Registration, check-in and closing an event are later pieces.
+
+### Skills
+
+**Skills**, in the **Campaign** menu, is the campaign's skill list, a copy of the one in the
+rulebook. Anyone signed in sees the skills a player may pick: each with its description, and
+whether it needs preparation before an event.
+
+- Changing the list takes `CatalogEditor`. A **custom** skill, which only staff give to a
+  character, takes `CustomSkillCreator` instead, and neither tag does the other's work. Players
+  see no custom skill. Whether a skill is custom can't be changed later.
+- A new skill is a **Draft**, which only its owner sees. **Share** makes it **Working**: staff
+  see it, and it can be changed. With `Committer` you **commit** it, which brings it into use.
+  Sharing and committing ask you to confirm first, and neither can be taken back. If a skill is
+  changed after you were asked, nothing is committed: you are shown it again and asked again.
+- **Add a list of skills** takes one name on each line, 200 at most, and adds them all as
+  Working, or, if a line is wrong, none, and says which. It adds no custom skills.
+- To commit several at once, tick them under **Not committed yet**.
+- A committed skill isn't changed directly. **Revise** makes a working copy: everyone goes on
+  using the committed version until the copy is committed, which replaces it. It stays the same
+  skill.
+- No two skills have the same name, capitals and spacing aside, custom ones included.
+- **Delete** takes a skill off the list, and its working copy with it, and asks first. It asks
+  again if the skill has been changed or committed since. With `DeletedContentReader` as well as
+  the tag that changes it, you tick **Also include deleted skills** on the list and **put back**
+  one that was deleted. If another skill has its name by then, rename that one first.
+
+Picking skills on a character sheet, categories and prerequisites are later pieces.
 
 ### Email
 

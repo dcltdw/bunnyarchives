@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+
+{% block title %}{% if skill %}Change a skill{% else %}Add a skill{% endif %} – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>{% if skill %}Change “{{ skill.name }}”{% else %}Add a skill{% endif %}</h1>
+  <p>{% if skill %}<a href="{% url 'show_skill' skill.pk %}">Back to the skill</a>{% else %}<a href="{% url 'skill_list' %}">All skills</a>{% endif %}</p>
+  {% if errors %}
+    <ul class="errorlist" role="alert">
+      {% for error in errors %}<li>{{ error }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+  {% if not skill %}<p>It starts as a Draft, which only you can see until you share it.</p>{% endif %}
+  {% if only_custom %}<p>It will be a custom skill, which players can't pick: staff give it.</p>{% endif %}
+  <form method="post" action="{% if skill %}{% url 'edit_skill' skill.pk %}{% else %}{% url 'new_skill' %}{% endif %}">
+    {% csrf_token %}
+    {% if skill %}<input type="hidden" name="state" value="{{ state }}">{% else %}<input type="hidden" name="offered" value="{{ offered }}">{% endif %}
+    <div class="field">
+      <label for="name">Name</label>
+      <input type="text" id="name" name="name" value="{{ boxes.name }}" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="description">Description (may be left empty)</label>
+      <textarea id="description" name="description" rows="6">
+{{ boxes.description }}</textarea>
+    </div>
+    <label class="check"><input type="checkbox" name="needs_prep" value="1"{% if boxes.needs_prep %} checked{% endif %}> Needs preparation before an event</label>
+    {% if ask_kind %}
+      <label class="check"><input type="checkbox" name="custom" value="1"{% if boxes.custom %} checked{% endif %}> A custom skill, which only staff give. This can't be changed later</label>
+    {% endif %}
+    <p><button type="submit">{% if skill %}Save{% else %}Add the skill{% endif %}</button></p>
+  </form>
+{% endblock %}
