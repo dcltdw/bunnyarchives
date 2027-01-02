@@ -163,7 +163,8 @@ class PrintPolicyTests(PrintTestCase):
         listed = self.admin.get("/policies/")
         self.assertIn("Character-print extra fields None", words(listed))
         shown = self.admin.get(self.url)
-        for label in ("Pronouns", "Background", "Long-term goals", "Short-term goals", "Open notes"):
+        labels = ("Pronouns", "Background", "Long-term goals", "Short-term goals", "Open notes")
+        for label in labels:
             self.assertIn(label, words(shown))
         self.assertNotIn(" checked", page_of(shown))
         self.assertContains(self.send(), "You didn&#x27;t change anything.")

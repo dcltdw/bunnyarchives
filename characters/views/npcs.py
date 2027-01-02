@@ -23,10 +23,7 @@ def npc_list(request):
     context = {
         "npcs": [(npc, Character.STANDINGS[npc.standing]) for npc in live],
         # Signed first, which brings each up to date.
-        "orphans": [
-            {"seen": standing.shown_owner(npc), "npc": npc}
-            for npc in went.order_by(*by_name)
-        ],
+        "orphans": [{"seen": standing.shown_owner(npc), "npc": npc} for npc in went.order_by(*by_name)],
         "saved": saved_just_now(request),
     }
     if context["orphans"]:
