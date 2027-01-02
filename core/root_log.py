@@ -78,9 +78,7 @@ def log_change(change: Change, record_type: type[Record], *, actor_id) -> None:
     if not named and change.op == "create" and change.part:
         return  # the line for the record says it: these would only say it again
     part = record_type.parts.get(change.part)  # None: the line is about the record itself
-    hidden = not record_type.values_in_root_log or (
-        part is not None and part.named_only_in_root_log
-    )
+    hidden = record_type.root_log_hides(part)
     _write(
         at=change.received_at,
         made_at=change.made_at,

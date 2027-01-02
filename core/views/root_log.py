@@ -66,9 +66,7 @@ def _row(entry, names):
     part = record_type.parts.get(entry.part) if record_type else None
     record = record_type._meta.verbose_name if record_type else entry.record_kind
     name = record_type._meta.get_field(entry.part).verbose_name if part else entry.part
-    hidden = bool(record_type and not record_type.values_in_root_log) or bool(
-        part and part.named_only_in_root_log
-    )
+    hidden = bool(record_type and record_type.root_log_hides(part))
     lines = []
     if not hidden and entry.op != "purge":
         for label, value in (("Before", entry.before), ("After", entry.after)):

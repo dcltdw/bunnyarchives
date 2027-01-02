@@ -171,6 +171,13 @@ class Record(Guarded):
         # Never a name or an email: this ends up in error messages and logs.
         return f"{self.kind} {self.pk}"
 
+    @classmethod
+    def root_log_hides(cls, part: Part | None) -> bool:
+        """Whether the root log holds no value of this part. None: of the record itself."""
+        if not (cls.values_in_root_log and cls.part_names_in_root_log):
+            return True
+        return part is not None and part.named_only_in_root_log
+
     def always_logs_part(self, op: str, part: str, by: uuid.UUID | None) -> bool:
         """Whether the change log line for this part is always logged, whatever P12 says.
 

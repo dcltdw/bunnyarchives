@@ -392,9 +392,9 @@ Staff have **NPCs** in the **Campaign** menu.
 - If its owner's account is deleted, it goes too, and is listed under **NPCs** until someone hands
   it over, which brings it back.
 - The root log, which a player may be given to read, keeps no value of any character, NPC or not,
-  nor of its skills or staff notes, and doesn't say which part of a character was changed. So its
-  lines for an NPC read like any other's. One exception: handing over the NPC of a deleted account,
-  in root mode, writes a delete, a change and a restore together, which happens to no PC.
+  nor of its skills or staff notes, and doesn't say which part of a character was changed. So
+  nothing in it says that a character is an NPC. One exception: handing over the NPC of a deleted
+  account, in root mode, writes a delete, a change and a restore together, which happens to no PC.
 
 #### Printing
 
