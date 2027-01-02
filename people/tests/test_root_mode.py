@@ -532,7 +532,7 @@ class LookTests(RootModeTestCase):
         save(Create(Skill(name="Made Up Art")), by=SYSTEM)
         made = Character(owner=self.ada, name="Made Up Person")
         sheets.create(made, by=SYSTEM)
-        sheets.submit(made, by=SYSTEM)  # so that the page to answer it is there
+        sheets.submit(made, sheets.submission(made), by=SYSTEM)  # so that the page to answer it is there
         every = {
             "home",
             "sign_in",
