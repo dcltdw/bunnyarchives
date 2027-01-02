@@ -5,11 +5,75 @@
 {% block content %}
   <h1><bdi>{{ character.name }}</bdi></h1>
   {% if saved %}<p class="saved" role="status">The change was saved.</p>{% endif %}
-  <p><a href="{% url 'character_list' %}">All characters</a></p>
+  {% if character.npc %}
+    <p>This is an NPC. Only staff see it.</p>
+    <p><a href="{% url 'npc_list' %}">All NPCs</a></p>
+  {% else %}
+    <p><a href="{% url 'character_list' %}">All characters</a></p>
+  {% endif %}
+  <p><a href="{% url 'print_character' character.pk %}">Print this sheet</a></p>
   {% if may_edit %}<p><a href="{% url 'edit_character' character.pk %}">Change this sheet</a></p>{% endif %}
   {% if may_read_notes %}<p><a href="{% url 'staff_notes' character.pk %}">Staff notes</a></p>{% endif %}
   {% if may_approve %}<p><a href="{% url 'character_approval' character.pk %}">Approve it or ask for changes</a></p>{% endif %}
   {% include "_sheet.html" %}
+  {% if character.npc %}
+    <h2>Standing</h2>
+    <form method="post" action="{% url 'npc_standing' character.pk %}">
+      {% csrf_token %}
+      <input type="hidden" name="seen" value="{{ moves }}">
+      <div class="field">
+        <label for="standing">Standing</label>
+        <select id="standing" name="standing">
+          {% for value, words in standings %}<option value="{{ value }}"{% if value == character.standing %} selected{% endif %}>{{ words }}</option>{% endfor %}
+        </select>
+      </div>
+      <p><button type="submit">Change standing</button></p>
+    </form>
+    <h2>Hand over</h2>
+    <form method="post" action="{% url 'hand_over_npc' character.pk %}">
+      {% csrf_token %}
+      <input type="hidden" name="seen" value="{{ owned }}">
+      <div class="field">
+        <label for="owner">New owner</label>
+        <select id="owner" name="owner">
+          <option value="">Choose a staff member</option>
+          {% for value, words in staff %}<option value="{{ value }}">{{ words }}</option>{% endfor %}
+        </select>
+      </div>
+      <p><button type="submit">Hand over</button></p>
+    </form>
+  {% elif may_activate or may_retire or may_bring_back or held_back %}
+    <h2>Standing</h2>
+    {% if held_back %}<p>{{ held_back }}</p>{% endif %}
+    {% if may_activate %}
+      <p>This character is approved. Make it active when you want to play it.</p>
+      <form method="post" action="{% url 'activate_character' character.pk %}">
+        {% csrf_token %}
+        <input type="hidden" name="seen" value="{{ moves }}">
+        <p><button type="submit">Make active</button></p>
+      </form>
+    {% endif %}
+    {% if may_retire %}
+      {% if character.owner_id == request.viewer.person_id %}
+        <p>A retired character is out of play, as when it has died. You can bring it back.</p>
+      {% else %}
+        <p>As a character approver, you can retire it. The player is emailed, and only a character approver can bring it back.</p>
+      {% endif %}
+      <form method="post" action="{% url 'retire_character' character.pk %}">
+        {% csrf_token %}
+        <input type="hidden" name="seen" value="{{ moves }}">
+        <p><button type="submit">Retire</button></p>
+      </form>
+    {% endif %}
+    {% if may_bring_back %}
+      <p>Bringing it back makes it active again.</p>
+      <form method="post" action="{% url 'bring_back_character' character.pk %}">
+        {% csrf_token %}
+        <input type="hidden" name="seen" value="{{ moves }}">
+        <p><button type="submit">Bring back</button></p>
+      </form>
+    {% endif %}
+  {% endif %}
   {% if may_submit %}
     <h2>Approval</h2>
     <p>{% if again %}When you have made the changes, send it back.{% else %}Send it to be approved when it is ready.{% endif %} You can still change the sheet while it waits.</p>

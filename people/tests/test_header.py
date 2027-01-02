@@ -67,6 +67,11 @@ MENUS = {
     "Campaign": (
         ("/events/", "Events", lambda drawn: not drawn.setting_up),
         ("/characters/", "Characters", lambda drawn: not drawn.setting_up),
+        (
+            "/characters/npcs/",
+            "NPCs",
+            lambda drawn: not drawn.setting_up and _holds("Staff")(drawn),
+        ),
         ("/skills/", "Skills", lambda drawn: not drawn.setting_up),
     ),
     "People": (

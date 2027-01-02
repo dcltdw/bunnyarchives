@@ -1,5 +1,8 @@
 """Characters: the list, one sheet, making and changing one, and deleting (§6).
 
+The list is of PCs. NPCs have one of their own (npcs.py), and are made by staff with the same
+form. What the sheet offers to move a character or hand it over goes to views/standing.py.
+
 Deleting asks first. The form for a new character carries, signed, the ID it will have, so that
 sending it twice makes one. The edit form carries, signed, what it was loaded with, so that an edit
 to a box that someone else has changed since is kept as Awaiting Merge (§12). It holds the
@@ -14,9 +17,16 @@ from django.db.models.functions import Lower
 from django.shortcuts import redirect, render
 from django.urls import reverse
 
-from characters import sheets
+from characters import sheets, standing
 from characters.models import Character
-from characters.sheet_rules import NEEDS_NAME, ONLY_SPECULATIVE
+from characters.sheet_rules import (
+    NEEDS_NAME,
+    ONLY_SPECULATIVE,
+    PLAYER_RETIRED,
+    STAFF_RETIRED,
+    active_already,
+    active_of,
+)
 from characters.views.common import (
     UNCHANGED,
     UNREADABLE,
@@ -24,6 +34,7 @@ from characters.views.common import (
     over_caps,
     seen,
     skill_rows,
+    staff_choices,
 )
 from core.access import may
 from core.editing import Unreadable, changed, loaded, reloaded
@@ -46,7 +57,9 @@ DELETED_SINCE = (
     "The character made from this form has been deleted, so what is here wasn't saved. Send it "
     "again to make another."
 )
-_NEW = "characters.new"  # the salt of what the form for a new character carries
+# The salts of what the forms for a new character carry. Of two kinds, so that neither form
+# takes the other's: an old NPC's would tell someone who is staff no longer that it is there.
+_NEW, _NEW_NPC = "characters.new", "characters.new-npc"
 
 
 def _box(part, label, **options):
@@ -111,12 +124,15 @@ def show_character(request, character_id):
     # Signed first, which brings the character up to date: what is shown of it is no older than
     # what the Submit button carries.
     offered = sheets.submission(character) if mine else ""
+    moves = standing.shown(character)
+    owned = standing.shown_owner(character) if character.npc else ""
     waiting = character.approval == Character.AWAITING
     unsent = character.approval in (Character.NOT_SUBMITTED, Character.CHANGES_REQUESTED)
     context = _sheet(request, character) | {
         "saved": saved_just_now(request),
         "may_edit": may(viewer, "character.edit", character).allowed,
         "may_submit": mine and unsent and not character.npc,
+        "moves": moves,
         "again": character.approval == Character.CHANGES_REQUESTED,
         "seen": offered,
         "may_approve": waiting and may(viewer, "character.approve").allowed,
@@ -125,7 +141,43 @@ def show_character(request, character_id):
         "may_delete": character.standing == Character.SPECULATIVE
         and may(viewer, "character.delete", character).allowed,
     }
+    if character.npc:  # only staff get this far
+        context |= {
+            "standings": Character.STANDINGS.items(),
+            "owned": owned,
+            "staff": staff_choices(other_than=character.owner_id),
+        }
+    else:
+        context |= _play(request, character)
     return render(request, "character.html", context)
+
+
+def _play(request, character) -> dict:
+    """What a PC's sheet offers of putting it in play, or taking it out, and says instead."""
+    viewer = request.viewer
+    mine = character.owner_id == viewer.person_id
+
+    def may_now(action):
+        return may(viewer, action, character).allowed
+
+    found = {}
+    if character.standing == Character.ACTIVE:
+        found["may_retire"] = may_now("character.retire")
+        return found
+    if character.standing == Character.SPECULATIVE:
+        approved = character.approval == Character.APPROVED
+        button = "may_activate" if approved and may_now("character.activate") else ""
+    else:
+        button = "may_bring_back" if may_now("character.bring_back") else ""
+        # Why there is none, for those who might look for it.
+        if not button and may_now("character.retire"):
+            found["held_back"] = STAFF_RETIRED if character.retired_by_staff else PLAYER_RETIRED
+    if button:
+        if other := active_of(character.owner_id, other_than=character.pk):
+            found["held_back"] = active_already(other, yours=mine)
+        else:
+            found[button] = True
+    return found
 
 
 def _sheet(request, character) -> dict:
@@ -140,21 +192,31 @@ def _sheet(request, character) -> dict:
 
 @page("character.create")
 def new_character(request):
+    return _new(request, npc=False)
+
+
+@page("character.create_npc")
+def new_npc(request):
+    return _new(request, npc=True)
+
+
+def _new(request, *, npc):
     viewer = request.viewer
+    salt = _NEW_NPC if npc else _NEW
     if request.method != "POST":
-        return _form(request, None, {}, state=_new_state(viewer))
+        return _form(request, None, {}, state=_new_state(viewer, salt), npc=npc)
     state = request.POST.get("state", "")
 
     def again(errors, state=state):
-        return _form(request, None, _typed(request), state=state, errors=errors)
+        return _form(request, None, _typed(request), state=state, errors=errors, npc=npc)
 
-    new = _new_id(viewer, state)
+    new = _new_id(viewer, state, salt)
     if new is None:
-        return again([NEW_UNREADABLE], _new_state(viewer))
+        return again([NEW_UNREADABLE], _new_state(viewer, salt))
     form = SheetForm(request.POST)
     if not form.is_valid():
         return again(form.messages())
-    character = Character(pk=new, owner_id=viewer.person_id, **form.cleaned_data)
+    character = Character(pk=new, owner_id=viewer.person_id, npc=npc, **form.cleaned_data)
     try:
         made = sheets.create_once(character, by=viewer.actor())
     except Refusal as refusal:
@@ -162,22 +224,27 @@ def new_character(request):
     if made:  # this form has been sent before
         # With something else in the boxes, as after the Back button, it mustn't be lost.
         if any(getattr(made, name) != value for name, value in form.cleaned_data.items()):
-            return again([DELETED_SINCE if made.deleted else MADE_ALREADY], _new_state(viewer))
+            message = DELETED_SINCE if made.deleted else MADE_ALREADY
+            return again([message], _new_state(viewer, salt))
         if made.deleted:
-            return nothing_changed(request, sheets.DELETED, reverse("character_list"))
+            return nothing_changed(request, sheets.DELETED, _list_of(npc))
     note_saved(request)
     return redirect("show_character", new)
 
 
-def _new_state(viewer) -> str:
+def _list_of(npc) -> str:
+    return reverse("npc_list" if npc else "character_list")
+
+
+def _new_state(viewer, salt) -> str:
     """What the form for a new character carries: its ID, and for whom it was chosen."""
-    return signing.dumps([str(viewer.person_id), str(uuid.uuid4())], salt=_NEW)
+    return signing.dumps([str(viewer.person_id), str(uuid.uuid4())], salt=salt)
 
 
-def _new_id(viewer, state) -> uuid.UUID | None:
+def _new_id(viewer, state, salt) -> uuid.UUID | None:
     """The ID the form was given, or None if this person wasn't given it."""
     try:
-        person, new = signing.loads(state, salt=_NEW)
+        person, new = signing.loads(state, salt=salt)
     except signing.BadSignature:
         return None
     return uuid.UUID(new) if person == str(viewer.person_id) else None
@@ -249,7 +316,7 @@ def delete_character(request, character_id):
         return redirect("show_character", character.pk)
     back = reverse("show_character", args=[character.pk])
     if character.deleted:
-        return nothing_changed(request, sheets.DELETED, reverse("character_list"))
+        return nothing_changed(request, sheets.DELETED, _list_of(character.npc))
     if character.standing != Character.SPECULATIVE:
         return nothing_changed(request, ONLY_SPECULATIVE, back)
     if "confirm" not in request.POST:
@@ -259,7 +326,7 @@ def delete_character(request, character_id):
     except Refusal as refusal:
         return nothing_changed(request, str(refusal), back)
     note_saved(request)
-    return redirect("character_list")
+    return redirect(_list_of(character.npc))
 
 
 def _loaded_form(request, character, errors=()):
@@ -277,7 +344,13 @@ def _typed(request) -> dict:
     return {name: request.POST.get(name, "") for name in PARTS}
 
 
-def _form(request, character, boxes, *, state="", errors=()):
-    """The form to make a character, or, given one, to change it."""
-    context = {"character": character, "boxes": boxes, "state": state, "errors": errors}
+def _form(request, character, boxes, *, state="", errors=(), npc=False):
+    """The form to make a character, an NPC with `npc`, or, given one, to change it."""
+    context = {
+        "character": character,
+        "boxes": boxes,
+        "state": state,
+        "errors": errors,
+        "npc": character.npc if character else npc,
+    }
     return render(request, "character_form.html", context)

@@ -1,20 +1,36 @@
 """Characters in play (§6, §13): active and retired, NPCs and handing one over."""
 
+import re
+import uuid
+
 from characters import sheets, standing
 from characters.models import Character, HeldSkill, StaffNotes
 from characters.tests.helpers import (
     acting,
     activated,
     approved,
+    boxes,
     character,
     holding,
     names,
     person,
     submitted,
 )
+from characters.tests.test_sheet_pages import (
+    LIST,
+    NOTE,
+    UNDER,
+    SheetPageTestCase,
+    address,
+    notes_of,
+    page_of,
+    set_,
+    words,
+)
 from characters.tests.test_sheets import Sheet, TwoAtOnceTests, update
+from core.grants import give, take_away
 from core.models import RootLogEntry
-from core.save import SYSTEM, Actor, Delete, Restore, save
+from core.save import SYSTEM, Actor, Delete, Restore, save, versions
 from core.testing import BunnyTestCase, BunnyTransactionTestCase
 from mail.models import Email
 from operations.models import Removal
@@ -406,3 +422,320 @@ class PlayTwoAtOnceTests(Play, BunnyTransactionTestCase):
         self.assertEqual(answer, yours("Robin"))
         active = Character.objects.filter(owner=self.player, standing="active")
         self.assertEqual([each.name for each in active], ["Robin"])
+
+
+NPCS = "/characters/npcs/"
+NEW_NPC = "/characters/npcs/new/"
+MOVES = ("activate/", "retire/", "bring-back/", "standing/", "hand-over/")
+
+
+def section(response, heading):
+    """What the page says under this heading, up to the next."""
+    page = page_of(response)
+    found = page.split(f"<h2>{heading}</h2>", 1)
+    return found[1].split("<h2>", 1)[0] if len(found) > 1 else ""
+
+
+def sent_by(response, url):
+    """What the form on this page that goes to `url` sends, hidden boxes only."""
+    form = page_of(response).split(f'action="{url}"', 1)[1].split("</form>", 1)[0]
+    return dict(re.findall(r'type="hidden" name="(\w+)" value="([^"]*)"', form))
+
+
+class StandingPageTestCase(SheetPageTestCase):
+    def setUp(self):
+        super().setUp()
+        approved(self.mine, self.approver.person)
+        Email.objects.all().delete()
+
+    def press(self, client, then, on=None, **more):
+        """Press the button on the sheet that goes to `then`."""
+        on = on or self.mine
+        url = address(on, then)
+        shown = client.get(address(on))
+        return client.post(url, sent_by(shown, url) | more)
+
+    def offered(self, client, then, on=None):
+        on = on or self.mine
+        return f'action="{address(on, then)}"' in page_of(client.get(address(on)))
+
+
+class PcPageTests(StandingPageTestCase):
+    def test_a_player_makes_it_active_retires_it_and_brings_it_back(self):
+        self.assertTrue(self.offered(self.player, "activate/"))
+        self.assertIn("Make active", section(self.player.get(address(self.mine)), "Standing"))
+        for client in (self.staff, self.approver):
+            self.assertFalse(self.offered(client, "activate/"))
+            self.assertEqual(client.post(address(self.mine, "activate/")).status_code, 403)
+        # Opening the address changes nothing.
+        for then in ("activate/", "retire/", "bring-back/"):
+            self.assertRedirects(self.player.get(address(self.mine, then)), address(self.mine))
+        self.assertEqual(standing_of(self.mine), ("speculative", False))
+
+        self.assertRedirects(self.press(self.player, "activate/"), address(self.mine))
+        shown = self.player.get(address(self.mine))
+        self.assertIn("Standing: Active", words(shown))
+        self.assertFalse(self.offered(self.player, "activate/"))
+        self.assertTrue(self.offered(self.player, "retire/"))
+        self.assertFalse(self.offered(self.staff, "retire/"))
+
+        self.assertRedirects(self.press(self.player, "retire/"), address(self.mine))
+        self.assertIn("Standing: Retired", words(self.player.get(address(self.mine))))
+        self.assertTrue(self.offered(self.player, "bring-back/"))
+        self.assertFalse(self.offered(self.approver, "bring-back/"))
+        self.assertContains(self.approver.get(address(self.mine)), "only they can bring it back")
+        self.assertContains(
+            self.approver.post(address(self.mine, "bring-back/"), {"seen": ""}),
+            "This page couldn&#x27;t be read",
+        )
+        self.assertRedirects(self.press(self.player, "bring-back/"), address(self.mine))
+        self.assertEqual(standing_of(self.mine), ("active", False))
+        self.assertFalse(Email.objects.exists())
+
+    def test_one_not_yet_approved_has_no_button(self):
+        fresh = character(self.player.person, "Ash")
+        self.assertFalse(self.offered(self.player, "activate/", fresh))
+        response = self.player.post(
+            address(fresh, "activate/"), {"seen": standing.shown(stored(fresh))}
+        )
+        self.assertContains(response, "has to be approved before")
+        self.assertEqual(standing_of(fresh), ("speculative", False))
+
+    def test_an_approver_retires_it(self):
+        self.press(self.player, "activate/")
+        self.assertTrue(self.offered(self.approver, "retire/"))
+        self.assertIn("player is emailed", words(self.approver.get(address(self.mine))))
+        self.assertRedirects(self.press(self.approver, "retire/"), address(self.mine))
+        self.assertEqual(standing_of(self.mine), ("retired", True))
+        self.assertEqual(Email.objects.get().kind, "character-retired")
+        shown = self.player.get(address(self.mine))
+        self.assertIn(STAFF_RETIRED, words(shown))
+        self.assertFalse(self.offered(self.player, "bring-back/"))
+        response = self.player.post(
+            address(self.mine, "bring-back/"), {"seen": standing.shown(stored(self.mine))}
+        )
+        self.assertContains(response, "only a character approver can bring it back")
+        self.assertEqual(standing_of(self.mine), ("retired", True))
+        self.assertEqual(
+            self.staff.post(address(self.mine, "bring-back/")).status_code, 403
+        )
+        self.assertRedirects(self.press(self.approver, "bring-back/"), address(self.mine))
+        self.assertEqual(standing_of(self.mine), ("active", False))
+
+    def test_the_other_active_character_is_named(self):
+        other = approved(character(self.player.person, "Ash"), self.approver.person)
+        url = address(other, "activate/")
+        before = sent_by(self.player.get(address(other)), url)
+        self.press(self.player, "activate/")
+        shown = self.player.get(address(other))
+        self.assertIn("“Robin” is your active character already.", words(shown))
+        self.assertFalse(self.offered(self.player, "activate/", other))
+        response = self.player.post(url, before)
+        self.assertContains(response, "“Robin” is your active character already.")
+        self.assertEqual(standing_of(other), ("speculative", False))
+
+    def test_a_page_out_of_date_or_altered_does_nothing(self):
+        url = address(self.mine, "activate/")
+        before = sent_by(self.player.get(address(self.mine)), url)
+        self.assertRedirects(self.player.post(url, before), address(self.mine))
+        self.assertRedirects(self.player.post(url, before), address(self.mine))  # twice
+        self.press(self.approver, "retire/")
+        self.assertContains(self.player.post(url, before), CHANGED)
+        for sent in ({}, {"seen": before["seen"] + "x"}):
+            response = self.approver.post(address(self.mine, "bring-back/"), sent)
+            self.assertContains(response, "This page couldn&#x27;t be read")
+        self.assertEqual(standing_of(self.mine), ("retired", True))
+
+    def test_the_npc_forms_are_not_for_a_pc(self):
+        for client in (self.player, self.staff):
+            self.assertFalse(self.offered(client, "standing/"))
+            self.assertFalse(self.offered(client, "hand-over/"))
+            for then in ("standing/", "hand-over/"):
+                sent = {"standing": "active", "owner": str(self.staff.person.pk)}
+                response = client.post(address(self.mine, then), sent)
+                self.assertEqual(response.status_code, 403)
+        self.assertEqual(standing_of(self.mine), ("speculative", False))
+        self.assertEqual(stored(self.mine).owner_id, self.player.person.pk)
+
+
+class NpcPageTests(StandingPageTestCase):
+    def setUp(self):
+        super().setUp()
+        self.mill = character(self.giver.person, "The Miller", npc=True)
+
+    def make(self, client, name="The Reeve"):
+        form = boxes(client.get(NEW_NPC))
+        return client.post(NEW_NPC, form | {"name": name}), form
+
+    def test_only_staff_have_the_list_and_make_npcs(self):
+        shown = self.staff.get(NPCS)
+        self.assertContains(shown, "The Miller")
+        self.assertContains(shown, address(self.mill))
+        self.assertContains(shown, f'href="{NEW_NPC}"')
+        self.assertNotIn("Robin", words(shown))
+        self.assertContains(self.staff.get(LIST), f'href="{NPCS}"')
+        self.assertNotContains(self.player.get(LIST), NPCS)
+        tagged = self.holding("CharacterApprover", email="eve@example.org")
+        count = Character.all_objects.count()
+        for client in (self.player, tagged):
+            for response in (
+                client.get(NPCS),
+                client.get(NEW_NPC),
+                client.post(NEW_NPC, {"name": "Mine"}),
+            ):
+                self.assertEqual(response.status_code, 403)
+                self.assertNotIn("Miller", page_of(response))
+        self.assertEqual(Character.all_objects.count(), count)
+
+    def test_staff_make_one_and_change_it(self):
+        response, form = self.make(self.staff)
+        made = Character.objects.get(name="The Reeve")
+        self.assertRedirects(response, address(made))
+        self.assertEqual(
+            (made.npc, made.owner_id, made.standing), (True, self.staff.person.pk, "speculative")
+        )
+        self.assertTrue(StaffNotes.objects.filter(character=made).exists())
+        # Sent twice, it makes one.
+        self.staff.post(NEW_NPC, form | {"name": "The Reeve"})
+        self.assertEqual(Character.objects.filter(name="The Reeve").count(), 1)
+        shown = self.staff.get(address(made))
+        self.assertIn("This is an NPC. Only staff see it.", words(shown))
+        self.assertIn("Owner: Sam", words(shown))
+        self.assertNotIn("Approval", words(shown))
+        self.assertContains(shown, f'href="{NPCS}"')
+        edit = address(made, "edit/")
+        typed = boxes(self.giver.get(edit)) | {"background": "Counts the sheaves."}
+        self.assertRedirects(self.giver.post(edit, typed), address(made))
+        # And one too many for a PC: no cap.
+        for each in (self.swimming, self.climbing, self.juggling):
+            self.pick(self.staff, each, on=made)
+        self.assertEqual(len(names(made)), 3)
+
+    def test_the_form_for_an_npc_is_no_use_for_a_pc_and_the_other_way(self):
+        npc_state = boxes(self.staff.get(NEW_NPC))["state"]
+        pc_state = boxes(self.staff.get(f"{LIST}new/"))["state"]
+        for url, state in ((f"{LIST}new/", npc_state), (NEW_NPC, pc_state)):
+            response = self.staff.post(url, {"state": state, "name": "Crossed"})
+            self.assertContains(response, "This form couldn&#x27;t be read")
+        self.assertFalse(Character.all_objects.filter(name="Crossed").exists())
+
+    def test_any_standing_and_handing_over(self):
+        for to in ("active", "retired", "speculative"):
+            response = self.press(self.staff, "standing/", self.mill, standing=to)
+            self.assertRedirects(response, address(self.mill))
+            self.assertEqual(standing_of(self.mill), (to, False))
+        self.assertContains(
+            self.press(self.staff, "standing/", self.mill, standing="dead"), "Choose a standing."
+        )
+        shown = self.staff.get(address(self.mill))
+        offered = section(shown, "Hand over")
+        self.assertIn("sam@example.org", offered)
+        self.assertNotIn("cat@example.org", offered)  # not staff
+        for owner, message in (
+            ("", "Choose a staff member."),
+            (str(uuid.uuid4()), "Choose a staff member."),
+            (str(self.player.person.pk), "Only someone who holds the Staff tag"),
+        ):
+            response = self.press(self.staff, "hand-over/", self.mill, owner=owner)
+            self.assertContains(response, message)
+        self.assertEqual(stored(self.mill).owner_id, self.giver.person.pk)
+        url = address(self.mill, "hand-over/")
+        before = sent_by(shown, url)
+        response = self.staff.post(url, before | {"owner": str(self.staff.person.pk)})
+        self.assertRedirects(response, address(self.mill))
+        self.assertEqual(stored(self.mill).owner_id, self.staff.person.pk)
+        # Handed on since that page was shown.
+        response = self.staff.post(url, before | {"owner": str(self.approver.person.pk)})
+        self.assertContains(response, CHANGED)
+        self.assertRedirects(self.staff.get(url), address(self.mill))
+
+    def test_the_npc_of_a_deleted_account_is_rescued_from_the_list(self):
+        left = person("lee@example.org", "Staff")
+        lost = character(left, "The Ferryman", npc=True)
+        own = character(left, "The Toll Keeper", npc=True)
+        sheets.delete(own, by=acting(left))
+        save(Delete(left), by=SYSTEM)
+        shown = self.staff.get(NPCS)
+        orphans = section(shown, "NPCs whose owner's account was deleted")
+        self.assertIn("The Ferryman", orphans)
+        self.assertNotIn("Toll Keeper", page_of(shown))
+        self.assertEqual(self.staff.get(address(lost)).status_code, 404)
+        url = address(lost, "hand-over/")
+        self.assertEqual(self.staff.get(url).status_code, 404)
+        sent = sent_by(shown, url) | {"owner": str(self.staff.person.pk)}
+        self.assertEqual(self.player.post(url, sent).status_code, 404)
+        self.assertRedirects(self.staff.post(url, sent), address(lost))
+        self.assertFalse(stored(lost).deleted)
+        self.assertNotIn("account was deleted", page_of(self.staff.get(NPCS)))
+        response = self.staff.post(
+            address(own, "hand-over/"), {"owner": str(self.staff.person.pk), "seen": ""}
+        )
+        self.assertContains(response, "This character has been deleted.")
+        self.assertTrue(stored(own).deleted)
+
+    def test_deleting_one_goes_back_to_the_list_of_npcs(self):
+        url = address(self.mill, "delete/")
+        self.assertContains(self.staff.post(url), "Delete “<bdi>The Miller</bdi>”?")
+        self.assertRedirects(self.staff.post(url, {"confirm": "1"}), NPCS)
+        self.assertTrue(stored(self.mill).deleted)
+
+
+class HiddenNpcTests(StandingPageTestCase):
+    """A player learns nothing of an NPC, not even that there is one."""
+
+    UNDER = (*UNDER, "print/", *MOVES)
+
+    def setUp(self):
+        super().setUp()
+        # One who made an NPC while staff, and has since stopped being staff.
+        self.former = self.holding(email="fay@example.org")
+        grant = give(self.former.person.pk, tag="Staff", by=SYSTEM)
+        self.mill = character(self.former.person, "The Miller", npc=True)
+        standing.set_standing(self.mill, "active", by=acting(self.former.person))
+        set_(notes_of(self.mill), text=NOTE)
+        take_away(grant, by=SYSTEM)
+        self.tagged = self.holding("CharacterApprover", email="eve@example.org")
+
+    def test_every_address_answers_as_one_that_never_was(self):
+        missing = Character(pk=uuid.uuid4())
+        sent = {
+            "confirm": "1", "action": "add", "skill": str(self.swimming.pk), "name": "Mine",
+            "standing": "retired", "owner": str(self.player.person.pk),
+            "seen": standing.shown(stored(self.mill)), "text": "Mine.", "answer": "approve",
+        }
+        before = (versions(self.mill), HeldSkill.all_objects.count(), Email.objects.count())
+        for client in (self.former, self.player, self.tagged):
+            nothing = client.get(address(missing))
+            self.assertContains(nothing, "There is nothing at this address.", status_code=404)
+            for then in self.UNDER:
+                for method in (client.get, lambda url: client.post(url, sent)):
+                    for record in (self.mill, missing):
+                        with self.subTest(who=client.person.name, then=then, pk=record.pk):
+                            response = method(address(record, then))
+                            self.assertEqual(response.status_code, 404)
+                            self.assertEqual(page_of(response), page_of(nothing))
+        after = (versions(self.mill), HeldSkill.all_objects.count(), Email.objects.count())
+        self.assertEqual(after, before)
+        self.assertFalse(stored(self.mill).deleted)
+
+    def test_no_list_or_count_has_it(self):
+        for client in (self.former, self.player, self.tagged):
+            for url in (LIST, f"{LIST}new/", "/", "/skills/"):
+                with self.subTest(who=client.person.name, url=url):
+                    shown = client.get(url)
+                    self.assertEqual(shown.status_code, 200)
+                    self.assertNotIn("Miller", page_of(shown))
+                    self.assertNotIn("NPC", page_of(shown))
+        # An active NPC is no bar to an active character, nor is it counted as speculative.
+        own = approved(character(self.former.person, "Fern"), self.approver.person)
+        self.assertRedirects(self.press(self.former, "activate/", own), address(own))
+        self.assertContains(self.former.get(LIST), "You have no characters yet.", count=0)
+
+    def test_once_staff_again_they_see_it(self):
+        give(self.former.person.pk, tag="Staff", by=SYSTEM)
+        self.assertContains(self.former.get(address(self.mill)), "The Miller")
+
+    def test_an_approver_without_staff_sees_their_own_pc_and_no_npc(self):
+        self.assertEqual(self.tagged.get(address(self.mill)).status_code, 404)
+        own = character(self.tagged.person, "Ash")
+        self.assertEqual(self.tagged.get(address(own)).status_code, 200)
