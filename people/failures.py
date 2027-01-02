@@ -32,7 +32,7 @@ WINDOW = datetime.timedelta(minutes=15)
 AHEAD = datetime.timedelta(minutes=1)  # less than this is a small correction of the clock
 
 
-def _address(text: str) -> str:
+def address(text: str) -> str:
     """What is counted as one internet address."""
     try:
         address = ipaddress.ip_address(text.split("%")[0])  # without a link-local zone
@@ -48,7 +48,7 @@ def _address(text: str) -> str:
 
 def _counted_as(email: str, ip: str) -> dict:
     hashed = salted_hmac("people.failures", tidy_email(email), algorithm="sha256")
-    return {"email_hash": hashed.hexdigest(), "address": _address(ip)}
+    return {"email_hash": hashed.hexdigest(), "address": address(ip)}
 
 
 def _recent(**counted_as):

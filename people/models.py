@@ -48,6 +48,10 @@ class Person(Record, AbstractBaseUser):
     password = models.CharField(max_length=128, blank=True)  # an Argon2id hash
     last_login = None  # Django would save it at each sign-in, behind the change log's back
     must_change_password = models.BooleanField(default=False)
+    # The address has yet to be confirmed by opening a link sent to it, and until it has been
+    # this account can't be signed in to (§7a). See people/confirming.py. False for every
+    # account made before the site could send email.
+    email_unconfirmed = models.BooleanField(default=False)
     # Each sign-in remembers this, so changing it ends them all.
     sign_in_stamp = models.CharField(max_length=32, blank=True, default=new_stamp)
 
@@ -60,6 +64,7 @@ class Person(Record, AbstractBaseUser):
         "email": Part(PartKind.CONTENT, contact=True),
         "password": Part(PartKind.CREDENTIAL),
         "must_change_password": Part(PartKind.STATE),
+        "email_unconfirmed": Part(PartKind.STATE),
         "sign_in_stamp": Part(PartKind.CREDENTIAL),
     }
 
@@ -174,3 +179,34 @@ class UsedCode(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["person_id", "step"], name="used_code")]
+
+
+class SecretLink(models.Model):
+    """A link sent by email, which lets whoever opens it do one thing, once. Written by
+    people.links. Of its secret only a hash is kept, so the table lets nobody in.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    purpose = models.CharField(max_length=20)
+    secret_hash = models.CharField(max_length=64, unique=True)
+    # The account it is about. None: there is none yet.
+    person = models.ForeignKey(Person, on_delete=models.PROTECT, related_name="+", null=True)
+    email = models.CharField(max_length=MAX_EMAIL_LENGTH)  # where it was sent
+    ends_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True)
+    # For a sign-up: what was typed, until the link is used or cleared.
+    name = models.CharField(max_length=200, blank=True)
+    password_hash = models.CharField(max_length=128, blank=True)
+
+
+class Asked(models.Model):
+    """One request that may send email, counted against an internet address or an email
+    address. See people/asking.py.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    what = models.CharField(max_length=64)  # keyed, so neither address can be read back
+    at = models.DateTimeField()
+
+    class Meta:
+        indexes = [models.Index(fields=["what", "at"], name="asked_for_email")]

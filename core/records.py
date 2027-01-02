@@ -217,6 +217,8 @@ NOT_RECORDS = {
     "core.RootLogEntry": "the root log, written only by save and core.root_log",
     "people.FailedSignIn": "a count for the lock on signing in: nothing to audit or sync",
     "people.UsedCode": "so a code works only once, for a minute or so: nothing to audit or sync",
+    "people.SecretLink": "a link sent by email, kept for days, as a hash of its secret",
+    "people.Asked": "a count for the limits on asking for email: nothing to audit or sync",
     "first_run.WrongSetupCode": "a count for the lock on the setup code: nothing to audit or sync",
     "operations.Removal": "the removal list, written only as save makes a removal it lists",
     "mail.Email": "the email queue: kept 30 days, and some hold a secret link, which no log may",
