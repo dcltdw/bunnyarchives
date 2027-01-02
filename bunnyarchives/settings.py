@@ -122,13 +122,21 @@ AUTHENTICATION_BACKENDS = ["people.sign_in.SignedInPeople"]
 SILENCED_SYSTEM_CHECKS = ["auth.W004"]
 # Argon2id is slow to guess, and no other kind of hash is accepted.
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.Argon2PasswordHasher"]
-# A new password must be long, and not one that many people use.
+# A new password must be long, not one that many people use, not like the person's own name or
+# email address, and hard to guess. The most it may have is in people/strength.py.
 AUTH_PASSWORD_VALIDATORS = [
     {
         "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
         "OPTIONS": {"min_length": 12},
     },
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {
+        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
+        # It counts only which letters the two share. At Django's 0.7 it refused about one good
+        # passphrase in five for someone with a long name.
+        "OPTIONS": {"user_attributes": ("name", "email"), "max_similarity": 0.85},
+    },
+    {"NAME": "people.strength.GuessingStrength", "OPTIONS": {"min_score": 3}},  # of 0 to 4
 ]
 LOGIN_URL = "sign_in"
 # How long a sign-in lasts from when it was made, however much it is used.
@@ -157,11 +165,12 @@ TEMPLATES = [
 # Nothing sent to the program is written to a file, as Django's temporary files aren't
 # encrypted. asgi.py refuses a request over the size in limits.py, and Django holds anything
 # up to that, and the files in it, in memory.
-# The page that issues a document has a box for every character there is, which over years
-# passes Django's 1,000. A form is still held to 2 MB.
-DATA_UPLOAD_MAX_NUMBER_FIELDS = 5_000
 FILE_UPLOAD_MAX_MEMORY_SIZE = LARGEST
 FILE_UPLOAD_HANDLERS = ["files.uploads.InMemory"]
+# The page that issues a document has a box for every character there is, which over years
+# passes Django's 1,000 fields. What is sent there is still held to 2 MB, as everywhere but the
+# upload address.
+DATA_UPLOAD_MAX_NUMBER_FIELDS = 5_000
 
 STATIC_URL = "/static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]

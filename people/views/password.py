@@ -24,7 +24,8 @@ declare("person.change_own_password", SignedIn(), "change your own password")
 @never_cache
 @page("person.change_own_password", during_setup=True)
 def change_password(request):
-    form = ChangePasswordForm(request.POST if request.method == "POST" else None)
+    data = request.POST if request.method == "POST" else None
+    form = ChangePasswordForm(data, person=request.user)
     status = 200
     if form.is_valid():
         typed = form.cleaned_data

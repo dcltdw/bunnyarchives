@@ -11,7 +11,7 @@ files go in a second encrypted database, looked after by a fifth, `files`. Statu
 forms that catch conflicting edits are shared, in `core`.
 
 **Tech Stack:** As before (Django 6.1.4, Python 3.15, boto3), plus Pillow (Task 3) and
-django-zxcvbn-password-validator 1.7.0 with zxcvbn 4.5.0 (Task 11).
+zxcvbn 4.5.0 (Task 11).
 
 **Spec:** [2026-12-27-site-and-laptop-design.md](../specs/2026-12-27-site-and-laptop-design.md),
 pieces 12, 17, 22, 23 and 24. Requirements, cited as §:
@@ -605,10 +605,27 @@ who may give a custom skill and who may approve are checked as anything is saved
   def test_no_message_quotes_the_password(self): ...
   ```
 
-- [ ] **Step 2:** Run them. Expected: FAIL. Then implement: pin both packages with their checksums; add
-  `UserAttributeSimilarityValidator` (name and email) and the zxcvbn validator with a minimum strength of 3.
+- [ ] **Step 2:** Run them. Expected: FAIL. Then implement: pin zxcvbn with its checksum; add
+  `UserAttributeSimilarityValidator` (name and email) and a validator on zxcvbn with a minimum strength of 3.
   The help text becomes "12 to 72 characters. Ones that are easy to guess are refused."
 - [ ] **Step 3:** Run everything. Expected: PASS. Finish the task.
+
+**As built**, where that differs:
+
+- The plan first named django-zxcvbn-password-validator too. It was dropped: the validator in
+  `people/strength.py` overrode nearly all of it, including a private method (the package reads
+  `user.__dict__`, which holds neither name nor email for `request.user`), so it was one more package
+  to trust for about ten lines that call zxcvbn.
+- zxcvbn passes any three patterns together, such as a name, a surname and a year, or "Summer2027!!".
+  So the validator first takes out the words of the name and email address, the site's name and any
+  year from 1900 to 2099, and judges what is left. Letters are compared without accents, with
+  look-alikes such as "3" for "e", and with the parts of a name run together or apart. The site's
+  name is found however its letters are spaced, so that "bunny-archives" is found too.
+- The similarity validator's `max_similarity` is 0.85: at Django's 0.7 it refused good passphrases
+  for people with long names.
+- zxcvbn's own messages aren't shown, as some quote `"aaa"` or `"abc"`.
+- zxcvbn took about two seconds over 72 look-alike characters, so it is held to 16 ways of reading
+  them. It keeps the words it is given in a global, so one check runs at a time.
 
 ---
 

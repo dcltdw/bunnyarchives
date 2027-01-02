@@ -5,24 +5,31 @@
 
 from django import forms
 from django.contrib.auth.password_validation import validate_password
+from django.views.decorators.debug import sensitive_variables
 
 from people.hashing import tidy_password
 from people.models import Person, check_name, tidy_email
+from people.strength import MAX_NEW_PASSWORD_LENGTH
 
+TOO_LONG = f"A password can be {MAX_NEW_PASSWORD_LENGTH} characters at the most."
 MUST_DIFFER = "Choose a password that is different from your current one."
 MISMATCH = "The two passwords don't match. Type the same one in both boxes."
 
 
-def check_new_password(password):
+@sensitive_variables()
+def check_new_password(password, person: Person | None):
     """Refuse, with the reasons, a password that is not good enough.
 
+    `person` holds the name and email address it mustn't be built from, and need not be saved.
     What is checked is what will be stored: see tidy_password.
     """
     try:
         stored = tidy_password(password)
-    except ValueError as error:  # too long; its message doesn't quote it
-        raise forms.ValidationError(str(error)) from None
-    validate_password(stored)
+    except ValueError:  # longer even than one may be that was stored before
+        stored = None
+    if stored is None or len(stored) > MAX_NEW_PASSWORD_LENGTH:
+        raise forms.ValidationError(TOO_LONG)
+    validate_password(stored, person)
 
 
 class PasswordField(forms.CharField):
@@ -39,11 +46,12 @@ class PasswordField(forms.CharField):
 
 
 def new_password_field(label):
+    """Its form checks it, with check_new, as that takes the person's name and email too."""
     return PasswordField(
         label=label,
         autocomplete="new-password",
-        help_text="At least 12 characters. Common ones are refused.",
-        validators=[check_new_password],
+        help_text=f"12 to {MAX_NEW_PASSWORD_LENGTH} characters. "
+        "Ones that are easy to guess are refused.",
     )
 
 
@@ -55,6 +63,14 @@ def password_again_field(label):
 class _Form(forms.Form):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, label_suffix="", **kwargs)
+
+    def check_new(self, field, person: Person):
+        """Say under the box why a new password isn't good enough."""
+        if password := self.cleaned_data.get(field):
+            try:
+                check_new_password(password, person)
+            except forms.ValidationError as error:
+                self.add_error(field, error)
 
     def check_typed_twice(self, first, again):
         """Say so under the second box if the two don't hold the same password."""
@@ -104,6 +120,9 @@ class SignUpForm(_NameAndEmail):
 
     def clean(self):
         cleaned = super().clean()
+        # A name or email with something wrong is left out, and looked at when it is put right.
+        typed = Person(name=cleaned.get("name", ""), email=cleaned.get("email", ""))
+        self.check_new("password", typed)
         self.check_typed_twice("password", "password_again")
         return cleaned
 
@@ -126,8 +145,13 @@ class ChangePasswordForm(_Form):
     new_password = new_password_field("New password")
     new_password_again = password_again_field("New password again")
 
+    def __init__(self, *args, person: Person, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.person = person
+
     def clean(self):
         cleaned = super().clean()
+        self.check_new("new_password", self.person)
         self.check_typed_twice("new_password", "new_password_again")
         current, new = cleaned.get("current_password"), cleaned.get("new_password")
         if current and new:

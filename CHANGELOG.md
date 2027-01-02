@@ -398,6 +398,12 @@ starts a fresh one.
 
 ### Changed
 
+- A password you choose, at sign-up or on **Change password**, now has 12 to 72 characters, and one
+  that is easy to guess is refused, as is one built from your name or email address. Years and the
+  site's name don't count towards its strength. Passwords chosen before keep working, longer ones
+  included. One more package is needed: run
+  `sudo bunny update` as usual; on your own computer, run
+  `python -m pip install --require-hashes --only-binary=:all: -r requirements.txt`.
 - The top of each page has a picture, a painting of a rabbit in a library, and its links are in
   menus: **People** and **Site**, and one under your name for what is your own, with **Sign out**.
   Nobody sees a link they didn't see before, or loses one. The menus need no JavaScript. Pages are
