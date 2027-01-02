@@ -13,6 +13,9 @@ starts a fresh one.
 
 ### Added
 
+- Ready-made colours. **Colours** on **Server settings** picks the set that every page is drawn
+  with: **Plain**, black and white, or **Library**, dark wood, parchment and amber, each in light
+  or dark as the visitor's device asks. Plain is used until you choose.
 - Going back to an earlier time, for when the newest backups already hold the damage.
   `python3 -m deploy.backups_as_of`, run in AWS CloudShell with your own sign-in, copies the
   backups as they were at a chosen time, up to 30 days ago, into a new folder of the backups

@@ -35,4 +35,20 @@
     </div>
     <p><button type="submit">Save the time zone</button></p>
   </form>
+
+  <h2>{{ colour_box.label }}</h2>
+  {% for error in colour_box.errors %}<p class="error" role="alert">{{ error }}</p>{% endfor %}
+  <form method="post" action="{% url 'server_settings' %}">
+    {% csrf_token %}
+    <input type="hidden" name="setting" value="colours">
+    <input type="hidden" name="state" value="{{ colour_box.state }}">
+    <div class="field">
+      <label for="colours">Used on every page, in light or dark as each visitor's device asks</label>
+      <select id="colours" name="value">
+        {% if not known_colours %}<option value="" selected>Choose a set of colours</option>{% endif %}
+        {% for value, name in colour_sets.items %}<option value="{{ value }}"{% if value == colour_box.value %} selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select>
+    </div>
+    <p><button type="submit">Save the colours</button></p>
+  </form>
 {% endblock %}

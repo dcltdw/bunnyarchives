@@ -271,9 +271,12 @@ give(ada.pk, tag='OpsAdmin', by=SYSTEM)
   log is kept, how many people may hold root, the rulebook edition and new player registration.
   Apart from opening a new site, nothing asks for the waivers or the rulebook edition yet.
 - **Root tag count min/max** has to suit whoever holds root at the time, once the site is open.
-- **Server settings** are the site's name and the time zone that pages show times in. Passwords and
-  keys never go there. The zones offered come from the machine's time zone data (`tzdata` on Linux;
-  macOS has it). A machine without it offers only UTC.
+- **Server settings** are the site's name, the time zone that pages show times in, and the colours.
+  Passwords and keys never go there. The zones offered come from the machine's time zone data
+  (`tzdata` on Linux; macOS has it). A machine without it offers only UTC.
+- **Colours** are ready-made sets: **Plain**, black and white, which is the one to begin with, and
+  **Library**, dark wood, parchment and amber. Each has a light and a dark form, and a visitor's
+  device says which they see.
 - If someone else changes the same setting while you have its form open, yours is kept under
   **My edits awaiting merge** and theirs stays.
 

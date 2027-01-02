@@ -5,6 +5,8 @@ import re
 from django.conf import settings
 from django.test import SimpleTestCase
 
+from core import ops
+
 _COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 # The dark colours: one block, of rules.
 _DARK = re.compile(r"@media \(prefers-color-scheme: dark\) \{((?:[^{}]*\{[^{}]*\})*)\s*\}")
@@ -95,6 +97,38 @@ class ColourTests(SimpleTestCase):
                 },
             },
         )
+
+    def test_library_is_what_the_design_says(self):
+        self.assertEqual(
+            sets()["library"],
+            {
+                "light": {
+                    "bg": "#f6ecd9",
+                    "text": "#2b1d12",
+                    "soft": "#5f4a35",
+                    "line": "#8a5a2b",
+                    "panel": "#ebdcc0",
+                    "link": "#0a5a1c",
+                },
+                "dark": {
+                    "bg": "#1d1612",
+                    "text": "#f1e6d2",
+                    "soft": "#c9b596",
+                    "line": "#a8743a",
+                    "panel": "#2b201a",
+                    "link": "#6fdc8c",
+                },
+            },
+        )
+
+    def test_the_stylesheet_and_the_setting_have_the_same_sets(self):
+        self.assertEqual(set(sets()), set(ops.COLOUR_SETS))
+
+    def test_dark_colours_come_after_light_ones(self):
+        # A set's two rules have the same selector, so the later one wins in the dark.
+        css = stylesheet()
+        after = _DARK.sub("", css[_DARK.search(css).start() :])
+        self.assertEqual([body for _, body in _SET.findall(after) if _COLOUR.search(body)], [])
 
     def test_every_set_can_be_read(self):
         laid = tints()

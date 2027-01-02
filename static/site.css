@@ -18,6 +18,17 @@
   --tint-current: rgb(255 140 0 / 0.18);
 }
 
+/* Dark wood, parchment and amber. A set's light colours go up here, before the dark block,
+   or they would win over its dark ones. */
+:root[data-colours="library"] {
+  --bg: #f6ecd9;
+  --text: #2b1d12;
+  --soft: #5f4a35;
+  --line: #8a5a2b;
+  --panel: #ebdcc0;
+  --link: #0a5a1c;
+}
+
 /* Not light-dark(), which older phones don't know. */
 @media (prefers-color-scheme: dark) {
   :root {
@@ -27,6 +38,15 @@
     --line: #8a8a8a;
     --panel: #262626;
     --link: #4ade80;
+  }
+
+  :root[data-colours="library"] {
+    --bg: #1d1612;
+    --text: #f1e6d2;
+    --soft: #c9b596;
+    --line: #a8743a;
+    --panel: #2b201a;
+    --link: #6fdc8c;
   }
 }
 
