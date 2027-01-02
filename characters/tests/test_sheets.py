@@ -5,18 +5,17 @@ import os
 import subprocess
 import sys
 import tempfile
-import threading
 import uuid
 from unittest import mock
 
 from django.conf import settings
-from django.db import connection
 from django.utils import timezone
 
 from characters import catalog, sheets, standing
 from characters.models import Character, HeldSkill, Skill, StaffNotes
 from characters.sheet_rules import approval_locks
 from characters.tests.helpers import (
+    AtOnce,
     acting,
     activated,
     approved,
@@ -612,35 +611,7 @@ class NoPageLoadedTests(BunnyTestCase):
         self.assertEqual((done.stdout, done.stderr[-200:]), ("approved\n", ""))
 
 
-class TwoAtOnceTests(Sheet, BunnyTransactionTestCase):
-    def at_once(self, first, second, module=sheets):
-        """Do `first`, and start `second` just as `first` is about to save, as when two people
-        press at once. Returns the answer to `second`: what it returned, or its refusal.
-        """
-        answers = []
-
-        def in_its_turn():
-            try:
-                answers.append(second())
-            except Refusal as refusal:
-                answers.append(str(refusal))
-            finally:
-                connection.close()
-
-        thread = threading.Thread(target=in_its_turn)
-        real = module.save
-
-        def then_the_other(*ops, **kwargs):
-            if threading.current_thread() is not thread and not thread.ident:
-                thread.start()
-                thread.join(timeout=1)  # it gets as far as waiting for the write lock
-            return real(*ops, **kwargs)
-
-        with mock.patch.object(module, "save", then_the_other):
-            first()
-        thread.join(timeout=20)
-        return answers[0]
-
+class TwoAtOnceTests(AtOnce, Sheet, BunnyTransactionTestCase):
     def test_two_picks_at_once_cannot_pass_the_cap(self):
         """As from two tabs. The second waits for the first, and is then told why."""
         skill_cap(1)

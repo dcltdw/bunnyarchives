@@ -6,6 +6,7 @@ import uuid
 from characters import sheets, standing
 from characters.models import Character, HeldSkill, StaffNotes
 from characters.tests.helpers import (
+    AtOnce,
     acting,
     activated,
     approved,
@@ -27,9 +28,10 @@ from characters.tests.test_sheet_pages import (
     set_,
     words,
 )
-from characters.tests.test_sheets import Sheet, TwoAtOnceTests, update
+from characters.tests.test_sheets import Sheet, update
+from core import grants
 from core.grants import give, take_away
-from core.models import AwaitingMerge, RootLogEntry
+from core.models import AwaitingMerge, Grant, RootLogEntry
 from core.save import SYSTEM, Actor, Delete, Restore, save, versions
 from core.testing import BunnyTestCase, BunnyTransactionTestCase
 from mail.models import Email
@@ -413,15 +415,51 @@ class NpcTests(Play, BunnyTestCase):
         self.assertIn("Ash", said)  # a PC's values are kept as before
 
 
-class PlayTwoAtOnceTests(Play, BunnyTransactionTestCase):
-    at_once = TwoAtOnceTests.at_once
-
+class PlayTwoAtOnceTests(AtOnce, Play, BunnyTransactionTestCase):
     def test_two_made_active_at_once_leaves_one(self):
         other = approved(character(self.player, "Ash"), self.approver)
         answer = self.at_once(self.activate, lambda: self.activate(other), module=standing)
         self.assertEqual(answer, yours("Robin"))
         active = Character.objects.filter(owner=self.player, standing="active")
         self.assertEqual([each.name for each in active], ["Robin"])
+
+    def test_an_npc_is_not_handed_to_someone_losing_staff(self):
+        mill = self.npc()
+        grant = Grant.objects.get(person_id=self.giver.pk, tag="Staff")
+        answer = self.at_once(
+            lambda: take_away(grant, by=SYSTEM),
+            lambda: standing.hand_over(stored(mill), self.giver, by=acting(self.staff)),
+            module=grants,
+        )
+        self.assertEqual(answer, OWNER_NOT_STAFF)
+        self.assertEqual(stored(mill).owner_id, self.staff.pk)
+
+    def test_staff_are_not_lost_in_the_middle_of_a_hand_over(self):
+        """The other way round: it is handed over first, and they keep it as former staff do."""
+        mill = self.npc()
+        grant = Grant.objects.get(person_id=self.giver.pk, tag="Staff")
+        self.at_once(
+            lambda: standing.hand_over(stored(mill), self.giver, by=acting(self.staff)),
+            lambda: take_away(grant, by=SYSTEM),
+            module=standing,
+        )
+        self.assertEqual(stored(mill).owner_id, self.giver.pk)
+        self.assertNotIn("Staff", grants.tags_of(self.giver.pk))
+
+    def test_a_player_cannot_bring_back_one_that_is_being_retired_by_staff(self):
+        self.activate()
+        answer = self.at_once(
+            lambda: self.retire(by=self.approver), self.bring_back, module=standing
+        )
+        self.assertEqual(answer, STAFF_RETIRED)
+        self.assertEqual(standing_of(self.mine), ("retired", True))
+
+    def test_retiring_waits_for_a_bringing_back(self):
+        """The approver's is then of an active character, and stands."""
+        self.activate()
+        self.retire()
+        self.at_once(self.bring_back, lambda: self.retire(by=self.approver), module=standing)
+        self.assertEqual(standing_of(self.mine), ("retired", True))
 
 
 NPCS = "/characters/npcs/"
