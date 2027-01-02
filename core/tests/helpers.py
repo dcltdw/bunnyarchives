@@ -23,6 +23,11 @@ def make_person():
     return person
 
 
+def logo_address(response):
+    """Where a page gets its logo from."""
+    return re.search(r'<a class="logo"[^>]*><img src="([^"]*)"', response.content.decode())[1]
+
+
 def moment(day):
     """Noon on the given day of January 2027."""
     return datetime.datetime(2027, 1, day, 12, tzinfo=datetime.UTC)

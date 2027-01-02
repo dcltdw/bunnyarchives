@@ -25,6 +25,7 @@ from django.utils.log import DEFAULT_LOGGING
 
 from bunnyarchives.hosts import has_port, is_local
 from bunnyarchives.keys import get_key
+from bunnyarchives.limits import LARGEST
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -76,6 +77,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "bunnyarchives.static_files.StaticFiles",
+    "core.logo.SendLogo",  # here, as it is sent whoever is asking
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -127,6 +129,12 @@ TEMPLATES = [
         },
     }
 ]
+
+# Nothing sent to the program is written to a file, as Django's temporary files aren't
+# encrypted. asgi.py refuses a request over the size in limits.py, and Django holds anything
+# up to that, and the files in it, in memory.
+FILE_UPLOAD_MAX_MEMORY_SIZE = LARGEST
+FILE_UPLOAD_HANDLERS = ["django.core.files.uploadhandler.MemoryFileUploadHandler"]
 
 STATIC_URL = "/static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]

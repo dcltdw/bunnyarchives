@@ -163,8 +163,8 @@ visitors who aren't signed in too; check it in both light and dark.
 ### What happens to an upload
 
 1. The file is only ever held in memory. The whole site stops using Django's temporary files, which
-   aren't encrypted. The web server already refuses anything over 2 MB, and the page itself refuses
-   a file that big when there is no web server in front.
+   aren't encrypted. The web server already refuses anything over 2 MB, and the program itself
+   does too, in the same words, for when there is no web server in front.
 2. It is opened as PNG, JPEG or WebP, going by what is in it and not by its name. Anything else is
    refused, SVG too, as that can hold scripts. So is a picture of more than 40 million pixels
    **(call)**, before it is unpacked, as a small file can unpack into a huge one.

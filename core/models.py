@@ -1,5 +1,5 @@
 """core's tables: the change log, the root log, the version of each part, refused edits, Roles,
-grants, policies and server settings.
+grants, policies, server settings and the logo.
 """
 
 import uuid
@@ -195,3 +195,19 @@ class OpsParameter(Record):
 
     class Meta(Record.Meta):
         constraints = [models.UniqueConstraint(fields=["name"], name="one_row_per_setting")]
+
+
+class SiteLogo(Record):
+    """The logo uploaded in place of the default one (§22). Its rules are in core.logo.
+
+    There is never more than one.
+    """
+
+    picture = models.TextField(blank=True)  # a WebP in base64. "": the default logo is used
+
+    kind = "site_logo"
+    # So that no log holds it, and the last upload wins: pictures can't be merged.
+    parts = {"picture": Part(PartKind.CREDENTIAL)}
+
+    class Meta(Record.Meta):
+        verbose_name = "site logo"

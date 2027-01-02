@@ -63,6 +63,7 @@ WHOSE = {
     "policy_value": None,  # never deleted
     "ops_parameter": None,  # never deleted
     "setup_state": None,  # never deleted
+    "site_logo": None,  # never deleted
 }
 
 # What the row of an entry says when a person has had a restore leave it undone.

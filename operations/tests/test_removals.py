@@ -30,6 +30,7 @@ from core.models import (
     OpsParameter,
     PolicyValue,
     Role,
+    SiteLogo,
 )
 from core.records import all_kinds
 from core.save import (
@@ -281,6 +282,7 @@ class NotingTests(Elsewhere, BunnyTestCase):
             "policy_value": lambda: PolicyValue(key="new-registration", value=True),
             "ops_parameter": lambda: OpsParameter(name="site-name", value="Made Up"),
             "setup_state": lambda: SetupState.objects.get(),
+            "site_logo": lambda: SiteLogo(picture="bWFkZSB1cA=="),
             "person": lambda: self.person,  # last: the others belong to them
         }
         whose = {
@@ -315,7 +317,9 @@ class NotingTests(Elsewhere, BunnyTestCase):
                     (row.what, row.record_kind, row.record_id, row.person_id),
                     ("deleted", kind, record.pk, whose.get(kind)),
                 )
-        self.assertEqual(never_deleted, {"policy_value", "ops_parameter", "setup_state"})
+        self.assertEqual(
+            never_deleted, {"policy_value", "ops_parameter", "setup_state", "site_logo"}
+        )
 
 
 class RepeatingTests(Elsewhere, BunnyTestCase):

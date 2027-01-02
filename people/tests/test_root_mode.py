@@ -15,7 +15,7 @@ import core.views.home
 import people.root_mode
 import people.views.password
 import people.views.root_mode
-from core import access
+from core import access, logo
 from core.access import HoldsRoot
 from core.grants import give, take_away
 from core.merge import save_or_keep
@@ -623,6 +623,21 @@ class DoingThingsTests(RootModeTestCase):
         line = Change.objects.filter(record_id=self.hers.pk, part="settled").last()
         self.assertEqual((line.actor_id, line.root_mode), (self.ada.pk, True))
         self.assertTrue(RootLogEntry.objects.filter(change_id=line.id).exists())
+
+    def test_the_logo_may_be_changed_and_the_change_is_logged(self):
+        client = self.signed_in()
+        default = {"default": "1"}
+        logo.change(b"a made-up logo", by=SYSTEM)
+        self.assertEqual(client.post("/server-settings/logo/", default).status_code, 403)
+        self.enter(client)
+        self.assertRedirects(
+            client.post("/server-settings/logo/", default),
+            "/server-settings/",
+            fetch_redirect_response=False,
+        )
+        self.assertIsNone(logo.version())
+        entry = RootLogEntry.objects.get(record_kind="site_logo", part="picture")
+        self.assertEqual((entry.actor_id, entry.before, entry.after), (self.ada.pk, None, None))
 
     def test_someone_elses_edit_is_not_called_yours(self):
         client, _ = self.in_root()

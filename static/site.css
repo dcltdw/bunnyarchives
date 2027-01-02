@@ -96,10 +96,11 @@ header a:focus-visible {
   grid-area: logo;
 }
 
+/* Whatever its shape, an uploaded logo keeps it. */
 .logo img {
   display: block;
-  width: 7rem;
-  height: 7rem;
+  max-width: 14rem;
+  max-height: 7rem;
   border-radius: 0.5rem;
 }
 
@@ -189,6 +190,10 @@ header summary::after {
     position: relative;
     grid-template: "logo name" auto "account account" auto "nav nav" auto / auto 1fr;
     row-gap: 0.5rem;
+  }
+
+  .logo img {
+    max-width: 7rem;
   }
 
   header details {

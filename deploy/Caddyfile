@@ -29,6 +29,11 @@
 	request_body {
 		max_size 2MB
 	}
+	# A form over that, refused by the lines above or while being collected below, is told why:
+	# a photo straight from a phone is often over it.
+	handle_errors 413 {
+		respond "That was too big to send. The most is 2 MB. Go back and choose a smaller file." 413
+	}
 
 	reverse_proxy 127.0.0.1:{$BUNNY_PORT:8000} {
 		# Caddy collects a whole form before it tells uvicorn. uvicorn takes 200 requests

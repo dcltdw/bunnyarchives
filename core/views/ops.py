@@ -1,7 +1,8 @@
-"""The server settings screen (§22): a form for each setting.
+"""The server settings screen (§22): a form for each setting, and one for the logo.
 
-As on the policies screen, each form carries what it was loaded with, signed, and an edit of
-what someone else has changed since is kept as Awaiting Merge (§12).
+As on the policies screen, each setting's form carries what it was loaded with, signed, and an
+edit of what someone else has changed since is kept as Awaiting Merge (§12). The logo is a
+picture, not text: its form has an address of its own, and the last upload wins.
 """
 
 import uuid
@@ -10,7 +11,7 @@ from django.core import signing
 from django.shortcuts import redirect, render
 from django.urls import reverse
 
-from core import ops
+from core import logo, ops
 from core.access import NeedsTags, declare
 from core.merge import Refused
 from core.pages import page
@@ -26,6 +27,8 @@ _LOADED = "core.ops-form"  # the salt of what a form was loaded with
 # What the template calls each setting's form. Not "site_name" or "colours": every page has
 # those already.
 _BOXES = {"site-name": "site", "time-zone": "zone", "colours": "colour_box"}
+# One too big never gets this far: see bunnyarchives/asgi.py.
+_NO_PICTURE = "Choose a picture smaller than 2 MB."
 
 
 @page("ops.edit", during_setup=True)
@@ -65,6 +68,25 @@ def server_settings(request):
     return redirect("server_settings")
 
 
+@page("ops.edit", during_setup=True)
+def change_logo(request):
+    """Use an uploaded picture for the logo, or, if the form has "default", the default one."""
+    if request.method != "POST":  # as after signing in again part way through sending
+        return redirect("server_settings")
+    picture = None
+    if "default" not in request.POST:
+        upload = request.FILES.get("picture")
+        if upload is None:
+            return _page(request, logo_errors=[_NO_PICTURE])
+        try:
+            picture = logo.prepare(upload.read())
+        except Refusal as refusal:
+            return _page(request, logo_errors=[str(refusal)])
+    logo.change(picture, by=request.viewer.actor())
+    note_saved(request)
+    return redirect("server_settings")
+
+
 def _read_state(state, name) -> dict | None:
     try:
         loaded = signing.loads(state, salt=_LOADED)
@@ -73,8 +95,8 @@ def _read_state(state, name) -> dict | None:
     return loaded if loaded["name"] == name else None
 
 
-def _page(request, wrong="", errors=(), typed=None, state=None):
-    """Every setting's form, with what is stored now.
+def _page(request, wrong="", errors=(), typed=None, state=None, logo_errors=()):
+    """Every setting's form, with what is stored now, and the logo's.
 
     `wrong` is the setting that the errors are about. With `state`, its box holds `typed`
     and its form carries what it was first loaded with.
@@ -98,6 +120,8 @@ def _page(request, wrong="", errors=(), typed=None, state=None):
         "known_zone": boxes["zone"]["value"] in zones,
         "colour_sets": ops.COLOUR_SETS,
         "known_colours": boxes["colour_box"]["value"] in ops.COLOUR_SETS,
+        "has_logo": logo.version() is not None,
+        "logo_errors": logo_errors,
         "saved": saved_just_now(request),
     }
     return render(request, "server_settings.html", context)
