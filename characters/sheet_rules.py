@@ -10,7 +10,7 @@ whether a character is in play in characters.standing.
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.db.models.functions import Lower
 
 from characters.models import Character, HeldSkill, Skill, StaffNotes
@@ -127,8 +127,13 @@ def may_own_npcs(person_id) -> bool:
 
 
 def active_of(owner_id, *, other_than=None) -> Character | None:
-    """The player's active PC, if they have one, `other_than` that with this ID."""
-    found = Character.objects.filter(owner=owner_id, npc=False, standing=Character.ACTIVE)
+    """The player's active PC, if they have one, `other_than` that with this ID.
+
+    One that was deleted with their account counts: restoring the account brings it back, and
+    checks nothing of what comes back with it.
+    """
+    found = Character.all_objects.filter(owner=owner_id, npc=False, standing=Character.ACTIVE)
+    found = found.filter(Q(deleted=False) | Q(deleted_by_parent=True))
     return found.exclude(pk=other_than).first()
 
 
@@ -332,6 +337,8 @@ def _check_characters(ops, by, stood):
                 _check_approval(character, was, by, erasing=erasing)
             if isinstance(op, (Create, Update)):
                 _check_standing(character, was, by)
+                # Here, not as it is restored, where there may be no way left to put it right.
+                _check_one_active(character, by)
             continue
         _check_values(character)
         _check_approval(character, was, by)

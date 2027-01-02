@@ -155,6 +155,32 @@ class ActiveTests(Play, BunnyTestCase):
         self.activate(other)
         self.assertEqual(standing_of(other), ("active", False))
 
+    def test_one_that_is_gone_is_not_made_active_beside_another(self):
+        """Restoring would then leave two, whether it went with its account or by itself."""
+        other = approved(character(self.player, "Ash"), self.approver)
+        self.activate()
+        save(Delete(self.player), by=SYSTEM)
+        self.assert_refused(
+            theirs("Robin"), save, update(stored(other), standing="active"), by=SYSTEM
+        )
+        save(Restore(self.player), by=SYSTEM)
+        self.assertEqual((standing_of(self.mine)[0], standing_of(other)[0]),
+                         ("active", "speculative"))
+        sheets.delete(other, by=acting(self.player))
+        self.assert_refused(
+            theirs("Robin"), save, update(stored(other), standing="active"), by=SYSTEM
+        )
+        save(Restore(other), by=SYSTEM)
+        self.assertEqual(standing_of(other), ("speculative", False))
+        # One deleted while active, as only the program can: whoever restores it can still
+        # get there, by retiring one of the two.
+        save(Delete(stored(self.mine)), by=SYSTEM)
+        self.activate(other)
+        self.assert_refused(theirs("Ash"), save, Restore(stored(self.mine)), by=SYSTEM)
+        save(update(stored(self.mine), standing="retired"), by=SYSTEM)
+        save(Restore(stored(self.mine)), by=SYSTEM)
+        self.assertEqual(standing_of(self.mine), ("retired", False))
+
     def test_retiring_and_bringing_back(self):
         self.assert_refused(ONLY_ACTIVE, self.retire)  # it is speculative
         self.assert_refused(NOT_RETIRED, self.bring_back)
