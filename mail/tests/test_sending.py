@@ -177,6 +177,16 @@ class SendTests(SendingCase):
         self.assertEqual(sending.send_due(now + 2 * MINUTE), (0, 1))
         self.assertIsNone(now_stored(email).given_up_at)
 
+    def test_one_taken_over_while_it_was_being_sent_is_left_to_whoever_has_it(self):
+        self.from_address()
+        email = put()
+        theirs = timezone.now() + MINUTE  # another sender's mark, made while this one sends
+        self.ses.meanwhile = lambda: Email.objects.update(being_sent_since=theirs)
+        self.ses.trouble = refused_by_ses("TooManyRequestsException")
+        self.assertEqual(sending.send_due(), (0, 1))
+        stored = now_stored(email)
+        self.assertEqual((stored.being_sent_since, stored.tries, stored.trouble), (theirs, 0, ""))
+
     def test_the_next_try_of_one_soon_useless_is_not_put_off_past_that(self):
         self.from_address()
         self.ses.trouble = OSError("made up")
