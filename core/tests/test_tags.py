@@ -9,7 +9,7 @@ class RegistryTests(SimpleTestCase):
         rows, _ = requirements_table("Tag Registry")
         names = [names_in(row[0])[0] if "`" in row[0] else row[0] for row in rows]
         self.assertEqual(set(TAGS), set(names))
-        self.assertEqual((len(TAGS), len(names)), (39, 39))
+        self.assertEqual((len(TAGS), len(names)), (40, 40))
 
     def test_each_tag_is_filed_under_its_name_and_says_what_it_gates(self):
         for name, tag in TAGS.items():

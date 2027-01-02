@@ -13,6 +13,18 @@ starts a fresh one.
 
 ### Added
 
+- An email queue. Nothing the site does needs email yet, apart from telling someone that an edit
+  of theirs wasn't saved; approvals of characters, confirming an address and forgotten passwords
+  will. Emails wait in a queue that the server works through each minute, and **Email** in the
+  **Site** menu shows staff who each is for, what kind it is and how long it has waited. Reading
+  one takes a new tag, `EmailReader`, and links that let someone in are shown to nobody. The
+  **Roles** screen says the tag is new and suggested for the Director Role: an update never
+  changes your Roles. Nothing is sent until there is an address on **Server settings** and the
+  server is set to send, which also needs a permission it doesn't have yet (issue #141), so for
+  now everything waits. What has waited more than 3 days by then is not sent. An email is deleted
+  30 days after it is sent or given up on, and a removed person's emails go with them. A restored
+  backup doesn't send what was waiting in it. Run `sudo bunny update` as usual; on your own
+  computer, run `python manage.py migrate`.
 - A logo of your own. **Logo** on **Server settings** uploads a PNG, JPEG or WebP picture smaller
   than 2 MB, shown at the top of every page in place of the default one, to visitors who aren't
   signed in too. Only a fresh, small copy is kept, in the database, with hidden details such as

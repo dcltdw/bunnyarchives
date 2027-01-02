@@ -9,9 +9,12 @@ class OperationsConfig(AppConfig):
     def ready(self):
         from core import tidy
         from core.save import on_saved
-        from operations import removals, restore
+        from mail import sending
+        from operations import backup, closed, removals, restore
 
         on_saved(removals.note)
+        # A restored site isn't checked yet, and a practice server holds real people.
+        sending.set_send_check(lambda: not closed.is_closed() and not backup.practice_server())
         tidy.add_job(
             "Old databases that restores set aside", restore.clear_aside, files_only=True
         )

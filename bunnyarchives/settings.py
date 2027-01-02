@@ -11,11 +11,17 @@ BUNNY_HOSTS      web addresses the site answers to, separated by commas. Default
 BUNNY_DEBUG      "1" or "on" while developing. Never on a real site: it won't start with
                  a public web address in BUNNY_HOSTS (see bunnyarchives/hosts.py).
 BUNNY_SETUP_FILE answers for the setup wizard, written in advance (see first_run). Optional.
+BUNNY_MAIL       where email goes: "ses:<region>", such as ses:us-east-2, through Amazon SES
+                 with the server's own AWS role, or "print", which prints it, for BUNNY_DEBUG
+                 only. Default: none is sent, and it waits (see mail/sending.py).
+BUNNY_SITE_ADDRESS  the site's own web address, such as larp.example.org, which links in
+                 emails lead to. Every server has it, for Caddy. Default: this computer.
 """
 
 import copy
 import datetime
 import os
+import re
 from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
@@ -60,6 +66,19 @@ if DEBUG and (_public := [host for host in ALLOWED_HOSTS if not is_local(host)])
         "or take that address out of BUNNY_HOSTS."
     )
 
+MAIL = os.environ.get("BUNNY_MAIL", "")
+if MAIL == "print" and not DEBUG:
+    raise ImproperlyConfigured(
+        "BUNNY_MAIL is 'print', which prints every email, secret links included. It is only "
+        "for use with BUNNY_DEBUG."
+    )
+if MAIL not in ("", "print") and not re.fullmatch(r"ses:[a-z]{2}(-[a-z]+)+-[0-9]", MAIL):
+    raise ImproperlyConfigured(
+        f"BUNNY_MAIL is {MAIL!r}. Use ses: and the region, such as ses:us-east-2, or print, or "
+        "leave it out."
+    )
+SITE_ADDRESS = os.environ.get("BUNNY_SITE_ADDRESS", "")
+
 # Lazy, so that loading the settings doesn't read the key file.
 SECRET_KEY = SimpleLazyObject(lambda: get_key("django-secret"))
 
@@ -69,6 +88,7 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.staticfiles",
     "core",
+    "mail",
     "people",
     "first_run",
     "operations",

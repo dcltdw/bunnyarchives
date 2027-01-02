@@ -52,6 +52,32 @@
     <p><button type="submit">Save the colours</button></p>
   </form>
 
+  <h2>{{ from_address.label }}</h2>
+  {% for error in from_address.errors %}<p class="error" role="alert">{{ error }}</p>{% endfor %}
+  <form method="post" action="{% url 'server_settings' %}">
+    {% csrf_token %}
+    <input type="hidden" name="setting" value="email-address">
+    <input type="hidden" name="state" value="{{ from_address.state }}">
+    <div class="field">
+      <label for="email-address">No email is sent until this is set. The sending service must have approved it</label>
+      <input type="text" id="email-address" name="value" value="{{ from_address.value }}" inputmode="email" autocomplete="off">
+    </div>
+    <p><button type="submit">Save the address</button></p>
+  </form>
+
+  <h2>{{ from_name.label }}</h2>
+  {% for error in from_name.errors %}<p class="error" role="alert">{{ error }}</p>{% endfor %}
+  <form method="post" action="{% url 'server_settings' %}">
+    {% csrf_token %}
+    <input type="hidden" name="setting" value="email-name">
+    <input type="hidden" name="state" value="{{ from_name.state }}">
+    <div class="field">
+      <label for="email-name">Shown beside the address. Left empty, the site's name is used</label>
+      <input type="text" id="email-name" name="value" value="{{ from_name.value }}" autocomplete="off">
+    </div>
+    <p><button type="submit">Save the name</button></p>
+  </form>
+
   <h2>Logo</h2>
   {% for error in logo_errors %}<p class="error" role="alert">{{ error }}</p>{% endfor %}
   <form method="post" action="{% url 'change_logo' %}" enctype="multipart/form-data">

@@ -34,7 +34,7 @@ RESTIC = shutil.which("restic")
 OLD, NEW, OFF_MAIN = "a" * 40, "b" * 40, "c" * 40
 PARTS = [
     "manage.py", "bunnyarchives", "cipherdb", "core", "people", "first_run", "operations",
-    "templates", "static",
+    "mail", "templates", "static",
 ]
 # Stand-ins for downloaded programs are made to misbehave by their pinned sum: one Caddy
 # refuses its settings, one takes them and then doesn't answer.
@@ -768,6 +768,7 @@ class BunnyTests(BunnyTestCase):
             "bunnyarchives-tidy.timer",
             "bunnyarchives-keys-retry.timer",
             "bunnyarchives-removals.timer",
+            "bunnyarchives-mail.timer",
         ):
             self.assertIn(f"systemctl enable --quiet --now {timer}", self.calls())
 
@@ -1786,7 +1787,7 @@ class RestoreTests(BunnyTestCase):
         self.assertIn("sudo bunny restore", done.output)
         self.assertNotIn("sudo bunny recover", done.output)
         # The timers do nothing, and fail at nothing.
-        for command in ("main backup", "main send-removals", "main tidy"):
+        for command in ("main backup", "main send-removals", "main send-mail", "main tidy"):
             with self.subTest(command):
                 done = self.bunny(command)
                 self.assertEqual(done.returncode, 0, done.output)
@@ -2111,6 +2112,81 @@ class SendRemovalsTests(BunnyTestCase):
         self.assertIn("Sent 0. 1 still waiting.", output)
 
 
+AN_EMAIL = """
+from core import ops
+from core.save import SYSTEM
+from mail import queue
+ops.change("email-address", "post@example.org", by=SYSTEM)
+queue.add_kind("test_mail", "A made-up email")
+queue.put("test_mail", "ada@example.org", "Hello", "A made-up body.\\n")
+"""
+
+STILL_WAITING = """
+from mail.models import Email
+print(Email.objects.filter(sent_at=None, given_up_at=None).count())
+"""
+
+# BUNNY_MAIL=print stands in for sending: nothing here may reach AWS. Only debugging allows it.
+PRINTED = ("BUNNY_DEBUG=1", "BUNNY_HOSTS=localhost", "BUNNY_MAIL=print")
+
+
+class SendMailTests(BunnyTestCase):
+    """"bunny send-mail", which the timer runs each minute."""
+
+    settings_of = SendRemovalsTests.settings_of
+
+    def setUp(self):
+        super().setUp()
+        manage(self.data, "shell", "-v", "0", "--no-imports", "-c", AN_EMAIL)
+
+    def waiting(self):
+        answer = manage(self.data, "shell", "-v", "0", "--no-imports", "-c", STILL_WAITING)
+        return int(answer.split()[-1])
+
+    def test_it_is_quiet_while_sending_is_not_set_up(self):
+        done = self.bunny("main send-mail")
+        self.assertEqual((done.returncode, done.output), (0, ""))
+        self.assertEqual(self.waiting(), 1)
+
+    def test_it_sends_what_waits_and_is_quiet_when_nothing_does(self):
+        self.settings_of(*PRINTED)
+        done = self.bunny("main send-mail")
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertIn("To: ada@example.org", done.output)
+        self.assertIn("Sent 1. 0 still waiting.", done.output)
+        self.assertEqual(self.waiting(), 0)
+        done = self.bunny("main send-mail")
+        self.assertEqual((done.returncode, done.output), (0, ""))
+
+    def test_it_leaves_it_to_the_next_minute_while_an_update_has_the_data(self):
+        self.settings_of(*PRINTED)
+        other = 'bash -c \'source "$T/stand-ins.sh"; main send-mail\' 9>&-'
+        done = self.bunny(f"take_data_lock -x 0 || exit 9\n{other}")
+        self.assertEqual((done.returncode, done.output), (0, ""))
+        self.assertEqual(self.waiting(), 1)
+
+    def test_it_leaves_a_cut_off_update_or_restore_to_others(self):
+        self.settings_of(*PRINTED)
+        for note in (self.marker, self.data / "restore-unfinished"):
+            with self.subTest(note.name):
+                note.write_text("made up\n")
+                done = self.bunny("main send-mail")
+                self.assertEqual((done.returncode, done.output), (0, ""))
+                self.assertEqual(self.waiting(), 1)
+                note.unlink()
+        # Above all it starts nothing: a unit that runs each minute must never start the keys'.
+        self.assertEqual([call for call in self.calls() if call.startswith("systemctl")], [])
+
+    def test_an_update_has_to_wait_while_it_is_sending(self):
+        # What it marks as sent mustn't be written while an update copies the database.
+        program = (
+            'be_bunny() { echo "runs ${*:2}"; '
+            '(exec 5>>"$RUN/data.lock"; flock -x -w 0 5) || echo "lock held"; }'
+        )
+        done = self.bunny(f"{program}\nmain send-mail")
+        self.assertEqual(done.output, "runs manage.py send_mail\nlock held\n")
+
+
 class RemovalUnitTests(SimpleTestCase):
     def unit(self, name):
         text = (settings.BASE_DIR / "deploy" / "systemd" / name).read_text()
@@ -2136,6 +2212,28 @@ class RemovalUnitTests(SimpleTestCase):
 
     def test_the_site_signs_in_to_aws_as_the_server_only(self):
         self.assertIn("Environment=HOME=/nonexistent", self.unit("bunnyarchives.service"))
+
+
+class MailUnitTests(SimpleTestCase):
+    unit = RemovalUnitTests.unit
+
+    def test_the_timer_sends_what_waits_every_minute(self):
+        timer = self.unit("bunnyarchives-mail.timer")
+        for line in ("OnCalendar=minutely", "WantedBy=timers.target"):
+            self.assertIn(line, timer)
+        service = self.unit("bunnyarchives-mail.service")
+        for line in (
+            "Type=oneshot",
+            "ExecStart=/usr/local/sbin/bunny send-mail",
+            "ConditionPathExists=/run/bunnyarchives-keys/keys.json",
+            "TimeoutStartSec=2min",
+        ):
+            self.assertIn(line, service)
+        # As the removals': it starts nothing of ours, above all not the keys.
+        pulls = ("Requires=", "Wants=", "Requisite=", "BindsTo=", "Upholds=")
+        self.assertFalse(
+            [line for line in service if line.startswith(pulls) and "bunnyarchives" in line]
+        )
 
 
 # What install.sh does that needs a real server.

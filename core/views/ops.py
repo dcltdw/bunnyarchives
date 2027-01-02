@@ -26,7 +26,13 @@ declare("ops_parameter.read", NeedsTags("OpsAdmin"), "see a server setting")
 _LOADED = "core.ops-form"  # the salt of what a form was loaded with
 # What the template calls each setting's form. Not "site_name" or "colours": every page has
 # those already.
-_BOXES = {"site-name": "site", "time-zone": "zone", "colours": "colour_box"}
+_BOXES = {
+    "site-name": "site",
+    "time-zone": "zone",
+    "colours": "colour_box",
+    "email-address": "from_address",
+    "email-name": "from_name",
+}
 # One too big never gets this far: see bunnyarchives/asgi.py.
 _NO_PICTURE = "Choose a picture smaller than 2 MB."
 

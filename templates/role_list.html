@@ -6,6 +6,11 @@
   <h1>Roles</h1>
   {% if saved %}<p class="saved" role="status">The change was saved.</p>{% endif %}
   <p>A Role is a named set of tags. Changing one changes what everyone who holds it can do.</p>
+  {% for tag, role in suggested %}
+    <section class="item">
+      <p><strong>{{ tag.name }}</strong> is new: {{ tag.gates|lower }}. It is suggested for the {{ role }} Role, and no Role includes it yet.</p>
+    </section>
+  {% endfor %}
   <p><a href="{% url 'new_role' %}">Add a Role</a></p>
   {% for role, tags in roles %}
     <section class="item">

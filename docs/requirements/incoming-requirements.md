@@ -433,6 +433,7 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 | `AuditReader` | Reading the audit trail. Medical values in it also need the medical tag | §15 |
 | `PolicyAdmin` | Changing all policy values | §22 |
 | `OpsAdmin` | Editing the OpsParameters table | §22 |
+| `EmailReader` | Reading whole emails, except links that let someone in | §15 |
 | `DeletedContentReader` | Revealing deleted content (per-page toggle) | §5 |
 | `AccountManager` | Creating accounts for other people; setting temporary passwords (for a holder of root or `TagAdmin`, only root can) | §15 |
 | `AccountDeleter` | Deleting another person's account | §5 |
@@ -480,7 +481,7 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 | **Medical** | The named medical holders (§5) | `MedicalReader`, `OfflineCopy` |
 | **Treasurer** | Money | `PaymentRecorder`, `RefundRecorder`, `RegistrationManager`, `CommunityFundManager` |
 | **Community** | New accounts, bans and the player wiki | `RegistrationApprover`, `BanViewer`, `BanManager`, `WikiModerator` |
-| **Director** | Running the campaign | Every tag above except `CommunityFundManager`, plus `TagAdmin`, `PolicyAdmin`, `AuditReader`, `AccountManager`, `AccountDeleter`, `AccountRestorer`, `DeletedContentReader`, `DocumentDeleter` |
+| **Director** | Running the campaign | Every tag above except `CommunityFundManager`, plus `TagAdmin`, `PolicyAdmin`, `AuditReader`, `AccountManager`, `AccountDeleter`, `AccountRestorer`, `DeletedContentReader`, `DocumentDeleter`, `EmailReader` |
 
 - **A campaign can change them freely**: rename, edit or delete any of them, add its own, or give a person single tags as well. Each default can be put back as it was.
 - **They can be held in any combination.** No default Role may reduce what another one allows. If two Roles share a tag, losing one Role leaves the tag in place through the other.

@@ -27,6 +27,7 @@ TAGS: dict[str, Tag] = {
         ("AuditReader", "Reading the audit trail. Medical values in it also need MedicalReader"),
         ("PolicyAdmin", "Changing all policy values"),
         ("OpsAdmin", "Editing the server settings"),
+        ("EmailReader", "Reading whole emails, except links that let someone in"),
         ("DeletedContentReader", "Revealing deleted content"),
         (
             "AccountManager",

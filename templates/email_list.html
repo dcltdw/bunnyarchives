@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% load times %}
+
+{% block title %}Email – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Email</h1>
+  <p>Every email waits here until it is sent. Sent ones, and ones that couldn't be sent, are deleted after 30 days.</p>
+  {% if not set_up %}
+    <p class="error">Sending email isn't set up yet, so everything waits here. It takes an address for emails to come from, on Server settings, and the server has to be set to send email.</p>
+  {% endif %}
+
+  <h2>Waiting</h2>
+  {% if waiting %}
+    <ul class="emails">
+      {% for email in waiting %}
+        <li>
+          {% include "_email.html" %}
+          <br>Waiting {{ email.made_at|timesince }}, since <time datetime="{{ email.made_at|date:'c' }}">{{ email.made_at|with_zone:"j F Y, H:i" }}</time>
+          {% if email.trouble %}<br>Tried {{ email.tries }} time{{ email.tries|pluralize }}. {{ email.trouble }}{% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p>No email is waiting.</p>
+  {% endif %}
+
+  {% if given_up %}
+    <h2>Not sent</h2>
+    <ul class="emails">
+      {% for email in given_up %}
+        <li>
+          {% include "_email.html" %}
+          <br>Given up <time datetime="{{ email.given_up_at|date:'c' }}">{{ email.given_up_at|with_zone:"j F Y, H:i" }}</time>. {{ email.trouble }}
+        </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+
+  {% if sent %}
+    <h2>Sent</h2>
+    <ul class="emails">
+      {% for email in sent %}
+        <li>
+          {% include "_email.html" %}
+          <br>Sent <time datetime="{{ email.sent_at|date:'c' }}">{{ email.sent_at|with_zone:"j F Y, H:i" }}</time>
+        </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+{% endblock %}

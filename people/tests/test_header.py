@@ -73,6 +73,7 @@ MENUS = {
     "Site": (
         ("/policies/", "Policies", _holds("PolicyAdmin")),
         ("/server-settings/", "Server settings", _holds("OpsAdmin")),
+        ("/email/", "Email", lambda drawn: not drawn.setting_up and _holds("Staff")(drawn)),
         (
             "/root-log/",
             "Root log",

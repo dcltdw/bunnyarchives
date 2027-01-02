@@ -503,6 +503,10 @@ Restored. The site is running, closed to everyone but root.
 Check it as docs/running/restore.md says, then let everyone back in with: sudo bunny open
 ```
 
+If emails were waiting to be sent when the backup was made, it also says how many *won't be sent,
+as they may have been.* They are not sent again: each is listed under **Email** on the site as
+given up, for 30 days, with who it was for and what kind it was.
+
 **You need the lines from *Repeated* down in [step 7](#7-check-the-site).** To see them again:
 
 ```sh

@@ -64,7 +64,7 @@ class DefaultRoleTests(BunnyTestCase):
     def test_default_roles_match_the_requirements(self):
         self.assertEqual(DEFAULT_ROLES, roles_in_requirements())
         self.assertEqual(len(DEFAULT_ROLES), 9)
-        self.assertEqual(len(DEFAULT_ROLES["Director"]), 34)
+        self.assertEqual(len(DEFAULT_ROLES["Director"]), 35)
 
     def test_every_default_role_but_two_includes_staff(self):
         without = {name for name, tags in DEFAULT_ROLES.items() if "Staff" not in tags}

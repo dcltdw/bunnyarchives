@@ -11,8 +11,13 @@ from datetime import UTC, datetime
 from django.contrib.sessions.models import Session
 from django.core.management import BaseCommand, CommandError
 
+from mail import queue
 from operations import backup, closed, removals
 
+# What staff are shown of an email that a restore held back.
+NOT_SENT = (
+    "The site was restored from a backup, so this was not sent. It may have been sent before."
+)
 # How "bunny restore" knows that the restore is done, and that something is left to see to.
 SOME_REFUSED = 3
 # How many of the waiting entries go on the screen, when all of them also go into a file.
@@ -117,6 +122,11 @@ class Command(BaseCommand):
             return
         Session.objects.all().delete()
         self.stdout.write("Everyone is signed out.")
+        # Here, not as the backup is put in place: only now are the database's tables up to
+        # date. What waited when the backup was made may have been sent since.
+        if closed.restore_unfinished() and (held := queue.hold_all(NOT_SENT)):
+            them = "email that was" if held == 1 else "emails that were"
+            self.stdout.write(f"{held} {them} waiting won't be sent, as they may have been.")
         # Never asked here: what this prints goes to a file. restore_backup has asked.
         try:
             found = removals.repeat_missing(agreed=closed.agreed())

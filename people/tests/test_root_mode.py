@@ -22,6 +22,7 @@ from core.merge import save_or_keep
 from core.models import AwaitingMerge, Change, Role, RootLogEntry
 from core.save import SYSTEM, Actor, Create, Delete, Restore, Update, save, versions
 from core.testing import BunnyTestCase
+from mail.models import Email
 from people.models import FailedSignIn, Person
 from people.sign_in import end_sign_ins, set_password
 from people.tests.helpers import (
@@ -499,6 +500,7 @@ class LookTests(RootModeTestCase):
             "person_id": self.ada.pk,
             "grant_id": self.grants[0].pk,
             "key": "audit-retention",
+            "email_id": Email.objects.get().pk,  # the one about the edit that wasn't saved
         }
         shown = {}
         for route in self.routes(get_resolver("bunnyarchives.urls").url_patterns):
@@ -538,6 +540,8 @@ class LookTests(RootModeTestCase):
             "policy_list",
             "edit_policy",
             "server_settings",
+            "email_list",
+            "read_email",
             # The setup wizard's: on a site that is set up, each is the "not found" page.
             "setup",
             "setup_site",

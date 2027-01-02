@@ -67,12 +67,16 @@ class Runner(DiscoverRunner):
         # The tests make databases of their own, here and in processes they start, so a
         # shell with the server's settings must not have new ones refused.
         self.must_exist = os.environ.pop("BUNNY_DATABASE_MUST_EXIST", None)
+        # Nor may one send email: a test of sending sets it up for itself.
+        self.no_mail = override_settings(MAIL="")
+        self.no_mail.enable()
         # And with the server's, no test may find real storage to write to.
         self.storage = {
             name: os.environ.pop(name)
             for name in (
                 "BUNNY_BACKUPS",
                 "BUNNY_BACKUPS_BUCKET",
+                "BUNNY_MAIL",
                 "BUNNY_PRACTICE",
                 "BUNNY_REMOVALS",
                 "BUNNY_REMOVALS_BUCKET",
@@ -92,6 +96,7 @@ class Runner(DiscoverRunner):
     def teardown_test_environment(self, **kwargs):
         self.test_apps.disable()
         self.fast_hashing.disable()
+        self.no_mail.disable()
         if self.must_exist is not None:
             os.environ["BUNNY_DATABASE_MUST_EXIST"] = self.must_exist
         os.environ.update(self.storage)

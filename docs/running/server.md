@@ -458,6 +458,44 @@ or backslashes, and no space before the name, after the `=` or at the end. A lin
 `#` is a note, and empty lines are fine. `bunny` refuses to go on with any other line, and says
 which.
 
+## Email
+
+**The server can't send email yet.** It needs a permission from AWS that the stack doesn't give it:
+that is issue #141. Until then leave `BUNNY_MAIL` out. The site works as it is: emails wait under
+**Email** in the **Site** menu.
+
+Once the server has that permission, and SES has approved the address to send from:
+
+1. Put that address on **Server settings**, and a name for it if the site's name won't do.
+2. Add a line to [the settings file](#the-settings-file), with the region SES is used in:
+
+   ```
+   BUNNY_MAIL=ses:us-east-2
+   ```
+
+3. Check that the program can read the file, and then restart the site:
+
+   ```sh
+   sudo bunny manage check
+   sudo systemctl restart bunnyarchives
+   ```
+
+   The site reads the file only as it starts: until it is restarted, the **Email** page goes on
+   saying that sending isn't set up. The check finds a mistyped value now, rather than at some
+   later restart, when the site would not start. If it complains, put the line right before doing
+   anything else: until then the backups fail too.
+
+A timer runs `sudo bunny send-mail` every minute, which reads the file each time, so sending
+starts within a minute, without waiting for the restart. **An email that was written more than
+3 days before, and was never tried, is not sent.** It is listed on the **Email** page as not sent.
+The rest of what was waiting is sent.
+
+To see what happens: `sudo journalctl -u bunnyarchives-mail -n 30`. It says how many were sent and
+how many still wait, and why one couldn't be sent, without saying whom it was for. Why one was
+given up on is on the **Email** page.
+
+A practice server and a site that is closed after a restore send nothing.
+
 ## Run a command
 
 The site's own commands, those that the README starts with `python manage.py`, are run like this.

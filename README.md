@@ -281,6 +281,7 @@ give(ada.pk, tag='OpsAdmin', by=SYSTEM)
 - **Colours** are ready-made sets: **Plain**, black and white, which is the one to begin with, and
   **Library**, dark wood, parchment and amber. Each has a light and a dark form, and a visitor's
   device says which they see.
+- **Email address** and **email name** are what emails come from: see **Email** below.
 - **Logo** is the picture at the top of every page, which visitors who aren't signed in see too.
   Upload a PNG, JPEG or WebP picture smaller than 2 MB, or go back to the default one. What is kept
   is a fresh copy, shrunk to fit 512 by 256 pixels and with hidden details, such as where a photo
@@ -288,6 +289,30 @@ give(ada.pk, tag='OpsAdmin', by=SYSTEM)
   changed it and when, but not what the picture was.
 - If someone else changes the same setting while you have its form open, yours is kept under
   **My edits awaiting merge** and theirs stays.
+
+### Email
+
+Emails wait in a queue, and are sent a few at a time. So far the only one is to someone whose edit
+wasn't saved because another person had changed the same thing first.
+
+Nothing is sent until the program is told how (`BUNNY_MAIL`, under **Settings**) and there is an
+address on **Server settings** for emails to come from. Until then they wait, and one that has
+waited more than 3 days is not sent once it can be: it is given up. Staff see the queue
+under **Email** in the **Site** menu: who each is for, what kind it is and how long it has waited.
+Reading one takes the `EmailReader` tag, and a link that lets someone in is never shown, to them
+or to root.
+
+To see on your own computer what would be sent, set an address on **Server settings**, then:
+
+```sh
+BUNNY_DEBUG=1 BUNNY_MAIL=print python manage.py send_mail
+```
+
+It prints each email, secret links included, and marks it as sent.
+
+An email that can't be sent is tried again for up to 3 days. One that has been sent, or given up
+on, is deleted 30 days later. Emails aren't in the change log. Removing a person's account removes
+their emails too.
 
 ### Tidying up
 
@@ -302,6 +327,8 @@ This clears what is past its time, and says how many of each:
   tags, Roles and policies, accounts deleted or restored, and one person (or a command or the setup
   wizard) setting another's password;
 - sign-ins that have run out, and old counts of wrong tries and used codes;
+- emails sent or given up on 30 days ago, and those still waiting that are past their use, such as
+  one whose link has run out: they are given up, and the link forgotten;
 - on a server, the copies of the database from before updates, 30 days after each was made, and
   what a copy that was cut off had copied that long ago;
 - on a server, the databases that restores have set aside, 30 days after that was done, and what
@@ -341,6 +368,8 @@ These are environment variables, set with `export` like the one above.
 | `BUNNY_DEBUG` | `1` shows detailed error pages and allows sign-in cookies over plain `http`. **Only while developing**: with it on, the site won't start if `BUNNY_HOSTS` has a public web address | Off |
 | `BUNNY_MODE` | How the program runs. Only `site` exists so far | `site` |
 | `BUNNY_SETUP_FILE` | Answers for the setup wizard, written in advance | The wizard's boxes start empty or with the usual values |
+| `BUNNY_MAIL` | How email is sent: `ses:` and an AWS region, such as `ses:us-east-2`, through Amazon SES as the server itself; or `print`, which prints each email in place of sending it, and works only with `BUNNY_DEBUG` | Nothing is sent: emails wait |
+| `BUNNY_SITE_ADDRESS` | The site's own address, such as `larp.example.org`, which links in emails lead to. Caddy needs it too | Links lead to `http://localhost:8000` |
 
 ### Behind a web server
 

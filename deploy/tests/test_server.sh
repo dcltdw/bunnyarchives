@@ -66,7 +66,7 @@
 #     root. "open" says nothing is open while the site doesn't answer.
 #     While /var/lib/bunnyarchives/restore-unfinished is there, as when a restore was cut off,
 #     the site and Caddy stay stopped, commands say "sudo bunny restore", which finishes it, and
-#     the backup and removals units do nothing without failing.
+#     the backup, removals and mail units do nothing without failing.
 #     A server that holds no record of having made or restored from what is stored, as one built
 #     again, writes nothing there and says "nothing was written", as "status" then does, until a
 #     restore, or "backup --confirm" with "back up here" typed. One that was backing up already
@@ -81,7 +81,7 @@
 #   Units: bunnyarchives.service, bunnyarchives-keys.service, bunnyarchives-recover.service,
 #     caddy.service, bunnyarchives-keys-retry.service and .timer, bunnyarchives-tidy.service and
 #     .timer, bunnyarchives-backup.service and .timer, bunnyarchives-health.service and .timer,
-#     bunnyarchives-removals.service and .timer.
+#     bunnyarchives-removals.service and .timer, bunnyarchives-mail.service and .timer.
 #     The site and Caddy are restarted if they stop. The health timer runs every 5 minutes, and a
 #     minute after it is started. Its unit never starts the keys' unit, and each run prints its
 #     figures as "Name: number", with one decimal. The backup timer runs hourly, and a minute
@@ -89,7 +89,8 @@
 #     up nothing is backed up, and a run says "isn't set up yet" without failing. The backup unit
 #     never starts the keys' unit. The removals timer runs every minute; "bunny send-removals"
 #     does nothing, without failing or waiting, while an update has the data, and its unit never
-#     starts the keys' unit.
+#     starts the keys' unit. The mail timer and "bunny send-mail" do likewise, and while sending
+#     email isn't set up they leave what is queued, and say nothing.
 #     The site must stop quickly even while a new version hangs as it starts, or the old one
 #     can't be back within a minute. The tidy service asks
 #     "timedatectl show --property=NTPSynchronized --value", and tidies only on "yes".
@@ -164,7 +165,7 @@ at_exit() {
         ss --listening --tcp --numeric --processes
         journalctl --no-pager -n 150 -u bunnyarchives -u bunnyarchives-keys -u bunnyarchives-recover -u caddy \
             -u bunnyarchives-tidy -u bunnyarchives-keys-retry -u bunnyarchives-backup \
-            -u bunnyarchives-health -u bunnyarchives-removals
+            -u bunnyarchives-health -u bunnyarchives-removals -u bunnyarchives-mail
     fi
     if ((status)) && [[ -n $FAILURE ]]; then printf '\nFAIL: %s\n' "$FAILURE" >&2; fi
 }
@@ -1104,6 +1105,36 @@ removals_are_sent() {
     pass "listed"
 }
 
+# ---------------------------------------------------------------- email
+
+no_mail_run() {
+    [[ $(systemctl show bunnyarchives-mail.service --property=ActiveState --value) != activating ]]
+}
+
+# The server can't send yet, as BUNNY_MAIL is unset: nothing here may reach AWS.
+email_waits_until_sending_is_set_up() {
+    step "The email timer runs, and an email waits while sending isn't set up"
+    systemctl is-enabled --quiet bunnyarchives-mail.timer || fail "not started at boot"
+    systemctl is-active --quiet bunnyarchives-mail.timer || fail "the timer isn't running"
+    on_site "
+from mail import queue
+queue.add_kind('server_test', 'A made-up email')
+queue.put('server_test', 'cat@example.org', 'Hello', 'A made-up body.')
+" || fail "couldn't queue an email"
+    systemctl start bunnyarchives-mail.service || fail "the mail unit failed"
+    local out
+    out=$(timeout 600 bunny send-mail 2>&1) || fail "bunny send-mail failed: $out"
+    [[ -z $out ]] || fail "it wasn't quiet: $out"
+    flock --exclusive /run/bunnyarchives-update/data.lock timeout 60 bunny send-mail ||
+        fail "with the data held, send-mail failed or waited"
+    expect_answer 1 "
+from mail import queue
+print('ANSWER', queue.waiting().filter(to='cat@example.org').count())
+"
+    expect_private_data
+    pass "waiting"
+}
+
 # ---------------------------------------------------------------- restoring
 
 # The HTTP status of a page, which is left in $WORK/page.
@@ -1233,7 +1264,7 @@ print('ANSWER', Role.objects.get(name='servertest-restore').tags,
         ((status != 0 && status != 124)) || fail "bunny $command went on"
         grep -qF "sudo bunny restore" <<<"$out" || fail "bunny $command didn't say to restore"
     done
-    for unit in backup removals; do
+    for unit in backup removals mail; do
         systemctl start "bunnyarchives-$unit.service" || fail "the $unit unit failed"
     done
     (($(stored_backups) == had)) || fail "a backup was made of an unfinished restore"
@@ -1325,11 +1356,12 @@ upgrade_from_main() {
     on_site "from first_run.testing import set_up_site; set_up_site()" || fail "no setup"
     add_person ada@example.org
     stop_automatic_updates
-    local data out before stored had_backups=1 had_health=1 had_removals=1 reports
+    local data out before stored had_backups=1 had_health=1 had_removals=1 had_mail=1 reports
     data=$(data_now)
     [[ -e /etc/systemd/system/bunnyarchives-backup.timer ]] || had_backups=
     [[ -e /etc/systemd/system/bunnyarchives-health.timer ]] || had_health=
     [[ -e /etc/systemd/system/bunnyarchives-removals.timer ]] || had_removals=
+    [[ -e /etc/systemd/system/bunnyarchives-mail.timer ]] || had_mail=
     reports=$(health_reports)
     if [[ -n $had_backups ]]; then
         hold_the_backups
@@ -1364,6 +1396,8 @@ upgrade_from_main() {
 
     [[ -n $had_removals ]] || echo "The version before had no removal list: it starts now."
     removals_are_sent
+    [[ -n $had_mail ]] || echo "The version before had no email queue: it starts now."
+    email_waits_until_sending_is_set_up
     # With the region that a server's first start writes, it would send. Asked without writing
     # that to the settings, as the timer would then really try.
     expect_answer False "from operations.health import sends; print('ANSWER', sends())"
@@ -1417,7 +1451,7 @@ it_comes_back_by_itself() {
     local unit
     for unit in bunnyarchives.service bunnyarchives-keys.service bunnyarchives-keys-retry.timer \
         bunnyarchives-tidy.timer bunnyarchives-backup.timer bunnyarchives-health.timer \
-        bunnyarchives-removals.timer caddy.service; do
+        bunnyarchives-removals.timer bunnyarchives-mail.timer caddy.service; do
         systemctl is-enabled --quiet "$unit" || fail "$unit isn't started at boot"
     done
     [[ $(systemctl show caddy --property=MemoryMax --value) =~ ^[0-9]+$ ]] ||
@@ -1466,6 +1500,11 @@ keys_that_cannot_be_had_are_tried_again() {
     systemctl start bunnyarchives-removals.service || fail "with no keys, the removals unit failed"
     systemctl is-failed --quiet bunnyarchives-keys || fail "sending removals started the keys' unit"
     [[ ! -e $KEYS ]] || fail "sending removals fetched the keys"
+
+    # Nor the email queue's, which its timer runs every minute too.
+    systemctl start bunnyarchives-mail.service || fail "with no keys, the mail unit failed"
+    systemctl is-failed --quiet bunnyarchives-keys || fail "sending email started the keys' unit"
+    [[ ! -e $KEYS ]] || fail "sending email fetched the keys"
 
     # The health report goes on without the keys: with the web server stopped there is no
     # certificate to read. It must not fetch them either. Without them it can't count the
@@ -1567,7 +1606,8 @@ installing_again() {
         systemctl cat bunnyarchives.service bunnyarchives-keys.service caddy.service \
             bunnyarchives-tidy.service bunnyarchives-tidy.timer \
             bunnyarchives-health.service bunnyarchives-health.timer \
-            bunnyarchives-removals.service bunnyarchives-removals.timer
+            bunnyarchives-removals.service bunnyarchives-removals.timer \
+            bunnyarchives-mail.service bunnyarchives-mail.timer
         systemctl show bunnyarchives caddy --property=MainPID
         ls "$OPT/releases"
         sha256sum "$KEYS"
@@ -1607,10 +1647,11 @@ $(diff <(echo "$before") <(echo "$after") || true)"
 }
 
 hide_the_database() {
-    # The removals timer too: a send under way as the files are moved closes the database, and
-    # the -wal and -shm files beside it can then go between being listed and being moved.
-    systemctl stop bunnyarchives bunnyarchives-removals.timer
+    # The removals and mail timers too: a run under way as the files are moved closes the
+    # database, and the -wal and -shm files beside it can then go between being listed and moved.
+    systemctl stop bunnyarchives bunnyarchives-removals.timer bunnyarchives-mail.timer
     wait_for 60 "a send under way to end" no_removals_run
+    wait_for 60 "a mail run under way to end" no_mail_run
     mkdir -p "$WORK/hidden"
     mv -- "$DB"* "$WORK/hidden/"
 }
@@ -1619,7 +1660,7 @@ bring_back_the_database() {
     rm -f -- "$DB"*
     mv -- "$WORK/hidden/"* "$DATA/"
     systemctl reset-failed bunnyarchives 2>/dev/null || true
-    systemctl start bunnyarchives bunnyarchives-removals.timer
+    systemctl start bunnyarchives bunnyarchives-removals.timer bunnyarchives-mail.timer
 }
 
 # Nothing apt runs by itself is running, or waiting to.
@@ -2131,6 +2172,7 @@ main() {
     backups_by_hand
     health_after_backups
     removals_are_sent
+    email_waits_until_sending_is_set_up
     installing_again
     stop_automatic_updates # before the next, which counts what the timer alone starts
     health_repeats

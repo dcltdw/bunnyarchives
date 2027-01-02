@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db import DatabaseError, transaction
 from django.utils.functional import SimpleLazyObject
 
@@ -81,6 +82,34 @@ def _check_colours(value):
         raise Refusal("Choose one of the sets of colours on the list.")
 
 
+def _check_email_address(value):
+    """Plain letters only, as SES takes no others, and nothing that would end the address."""
+    if value == "":  # none is set, so nothing is sent
+        return
+    wrong = "That isn't an email address. Write one such as post@example.org."
+    if not isinstance(value, str) or not value.isascii() or len(value) > 200:
+        raise Refusal(wrong)
+    if any(character in value for character in ' <>(),;:"\\'):
+        raise Refusal(wrong)
+    try:
+        validate_email(value)
+    except ValidationError:
+        raise Refusal(wrong) from None
+
+
+def _check_email_name(value):
+    if value == "":  # the site's name is used
+        return
+    if not isinstance(value, str) or value != value.strip():
+        raise Refusal("The name can't start or end with a space.")
+    if len(value) > 60:
+        raise Refusal("The name is too long: 60 characters at most.")
+    try:
+        check_name(value)
+    except ValidationError as error:
+        raise Refusal(error.messages[0]) from None
+
+
 @dataclass(frozen=True)
 class Setting:
     label: str
@@ -92,6 +121,8 @@ SETTINGS: dict[str, Setting] = {
     "site-name": Setting("Site name", "bunnyarchives", _check_site_name),
     "time-zone": Setting("Time zone", "UTC", _check_time_zone),
     "colours": Setting("Colours", "plain", _check_colours),
+    "email-address": Setting("Address emails come from", "", _check_email_address),
+    "email-name": Setting("Name emails come from", "", _check_email_name),
 }
 
 
