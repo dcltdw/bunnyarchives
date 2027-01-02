@@ -86,6 +86,37 @@ write_settings() { # the site's address
     add_setting BUNNY_DATABASE_MUST_EXIST 1
 }
 
+# Prints NOTHING if the main database has no tables at all, and the other keeps no file.
+NO_TABLES='
+from pathlib import Path
+from django.db import connections
+from cipherdb.base import open_file
+
+def found(alias, query, *values):
+    opened = open_file(connections[alias].settings_dict["NAME"], "database")
+    try:
+        return opened.execute(query, values).fetchone()
+    finally:
+        opened.close()
+
+if not found("default", "SELECT 1 FROM sqlite_master"):
+    files = Path(connections["files"].settings_dict["NAME"])
+    table = "SELECT 1 FROM sqlite_master WHERE name = ?"
+    if not (files.exists() and files.stat().st_size
+            and found("files", table, "files_storedfile")
+            and found("files", "SELECT 1 FROM files_storedfile")):
+        print("NOTHING")
+'
+
+# Whether the database is no more than an install cut off at its very start leaves: no tables
+# at all, and nothing beside it to say that it ever had any. One that can't be read is not.
+only_begun() { # the folder of the version
+    local output
+    ! compgen -G "$DATA/before-update/*.sqlite3" >/dev/null || return 1
+    output=$(manage_in "$1" shell -v 0 --no-imports -c "$NO_TABLES" 2>/dev/null) || return 1
+    [[ $output == NOTHING ]]
+}
+
 # The first install of a version. It is put in use only once the database suits it.
 first_install() { # commit
     local release copy pins=$HERE/versions.env
@@ -99,7 +130,7 @@ first_install() { # commit
     prepare_release "$1" "$pins"
     release=$(release_dir "$1")
     cmd_keys "$release"
-    if [[ -s $(database) ]]; then
+    if [[ -s $(database) ]] && ! only_begun "$release"; then
         # A database put here before the install, or left by one that was cut off.
         say "There is a database already. Copying it, and changing it to suit this version."
         refuse_unknown_changes "$release" "$1"

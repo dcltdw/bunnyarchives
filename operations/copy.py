@@ -40,9 +40,11 @@ from files import store
 COPY_SECONDS = 300
 
 # What a database must hold to be the one that was asked for. One that SQLite made new, say for
-# a wrong name, and the other database in this one's place, pass SQLite's own checks.
+# a wrong name, and the other database in this one's place, pass SQLite's own checks. No more
+# than this of the main one: an install that was cut off may have made no more, and running it
+# again copies what there is.
 _TABLES = {
-    "default": ("django_migrations", "core_change"),
+    "default": ("django_migrations",),
     "files": ("django_migrations", "files_storedfile", "files_filebytes"),
 }
 
@@ -175,6 +177,8 @@ def _check_whole(opened, path, damaged, database):
     }
     if not tables.issuperset(_TABLES[database]):
         raise BadCopy(f"{path} is not a bunnyarchives database: it lacks our tables.")
+    if database == "default" and "files_storedfile" in tables:
+        raise BadCopy(f"{path} is the database of uploaded files, not the main one.")
 
 
 def _refuse_a_missing_database(source):

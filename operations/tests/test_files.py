@@ -25,6 +25,7 @@ from core.testing import BunnyTransactionTestCase
 from files import store
 from operations import backup, copy, restore
 from operations.backup import BackupFailed, back_up, last_good, newest_copies
+from operations import copy as operations_copy
 from operations.copy import BadCopy, CopyFailed, check_copy, check_live, copy_database
 from operations.tests import test_restore, test_tidy
 from operations.tests.test_backup import DATABASE, BackupTestCase, at
@@ -75,9 +76,10 @@ class CopyTests(BunnyTransactionTestCase):
         for copied, wanted in (("files", "default"), ("default", "files")):
             with self.subTest(wanted):
                 copy_database(self.target, copied)
-                with self.assertRaisesMessage(BadCopy, "lacks our tables"):
+                why = "lacks our tables" if wanted == "files" else "of uploaded files"
+                with self.assertRaisesMessage(BadCopy, why):
                     check_copy(self.target, wanted)
-                with self.assertRaisesMessage(BadCopy, "lacks our tables"):
+                with self.assertRaisesMessage(BadCopy, why):
                     check_live(self.path(copied), wanted)
 
     def test_neither_database_is_written_over_by_a_copy_of_the_other(self):
@@ -147,6 +149,37 @@ class BothBackedUpTests(BackupTestCase):
             opened.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         finally:
             opened.close()
+
+    def test_neither_passes_for_the_other_in_a_backup(self):
+        real = operations_copy._copy_bytes
+        main, files = (connections[alias].settings_dict["NAME"] for alias in backup.ALIASES.values())
+        for wanted, other in ((main, files), (files, main)):
+            with self.subTest(wanted):
+
+                def the_other(pairs, wanted=wanted, other=other):
+                    if str(pairs[0][0]) == str(wanted):
+                        pairs = [
+                            (str(source).replace(str(wanted), str(other)), target)
+                            for source, target in pairs
+                        ]
+                    real(pairs)
+
+                with mock.patch.object(operations_copy, "_copy_bytes", the_other):
+                    with self.assertRaises(BadCopy):
+                        back_up(at(1))
+                self.assertIsNone(last_good())
+
+    def test_neither_passes_for_the_other_in_a_restore(self):
+        for number, (there, other) in enumerate(((DATABASE, FILES), (FILES, DATABASE))):
+            with self.subTest(there):
+                folder = self.folder / f"swapped-{number}"
+                folder.mkdir()
+                for name in (DATABASE, FILES):
+                    copy_database(folder / name, backup.ALIASES[name])
+                self.assertEqual(backup.check_fetched(folder), (DATABASE, FILES))
+                shutil.copy(folder / other, folder / there)
+                with self.assertRaises(BadCopy):
+                    backup.check_fetched(folder)
 
     def test_a_backup_holds_both(self):
         # The main one is copied first, so that every file it names is in the other: one
