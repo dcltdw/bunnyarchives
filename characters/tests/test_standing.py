@@ -29,7 +29,7 @@ from characters.tests.test_sheet_pages import (
 )
 from characters.tests.test_sheets import Sheet, TwoAtOnceTests, update
 from core.grants import give, take_away
-from core.models import RootLogEntry
+from core.models import AwaitingMerge, RootLogEntry
 from core.save import SYSTEM, Actor, Delete, Restore, save, versions
 from core.testing import BunnyTestCase, BunnyTransactionTestCase
 from mail.models import Email
@@ -733,6 +733,20 @@ class HiddenNpcTests(StandingPageTestCase):
         own = approved(character(self.former.person, "Fern"), self.approver.person)
         self.assertRedirects(self.press(self.former, "activate/", own), address(own))
         self.assertContains(self.former.get(LIST), "You have no characters yet.", count=0)
+
+    def test_an_edit_of_theirs_awaiting_merge_shows_nothing_stored(self):
+        grant = give(self.former.person.pk, tag="Staff", by=SYSTEM)
+        url = address(self.mill, "edit/")
+        before = boxes(self.former.get(url))
+        set_(self.mill, background="Poisons the flour.", name="The Poisoner")
+        self.former.post(url, before | {"background": "Typed while still staff."})
+        item = AwaitingMerge.objects.get()
+        take_away(grant, by=SYSTEM)
+        shown = self.former.get(f"/awaiting-merge/{item.pk}/")
+        self.assertContains(shown, "Typed while still staff.")  # theirs to copy
+        for page in (shown, self.former.get("/awaiting-merge/")):
+            for secret in ("Poisons", "Poisoner", "Miller", "NPC"):
+                self.assertNotContains(page, secret)
 
     def test_once_staff_again_they_see_it(self):
         give(self.former.person.pk, tag="Staff", by=SYSTEM)
