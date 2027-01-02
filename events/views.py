@@ -246,8 +246,9 @@ def _edit_posted(request, event):
             update = changed(state, event, read)
             unread = set(OTHERS) - set(read)  # what can't be read was typed in
             kept = unread | set(update.values if update else ())
-            new_state, _ = reloaded(state, event, PARTS, kept)
             _, moved = reloaded(state, event, OTHERS, ())  # of the times, it says already
+            # Last, as the boxes are filled in from `event` as this call leaves it.
+            new_state, _ = reloaded(state, event, PARTS, kept)
         except Unreadable:
             return afresh(UNREADABLE)
         return partly(new_state, kept, [TIMES_RELOADED, *([MOVED] if moved else ())])

@@ -76,18 +76,20 @@ def reloaded(
     `record` is brought up to date, so fill those boxes from it.
 
     The second answer is whether any of `parts` differs from what `state` showed of it. Raises
-    Unreadable if `state` was altered or is for another record.
+    Unreadable if `state` was altered, is for another record, or lacks a part in `keep`.
     """
     shown = _read(state, record)
     if outside := sorted(set(keep) - set(parts)):
         raise ValueError(f"The form doesn't show {', '.join(outside)}, so can't keep it.")
+    if unshown := sorted(set(keep) - set(shown)):
+        raise Unreadable(f"The form's state has no part called {', '.join(unshown)}.")
     now = _shown_now(record, tuple(parts))
     moved = False
     for name in now.keys() & shown.keys():
         field = record._meta.get_field(name)
         before, after = (from_log(field, each[name][0]) for each in (shown, now))
         moved = moved or not _same(field, before, after)
-    return _signed(record, now | {name: shown[name] for name in keep if name in shown}), moved
+    return _signed(record, now | {name: shown[name] for name in keep}), moved
 
 
 def _shown_now(record, parts) -> dict:

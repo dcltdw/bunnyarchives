@@ -188,10 +188,16 @@ class EditingTests(BunnyTestCase):
 
     def test_a_part_the_form_newly_shows_is_taken_as_it_is_now(self):
         state = loaded(self.stored(), ("title",))
-        new, moved = reloaded(state, self.stored(), ("title", "body"), ("body",))
+        new, moved = reloaded(state, self.stored(), ("title", "body"), ("title",))
         self.assertFalse(moved)  # nothing was shown of it before
         self.assertEqual(self.holds(new)["body"], self.holds(loaded(self.stored(), PARTS))["body"])
         self.assertEqual(changed(new, self.stored(), {"body": "Stew"}).values, {"body": "Stew"})
+
+    def test_a_box_the_state_lacks_cannot_be_kept(self):
+        # Whoever typed in it was never shown what is stored, and would overwrite it unseen.
+        state = loaded(self.stored(), ("title",))
+        with self.assertRaises(Unreadable):
+            reloaded(state, self.stored(), ("title", "body"), ("body",))
 
     def test_only_a_box_the_form_shows_can_be_kept(self):
         state, _ = self.form()
