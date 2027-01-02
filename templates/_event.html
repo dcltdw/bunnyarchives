@@ -1,0 +1,14 @@
+{% if staff %}<p><strong>{% if draft %}Draft: players can't see it yet.{% else %}Published: players can see it.{% endif %}</strong></p>{% endif %}
+<dl>
+  <dt>When</dt>
+  <dd>{% include "_event_times.html" %}</dd>
+  {% if event.place %}
+    <dt>Place</dt>
+    <dd>{{ event.place }}</dd>
+  {% endif %}
+  {% if staff %}
+    <dt>Capacity (only staff see this)</dt>
+    <dd>{% if event.capacity is None %}No limit{% else %}{{ event.capacity }} player{{ event.capacity|pluralize }}{% endif %}</dd>
+  {% endif %}
+</dl>
+{% if event.description %}<p class="message">{{ event.description }}</p>{% endif %}

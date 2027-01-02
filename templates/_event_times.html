@@ -1,0 +1,1 @@
+{% load times %}<time datetime="{{ event.starts_at|date:'c' }}">{{ event.starts_at|with_zone:"l j F Y, H:i" }}</time> to <time datetime="{{ event.ends_at|date:'c' }}">{{ event.ends_at|with_zone:"l j F Y, H:i" }}</time>

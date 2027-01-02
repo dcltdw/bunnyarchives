@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+
+{% block title %}Events – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Events</h1>
+  {% if saved %}<p class="saved" role="status">The change was saved.</p>{% endif %}
+  {% if may_create %}<p><a href="{% url 'new_event' %}">Add an event</a></p>{% endif %}
+  <h2>Coming up</h2>
+  {% for event in coming %}
+    {% include "_event_item.html" %}
+  {% empty %}
+    <p>No events are coming up.</p>
+  {% endfor %}
+  {% if past %}
+    <h2>Past events</h2>
+    {% for event in past %}
+      {% include "_event_item.html" %}
+    {% endfor %}
+  {% endif %}
+{% endblock %}

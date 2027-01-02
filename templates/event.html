@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+
+{% block title %}{{ event.name }} – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>{{ event.name }}</h1>
+  {% if saved %}<p class="saved" role="status">The change was saved.</p>{% endif %}
+  <p><a href="{% url 'event_list' %}">All events</a></p>
+  {% include "_event.html" %}
+  {% if may_edit %}<p><a href="{% url 'edit_event' event.pk %}">Change this event</a></p>{% endif %}
+  {% if may_publish %}
+    <h2>Publish</h2>
+    <p>Players see a published event at once. You are asked again first.</p>
+    <form method="post" action="{% url 'publish_event' event.pk %}">
+      {% csrf_token %}
+      <p><button type="submit">Publish</button></p>
+    </form>
+  {% endif %}
+  {% if may_delete %}
+    <h2>Delete</h2>
+    <p>Only a Draft can be deleted. You are asked again first.</p>
+    <form method="post" action="{% url 'delete_event' event.pk %}">
+      {% csrf_token %}
+      <p><button type="submit">Delete</button></p>
+    </form>
+  {% endif %}
+{% endblock %}

@@ -90,6 +90,7 @@ INSTALLED_APPS = [
     "core",
     "mail",
     "people",
+    "events",
     "first_run",
     "operations",
 ]

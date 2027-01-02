@@ -64,7 +64,10 @@ TAGS: dict[str, Tag] = {
         ("LetterReader", "Reading post-event letters"),
         ("ItemCatalogEditor", "Editing the Items catalog"),
         ("InventoryEditor", "Inventory entries, owners and storage designations"),
-        ("EventCreator", "Creating Events"),
+        (
+            "EventCreator",
+            "Creating, editing and publishing Events; deleting one that is still a Draft",
+        ),
         ("EventCloser", "Closing and reopening an Event"),
         (
             "MedicalReader",

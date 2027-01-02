@@ -64,6 +64,7 @@ MENUS = {
             lambda drawn: not drawn.root_mode and "root" in drawn.tags,
         ),
     ),
+    "Campaign": (("/events/", "Events", lambda drawn: not drawn.setting_up),),
     "People": (
         ("/people/", "People", _holds("Staff")),
         ("/people/new/", "Add an account", _holds("AccountManager")),
@@ -148,7 +149,7 @@ class HeaderTests(BunnyTestCase):
                         self.assertEqual("<nav" in header_of(html), bool(others))
                         self.assert_sign_out_is_last(html)
 
-    def test_a_member_sees_one_menu(self):
+    def test_a_member_sees_their_own_menu_and_the_campaigns(self):
         make_person(ADA, name="Ada")
         self.client.post("/sign-in/", {"email": ADA, "password": RIGHT})
         html = self.client.get("/").content.decode()
@@ -162,15 +163,16 @@ class HeaderTests(BunnyTestCase):
                         ("/awaiting-merge/", "My edits awaiting merge"),
                         ("/change-password/", "Change password"),
                     ],
-                )
+                ),
+                ("Campaign", [("/events/", "Events")]),
             ],
         )
         self.assert_sign_out_is_last(html)
-        self.assertNotIn("<nav", header_of(html))
         # The order a keyboard goes through them.
         header = header_of(html)
         self.assertLess(header.index('class="logo"'), header.index('class="name"'))
         self.assertLess(header.index('class="name"'), header.index('class="account"'))
+        self.assertLess(header.index('class="account"'), header.index("<nav"))
 
     def test_while_a_code_is_due_only_sign_out_is_offered(self):
         ada = make_person(ADA, name="Ada")

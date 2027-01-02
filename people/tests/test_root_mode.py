@@ -22,6 +22,7 @@ from core.merge import save_or_keep
 from core.models import AwaitingMerge, Change, Role, RootLogEntry
 from core.save import SYSTEM, Actor, Create, Delete, Restore, Update, save, versions
 from core.testing import BunnyTestCase
+from events.models import Event
 from mail.models import Email
 from people.models import FailedSignIn, Person
 from people.sign_in import end_sign_ins, set_password
@@ -501,6 +502,7 @@ class LookTests(RootModeTestCase):
             "grant_id": self.grants[0].pk,
             "key": "audit-retention",
             "email_id": Email.objects.get().pk,  # the one about the edit that wasn't saved
+            "event_id": Event.objects.get().pk,
         }
         shown = {}
         for route in self.routes(get_resolver("bunnyarchives.urls").url_patterns):
@@ -520,6 +522,9 @@ class LookTests(RootModeTestCase):
         old = versions(role)
         save(Update(role, {"name": "B"}, old), by=SYSTEM)
         save_or_keep(Update(role, {"name": "C"}, old), by=Actor(self.bea.pk))
+        starts = datetime.datetime(2035, 3, 3, 15, tzinfo=datetime.UTC)
+        ends = starts + datetime.timedelta(hours=8)
+        save(Create(Event(name="Made Up Night", starts_at=starts, ends_at=ends)), by=SYSTEM)
         every = {
             "home",
             "sign_in",
@@ -542,6 +547,11 @@ class LookTests(RootModeTestCase):
             "server_settings",
             "email_list",
             "read_email",
+            # publish_event and delete_event take only a button's press.
+            "event_list",
+            "show_event",
+            "new_event",
+            "edit_event",
             # The setup wizard's: on a site that is set up, each is the "not found" page.
             "setup",
             "setup_site",
