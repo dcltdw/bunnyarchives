@@ -136,6 +136,8 @@ class SendTests(SendingCase):
             # These would be turned into other letters, which is another domain.
             "fa\u00df.example.org",
             "\u03bf\u03b4\u03cc\u03c2.example.org",
+            # Wide punctuation would become plain: here, a second address, and someone else's.
+            "example.org\uff0cbea\uff20example.com",
         ):
             with self.subTest(domain):
                 email = secret_email(f"ada@{domain}")

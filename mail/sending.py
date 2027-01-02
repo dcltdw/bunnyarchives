@@ -18,6 +18,7 @@ put in either, as AWS's can quote what it was given: its kind is enough.
 
 import functools
 import logging
+import re
 import time
 from collections.abc import Callable
 from datetime import timedelta
@@ -46,6 +47,7 @@ _REFUSED = "The sending service refused it as it was written."
 _BAD_DOMAIN = "The address's domain name can't be used to send to."
 # Punycode, as Python makes it, turns these into other letters or drops them: another domain.
 _ALTERED = frozenset("\u00df\u1e9e\u03c2\u200c\u200d")
+_PLAIN_DOMAIN = re.compile(r"[A-Za-z0-9.-]+")
 
 log = logging.getLogger(__name__)
 
@@ -211,9 +213,12 @@ def _as_sent(to: str) -> str:
         return to
     if _ALTERED.isdisjoint(domain):
         try:
-            return f"{local}@{punycode(domain)}"
+            encoded = punycode(domain)
         except UnicodeError:
-            pass  # such as a part that is too long once encoded
+            encoded = ""  # such as a part that is too long once encoded
+        # Wide punctuation comes out plain, and could name a second address.
+        if _PLAIN_DOMAIN.fullmatch(encoded):
+            return f"{local}@{encoded}"
     raise Undeliverable(_BAD_DOMAIN)
 
 
