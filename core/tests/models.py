@@ -3,6 +3,7 @@
 from django.db import models
 
 from core.records import Part, PartKind, Record
+from core.status import status_field
 
 
 class Note(Record):
@@ -99,3 +100,13 @@ class Line(Record):
     kind = "line"
     parts = {"page": Part(PartKind.STATE)}
     parent_field = "page"
+
+
+class Story(Record):
+    """Written content with a Status (§23)."""
+
+    title = models.CharField(max_length=100, blank=True)
+    status = status_field()
+
+    kind = "story"
+    parts = {"title": Part(PartKind.CONTENT), "status": Part(PartKind.STATE)}

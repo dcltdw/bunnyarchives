@@ -8,8 +8,10 @@ from django.test import SimpleTestCase
 
 from core import access
 from core.access import (
+    AllOf,
     AnyOf,
     Because,
+    InStatus,
     NeedsTags,
     Owner,
     RootMode,
@@ -17,6 +19,7 @@ from core.access import (
     Viewer,
     declare,
     may,
+    refused_reading,
 )
 from core.save import Actor
 from core.tags import TAGS
@@ -209,3 +212,63 @@ class DeclareTests(AccessTestCase):
         for what in ("", "  ", None):
             with self.subTest(what=what), self.assertRaises(ValueError):
                 declare("test.words", SignedIn(), what)
+
+
+def with_status(status):
+    return SimpleNamespace(status=status)
+
+
+class StatusRuleTests(AccessTestCase):
+    def test_in_status_looks_at_the_records_status(self):
+        declare("test.read", InStatus("working", "committed"), "read it")
+        for status, allowed in (("working", True), ("committed", True), ("draft", False)):
+            with self.subTest(status):
+                self.assertIs(may(viewer(), "test.read", with_status(status)).allowed, allowed)
+        self.assertFalse(may(viewer(), "test.read").allowed)  # no record to look at
+        self.assertEqual(
+            may(viewer(), "test.read", with_status("working")).explanation,
+            "You may read it, because its status is Working.",
+        )
+        self.assertEqual(
+            may(viewer(), "test.read", with_status("draft")).explanation,
+            "You may not read it. It takes its status being Working or Committed.",
+        )
+
+    def test_in_status_needs_statuses_there_are(self):
+        for rule in (InStatus(), InStatus("published")):
+            with self.subTest(rule.statuses), self.assertRaises(ValueError):
+                declare("test.read", rule, "read it")
+
+    def test_all_of_needs_every_rule(self):
+        declare("test.read", AllOf(NeedsTags("CheckIn"), InStatus("working")), "read it")
+        working, draft = with_status("working"), with_status("draft")
+        decision = may(viewer("CheckIn"), "test.read", working)
+        self.assertEqual((decision.allowed, decision.because), (True, Because.TAGS))
+        self.assertEqual(
+            decision.explanation,
+            "You may read it, because you hold CheckIn and its status is Working.",
+        )
+        self.assertEqual(decision.needed, ("CheckIn",))
+        self.assertFalse(may(viewer("CheckIn"), "test.read", draft).allowed)
+        self.assertFalse(may(viewer(), "test.read", working).allowed)
+        self.assertEqual(
+            may(viewer(), "test.read", draft).explanation,
+            "You may not read it. It takes the tag CheckIn and its status being Working. "
+            "You don't hold CheckIn.",
+        )
+
+    def test_all_of_is_checked_as_it_is_declared(self):
+        with self.assertRaises(ValueError):
+            declare("test.read", AllOf(), "read it")
+        with self.assertRaises(ValueError):
+            declare("test.read", AllOf(NeedsTags("NoSuchTag")), "read it")
+        with self.assertRaises(TypeError):
+            declare("test.read", AllOf("Staff"), "read it")
+
+    def test_one_part_may_have_a_rule_of_its_own(self):
+        declare("note.read", SignedIn(), "read a note")
+        self.assertIsNone(refused_reading(viewer(), "note", "title"))
+        declare("note.read_title", NeedsTags("Staff"), "see a note's title")
+        self.assertEqual(refused_reading(viewer(), "note", "title").action, "note.read_title")
+        self.assertIsNone(refused_reading(viewer("Staff"), "note", "title"))
+        self.assertIsNone(refused_reading(viewer(), "note", "body"))
