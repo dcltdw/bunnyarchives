@@ -515,21 +515,21 @@ class HoweverSavedTests(Sheet, BunnyTestCase):
 
 
 class TwoAtOnceTests(Sheet, BunnyTransactionTestCase):
-    def test_two_picks_at_once_cannot_pass_the_cap(self):
-        """As from two tabs. The second waits for the first, and is then told why."""
-        skill_cap(1)
+    def at_once(self, first, second):
+        """Do `first`, and start `second` just as `first` is about to save, as when two people
+        press at once. Returns the answer to `second`: what it returned, or its refusal.
+        """
         answers = []
 
-        def pick_another():
+        def in_its_turn():
             try:
-                self.pick(self.climbing)
-                answers.append("added")
+                answers.append(second())
             except Refusal as refusal:
                 answers.append(str(refusal))
             finally:
                 connection.close()
 
-        thread = threading.Thread(target=pick_another)
+        thread = threading.Thread(target=in_its_turn)
         real = sheets.save
 
         def then_the_other(*ops, **kwargs):
@@ -539,11 +539,46 @@ class TwoAtOnceTests(Sheet, BunnyTransactionTestCase):
             return real(*ops, **kwargs)
 
         with mock.patch.object(sheets, "save", then_the_other):
-            self.pick(self.swimming)
+            first()
         thread.join(timeout=20)
-        self.assertEqual(answers, [over(1)])
+        return answers[0]
+
+    def test_two_picks_at_once_cannot_pass_the_cap(self):
+        """As from two tabs. The second waits for the first, and is then told why."""
+        skill_cap(1)
+        answer = self.at_once(
+            lambda: self.pick(self.swimming), lambda: self.pick(self.climbing)
+        )
+        self.assertEqual(answer, over(1))
         self.assertEqual(names(self.mine), ["Swimming"])
 
+    def approval_and_drop(self):
+        """A submitted character with one skill, and the two steps: approval of what the
+        approver has read, and its player taking the skill off.
+        """
+        self.pick(self.swimming)
+        submitted(self.mine)
+        seen = sheets.fingerprint(self.mine)
+        held = holding(self.mine, self.swimming)
+        stored = Character.objects.get(pk=self.mine.pk)
+        return (
+            lambda: sheets.approve(stored, seen, by=acting(self.approver)),
+            lambda: sheets.drop(held, by=acting(self.player)),
+        )
+
+    def test_a_skill_dropped_as_the_character_is_approved_stays(self):
+        approve, drop = self.approval_and_drop()
+        self.assertEqual(self.at_once(approve, drop), LOCKED)
+        self.assertEqual(names(self.mine), ["Swimming"])
+        self.assertEqual(Character.objects.get(pk=self.mine.pk).approval, "approved")
+
+    def test_a_character_is_not_approved_as_a_skill_the_approver_read_is_dropped(self):
+        approve, drop = self.approval_and_drop()
+        self.assertEqual(
+            self.at_once(drop, approve), "This character has changed since you were shown it."
+        )
+        self.assertEqual(names(self.mine), [])
+        self.assertEqual(Character.objects.get(pk=self.mine.pk).approval, "awaiting")
 
     def test_one_form_sent_twice_at_once_makes_one_character(self):
         """As from a double click that gets through. The second waits for the first."""
@@ -551,29 +586,12 @@ class TwoAtOnceTests(Sheet, BunnyTransactionTestCase):
         answers = []
 
         def make():
-            return sheets.create_once(
-                Character(pk=new, owner=self.player, name="Ash"), by=acting(self.player)
-            )
+            made = Character(pk=new, owner=self.player, name="Ash")
+            answers.append(sheets.create_once(made, by=acting(self.player)))
 
-        def the_other():
-            try:
-                answers.append(make())
-            finally:
-                connection.close()
-
-        thread = threading.Thread(target=the_other)
-        real = sheets.save
-
-        def then_the_other(*ops, **kwargs):
-            if threading.current_thread() is not thread and not thread.ident:
-                thread.start()
-                thread.join(timeout=1)  # it gets as far as waiting for the write lock
-            return real(*ops, **kwargs)
-
-        with mock.patch.object(sheets, "save", then_the_other):
-            self.assertIsNone(make())
-        thread.join(timeout=20)
-        self.assertEqual([found.pk for found in answers], [new])
+        self.at_once(make, make)
+        # The first made it, and the second was handed what the first made.
+        self.assertEqual([found and found.pk for found in answers], [None, new])
         self.assertEqual(Character.objects.filter(name="Ash").count(), 1)
 
 
