@@ -195,8 +195,6 @@ cryptography==48.0.1 \
     --hash=sha256:fe0180af5bf9236518a087e35bf2d9a347d5f5f51e63c579d683ddff424e3d46
 Django==6.1.4 \
     --hash=sha256:941282c664a01ab88c5d895c53ddcd30bb171df880a8f21cae526823ee6ce57b
-django-zxcvbn-password-validator==1.7.0 \
-    --hash=sha256:b59fcf99a72f369cb7b09ff67e9092a563ca97baebc0263ce82623b5e173d353
 h11==0.16.0 \
     --hash=sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86
 jmespath==1.1.0 \

@@ -9,9 +9,8 @@ from django.views.decorators.debug import sensitive_variables
 
 from people.hashing import tidy_password
 from people.models import Person, check_name, tidy_email
+from people.strength import MAX_NEW_PASSWORD_LENGTH
 
-# For a new one. zxcvbn takes no more, as its time grows fast with the length.
-MAX_NEW_PASSWORD_LENGTH = 72
 TOO_LONG = f"A password can be {MAX_NEW_PASSWORD_LENGTH} characters at the most."
 MUST_DIFFER = "Choose a password that is different from your current one."
 MISMATCH = "The two passwords don't match. Type the same one in both boxes."

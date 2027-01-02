@@ -1,6 +1,7 @@
 """Checking and changing passwords. The pages are tested in test_sign_in.py and test_password.py."""
 
 import datetime
+import re
 import sys
 import threading
 import time
@@ -13,17 +14,18 @@ from django.core.exceptions import ValidationError
 from django.core.management import CommandError, call_command
 from django.core.signals import got_request_exception
 from django.db import OperationalError, connection
-from django.test import Client, RequestFactory, SimpleTestCase
+from django.test import Client, RequestFactory
 from django.utils import timezone
 from django.utils.html import escape
 from django.views.debug import ExceptionReporter
 from zxcvbn import matching
 
+from core import ops
 from core.models import Change
 from core.save import SYSTEM, Actor, Delete, Purge, Refusal, Update, save
 from core.records import UseSave
 from core.testing import BunnyTestCase, BunnyTransactionTestCase
-from people import failures
+from people import failures, strength
 from people.forms import check_new_password
 from people.hashing import Busy
 from people.models import FailedSignIn, Person, tidy_email
@@ -45,7 +47,7 @@ ADA = "ada@example.org"
 # A made-up person, whose name and email have nothing in common.
 NAME, EMAIL = "Quenby Zorblatt", "night.owl@example.org"
 # Each is strong enough for somebody else.
-BUILT_FROM_THEM = ("zorblatt-quenby-2027", "nightowl2027!!", "Qu3nby-Z0rbl4tt-2027")
+BUILT_FROM_THEM = ("zorblatt-quenby-2027", "nightowl8352!!", "Qu3nby-Z0rbl4tt-2027")
 # 72 characters, and hard to guess.
 LONGEST = "ferns quarry lantern mosaic thimble orchard pelican gravel saffron duvet"
 
@@ -461,6 +463,70 @@ class NewPasswordTests(BunnyTestCase):
         # Nor is "org" theirs: nothing of the end of the address is.
         self.assertIn(TOO_EASY, reasons("orgorgorgorg", them()))
 
+    def test_names_typed_the_ordinary_ways_are_still_found(self):
+        elsewhere = "night.owl@example.org"
+        for name, email, password in (
+            ("Zo\u00eb M\u00fcller", elsewhere, "zoe-muller-2027"),
+            ("Zo\u00eb M\u00fcller", elsewhere, "ZoeMuller2027!"),
+            ("Jos\u00e9 N\u00fa\u00f1ez", elsewhere, "josenunez2027!"),
+            ("Zoe Muller", elsewhere, "Zo\u00eb-M\u00fcller-2027"),  # and the other way about
+            # Letters that have no accent to take off: o and l with a stroke, and sharp s.
+            ("S\u00f8ren \u0141ukasz Strau\u00df", elsewhere, "soren-lukasz-strauss"),
+            ('Robyn "Quillon" Vexley', elsewhere, "Quillon-2027!!"),
+            ("Robyn (Quillon) Vexley", elsewhere, "Quillon-2027!!"),
+            ("Anne\u2011Quillfort Vex", elsewhere, "Quillfort-2027!"),
+            ("Anne\u2013Quillfort Vex", elsewhere, "Quillfort-2027!"),
+            # Names too short to take out one at a time.
+            ("Bo Xu", "bo.xu@example.org", "BoXu-2027-BoXu"),
+            ("Bo Xu", elsewhere, "boxuboxu2027!"),
+            ("Bo Xu", elsewhere, "bo.xu bo-xu bo_xu"),
+            ("Somebody Else", "bo.xu@example.org", "boxuboxu2027!"),
+        ):
+            with self.subTest(name=name, password=password):
+                self.assertIn(WITHOUT_YOU, reasons(password, Person(name=name, email=email)))
+
+    def test_a_year_or_the_sites_name_does_not_make_a_weak_one_strong(self):
+        for password in (
+            "Password2027!!",
+            "Summer2027!!",
+            "Qwerty2027!!",
+            "Dragon2027!!",
+            "bunnyarchives1",
+            "BunnyArchives2027",
+        ):
+            with self.subTest(password):
+                # Not the message about their name: nothing of theirs is in these.
+                self.assertEqual(reasons(password), [TOO_EASY])
+                self.assertEqual(reasons(password, them()), [TOO_EASY])
+        self.assertEqual(reasons("thimble orchard pelican 2027", them()), [])
+
+    def test_the_sites_name_is_the_one_that_is_set(self):
+        ops.change("site-name", "Tales of the Vale", by=SYSTEM)
+        for password in ("TalesOfTheVale1", "tales-of-the-vale-2027", "Tales of the Vale!"):
+            with self.subTest(password):
+                self.assertEqual(reasons(password), [TOO_EASY])
+
+    def test_a_short_ending_of_an_address_is_not_theirs_either(self):
+        # As "org" isn't: nor the "com" before "au".
+        person = Person(name="Somebody Else", email="ada@example.com.au")
+        self.assertEqual(reasons("comcomcomcom", person), [TOO_EASY])
+        # But a short name before a single ending is a word like any other.
+        person = Person(name="Somebody Else", email="ada@vex.org")
+        self.assertEqual(reasons("vexvexvexvex", person), [WITHOUT_YOU])
+
+    def test_letters_that_grow_when_made_plain_do_not_break_the_check(self):
+        # 72 characters, more than zxcvbn takes once each sharp s is two and the year is gone.
+        password = ("stra\u00dfe gr\u00fc\u00dfe fu\u00df wei\u00df " * 4)[:68] + "2027"
+        self.assertEqual(len(password), 72)
+        self.assertNotIn(TOO_LONG, reasons(password, them()))
+
+    def test_with_nothing_taken_out_it_is_judged_as_typed(self):
+        # Accents and all: in some scripts the marks are much of what was typed.
+        password = "cr\u00e8me br\u00fbl\u00e9e mosaic thimble"
+        with mock.patch.object(matching, "omnimatch", wraps=matching.omnimatch) as judged:
+            self.assertEqual(reasons(password, them()), [])
+        self.assertEqual(judged.call_args_list[0].args[0], password)
+
     def test_one_too_like_their_name_or_email_is_refused(self):
         # Letters swapped round, which no list of words finds.
         for password, like in (("Qeunby Zorbaltt", "name"), ("nigth.wol@example.org", "email")):
@@ -505,7 +571,7 @@ class NewPasswordTests(BunnyTestCase):
                 self.assertLessEqual(set(said), MESSAGES)
 
 
-class GuessingTests(SimpleTestCase):
+class GuessingTests(BunnyTestCase):
     def test_it_cannot_be_made_to_take_long(self):
         # Every look-alike zxcvbn knows. It would try 736 ways of reading these, and take
         # seconds over each: this counts them, as a time would differ between machines.
@@ -520,29 +586,41 @@ class GuessingTests(SimpleTestCase):
         self.assertLessEqual(readings.call_count, 16 * asked.call_count)
         self.assertLess(asked.call_count, 10)
 
-    def test_two_at_once_each_go_by_their_own_words(self):
+    def test_nothing_between_words_can_be_read_as_a_letter(self):
+        # Else a name of many short words could take for ever to look for.
+        for letter, look_alikes in matching.L33T_TABLE.items():
+            for character in (letter, *look_alikes):
+                with self.subTest(character):
+                    self.assertIsNone(re.fullmatch(strength.BETWEEN_LETTERS, character))
+
+
+class TwoAtOnceTests(BunnyTransactionTestCase):
+    def test_each_goes_by_its_own_words(self):
         # zxcvbn keeps the words it is given where every call in the process sees them.
-        first_in, second_done = threading.Event(), threading.Event()
+        first_in, second_done, seen = threading.Event(), threading.Event(), []
         real = matching.omnimatch
 
-        def wait_for_the_second(*args, **kwargs):
+        def wait_for_the_second(password, words=matching.RANKED_DICTIONARIES):
             if threading.current_thread() is first and not first_in.is_set():
                 first_in.set()
                 second_done.wait(timeout=0.5)  # it comes only if it isn't made to wait
-            return real(*args, **kwargs)
+                seen.append(list(words["user_inputs"]))
+            return real(password, words)
 
-        # Words too short to be taken out, so only what zxcvbn is given shows this is theirs.
-        person, password = Person(name="Qz Vx Jk Wq", email=ADA), "qz vx jk wq 99"
-        answers = []
-        first = threading.Thread(target=lambda: answers.append(reasons(password, person)))
+        def check_the_first():
+            try:
+                reasons("a made up passphrase", them())
+            finally:
+                connection.close()
+
+        first = threading.Thread(target=check_the_first)
         with mock.patch.object(matching, "omnimatch", wait_for_the_second):
             first.start()
             self.assertTrue(first_in.wait(timeout=30))
             reasons("a made up passphrase", Person(name="Somebody Else", email="else@example.org"))
             second_done.set()
             first.join(timeout=30)
-        self.assertEqual(len(answers), 1)
-        self.assertIn(TOO_EASY, answers[0])
+        self.assertEqual(seen, [[NAME.lower(), EMAIL]])
 
 
 class NewPasswordPageTests(BunnyTestCase):
@@ -603,12 +681,12 @@ class NewPasswordPageTests(BunnyTestCase):
     def test_after_a_temporary_one(self):
         self.change_is_refused(temporary=True)
 
-    def test_words_too_short_to_take_out_still_count_when_changing_it(self):
-        # There request.user stands in for the person, and zxcvbn has to be given their words.
-        make_person(EMAIL, name="Qz Vx Jk Wq")
-        client = self.client_class()
-        client.post("/sign-in/", {"email": EMAIL, "password": RIGHT})
-        self.assertContains(self.change(client, RIGHT, "qz vx jk wq 99"), escape(TOO_EASY))
+    def test_zxcvbn_is_given_their_name_and_email_when_changing_it(self):
+        # There request.user stands in for the person.
+        _, client = self.signed_in()
+        with mock.patch.object(matching, "omnimatch", wraps=matching.omnimatch) as judged:
+            self.change(client, RIGHT, "a made up passphrase")
+        self.assertEqual(list(judged.call_args_list[0].args[1]["user_inputs"]), [NAME.lower(), EMAIL])
 
     def test_an_older_longer_password_still_signs_in(self):
         older = "an older, longer password " * 6
