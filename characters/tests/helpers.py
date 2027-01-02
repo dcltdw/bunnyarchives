@@ -52,6 +52,12 @@ def boxes(response):
     return found
 
 
+def confirmed(client, url, sent=None):
+    """Ask for what `url` does, then say yes to the question it puts, as a browser would."""
+    sent = sent or {}
+    return client.post(url, boxes(client.post(url, sent)) | sent)
+
+
 class SkillTestCase(BunnyTestCase):
     def holding(self, *tags, email="ada@example.org"):
         client = Client()

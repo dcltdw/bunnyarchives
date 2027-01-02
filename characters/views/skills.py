@@ -3,8 +3,10 @@
 To anyone who may not see a skill, its page is answered as an address with nothing at it is,
 and no list has it. Who may do what is in characters.access.
 
-Sharing, committing and deleting ask first. The edit form carries, signed, what it was loaded
-with, so that an edit to a box that someone else has changed since is kept as Awaiting Merge.
+Sharing, committing and deleting ask first. The question before committing or deleting carries,
+signed, what it showed, so that a yes is to what was read. The edit form carries, signed, what
+it was loaded with, so that an edit to a box that someone else has changed since is kept as
+Awaiting Merge.
 """
 
 import uuid
@@ -17,9 +19,9 @@ from django.urls import reverse
 
 from characters import catalog
 from characters.models import Skill
-from characters.rules import LONGEST_NAME, NEEDS_NAME, NOT_DIRECTLY, STEPS, spent
+from characters.rules import LONGEST_NAME, NEEDS_NAME, NOT_DIRECTLY, STEPS, TEXT, spent
 from core.access import may
-from core.editing import Unreadable, changed, loaded, reloaded
+from core.editing import Unreadable, asked_about, changed, loaded, reloaded
 from core.forms import text_box, told
 from core.merge import Refused, save_or_keep
 from core.pages import page, require
@@ -37,6 +39,17 @@ MOVED = (
 SHARED_ALREADY = "This skill is shared already."
 COMMITTED_ALREADY = "This is committed already."
 A_TICKED_ONE_DELETED = "A ticked skill has been deleted, so nothing was committed."
+ASK_AGAIN_ONE = (
+    "This skill has changed since you were asked, so {}. Here it is as it is now."
+)
+ASK_AGAIN_SEVERAL = (
+    "Changed since you were asked, so nothing was committed: {}. Each is shown as it is now."
+)
+QUESTION_UNREADABLE = (
+    "This question couldn't be read, so {}. Check what is shown here, then answer again."
+)
+NOT_COMMITTED, NOT_REMOVED = "nothing was committed", "it wasn't deleted"
+KINDS_CHANGED = "What you may add has changed since you opened this form, so nothing was saved."
 
 
 class SkillForm(forms.Form):
@@ -117,12 +130,17 @@ def new_skill(request):
     if request.method != "POST":
         return _form(request, None, {"custom": False}, kinds=kinds)
     custom = "custom" in request.POST or kinds == [True]
-    require(request, "skill.create", Skill(custom=custom))
 
     def again(errors):
         typed = _typed(request) | {"custom": custom}
         return _form(request, None, typed, errors=errors, kinds=kinds)
 
+    # A tag lost since the form was opened would turn "not ticked" into the other kind, which
+    # can't be changed afterwards.
+    if request.POST.get("offered") != _offered(kinds):
+        now = " It can now only be a skill that isn't custom." if kinds == [False] else ""
+        return again([KINDS_CHANGED + now])
+    require(request, "skill.create", Skill(custom=custom))
     form = SkillForm(request.POST)
     if not form.is_valid():
         return again(form.messages())
@@ -137,7 +155,11 @@ def new_skill(request):
 
 @page("skill.add_list")
 def add_list(request):
-    context = {"names": request.POST.get("names", ""), "errors": []}
+    context = {
+        "names": request.POST.get("names", ""),
+        "errors": [],
+        "most": catalog.MOST_AT_ONCE,
+    }
     if request.method == "POST":
         try:
             catalog.add_many(context["names"], request.viewer.actor())
@@ -267,7 +289,7 @@ def commit_skill(request, skill_id):
     if request.method != "POST":
         return redirect("show_skill", skill_id)
     skill = _seen(request, skill_id)
-    return _commit(request, [skill], back=reverse("show_skill", args=[skill.pk]))
+    return _commit(request, [skill], back=_page_of(skill))
 
 
 @page("skill.commit")
@@ -292,24 +314,41 @@ def _commit(request, skills, *, back):
     todo = [skill for skill in skills if skill.status != COMMITTED]
     if not todo:
         return nothing_changed(request, COMMITTED_ALREADY, back)
-    if "confirm" not in request.POST:
-        return _ask(
-            request,
-            todo,
-            title=f"Commit “{todo[0].name}”?" if len(todo) == 1 else "Commit these skills?",
-            warnings=_commit_warnings(todo),
-            button="Commit this skill" if len(todo) == 1 else "Commit these skills",
-            back=back,
-            ids=[skill.pk for skill in todo],
-        )
-    try:
-        catalog.commit(todo, request.viewer.actor())
-    except Refusal as refusal:
-        return nothing_changed(request, str(refusal), back)
-    note_saved(request)
-    if one:  # a working copy has gone into its skill
-        return redirect("show_skill", todo[0].revises_id or todo[0].pk)
-    return redirect("skill_list")
+    notice, moved = "", []
+    if "confirm" in request.POST:
+        try:
+            catalog.commit(todo, request.viewer.actor(), seen=request.POST.get("seen", ""))
+        except catalog.Changed as refusal:
+            moved = refusal.skills
+        except Unreadable:
+            notice = QUESTION_UNREADABLE.format(NOT_COMMITTED)
+        except Refusal as refusal:
+            return nothing_changed(request, str(refusal), back)
+        else:
+            note_saved(request)
+            if one:  # a working copy has gone into its skill
+                return redirect("show_skill", todo[0].revises_id or todo[0].pk)
+            return redirect("skill_list")
+    # Brings them up to date too, so that what is shown and said is what it carries.
+    seen = asked_about((skill, TEXT) for skill in todo)
+    moved = {skill.pk for skill in moved}
+    if moved and len(todo) == 1:
+        notice = ASK_AGAIN_ONE.format(NOT_COMMITTED)
+    elif moved:
+        names = ", ".join(skill.name for skill in todo if skill.pk in moved)
+        notice = ASK_AGAIN_SEVERAL.format(names)
+    return _ask(
+        request,
+        todo,
+        title=f"Commit “{todo[0].name}”?" if len(todo) == 1 else "Commit these skills?",
+        warnings=_commit_warnings(todo),
+        button="Commit this skill" if len(todo) == 1 else "Commit these skills",
+        back=back,
+        ids=[skill.pk for skill in todo],
+        seen=seen,
+        notice=notice,
+        moved=moved,
+    )
 
 
 def _commit_warnings(skills) -> list[str]:
@@ -334,30 +373,50 @@ def delete_skill(request, skill_id):
     if request.method != "POST":
         return redirect("show_skill", skill_id)
     skill = _asked_for(request, "skill.delete", skill_id)
-    back = reverse("show_skill", args=[skill.pk])
     if skill.deleted:
         return _deleted(request)
-    if "confirm" not in request.POST:
-        copy = skill.revises_id is not None
-        warnings = ["Only someone who may see deleted things can put it back."]
-        if copy:
-            warnings.insert(0, "The skill it is a copy of stays as it is.")
-        elif catalog.working_copy(skill):
-            warnings.insert(0, "Its working copy is deleted with it, and comes back with it.")
-        return _ask(
-            request,
-            [skill],
-            title=f"Delete {'the working copy ' if copy else ''}“{skill.name}”?",
-            warnings=warnings,
-            button="Delete this working copy" if copy else "Delete this skill",
-            back=back,
-        )
-    try:
-        save(Delete(skill), by=request.viewer.actor())
-    except Refusal as refusal:
-        return nothing_changed(request, str(refusal), back)
-    note_saved(request)
-    return redirect("skill_list")
+    notice = ""
+    if "confirm" in request.POST:
+        try:
+            catalog.delete(skill, request.viewer.actor(), seen=request.POST.get("seen", ""))
+        except catalog.Changed:
+            notice = ASK_AGAIN_ONE.format(NOT_REMOVED)
+        except Unreadable:
+            notice = QUESTION_UNREADABLE.format(NOT_REMOVED)
+        except Refusal as refusal:
+            return nothing_changed(request, str(refusal), reverse("skill_list"))
+        else:
+            note_saved(request)
+            return redirect("skill_list")
+    seen = asked_about([(skill, catalog.ASKED_TO_DELETE)])  # which brings it up to date
+    copy = skill.revises_id is not None
+    return _ask(
+        request,
+        [skill],
+        title=f"Delete {'the working copy ' if copy else ''}“{skill.name}”?",
+        warnings=_delete_warnings(skill),
+        button="Delete this working copy" if copy else "Delete this skill",
+        back=_page_of(skill),
+        seen=seen,
+        notice=notice,
+    )
+
+
+def _delete_warnings(skill) -> list[str]:
+    """What deleting it will do, who loses it first."""
+    warnings = []
+    if skill.revises_id is not None:
+        warnings.append("The skill it is a copy of stays as it is.")
+    else:
+        if skill.status == COMMITTED:
+            who = "staff can't give it once it is deleted" if skill.custom else (
+                "players will stop seeing it"
+            )
+            warnings.append(f"It is in use: {who}.")
+        if catalog.working_copy(skill):
+            warnings.append("Its working copy is deleted with it, and comes back with it.")
+    warnings.append("Only someone who may see deleted things can put it back.")
+    return warnings
 
 
 @page("skill.see_deleted")
@@ -365,13 +424,15 @@ def put_back_skill(request, skill_id):
     if request.method != "POST":
         return redirect("show_skill", skill_id)
     skill = _asked_for(request, "skill.put_back", skill_id)
-    back = reverse("show_skill", args=[skill.pk])
+    back = _page_of(skill)
     if not skill.deleted:
         return nothing_changed(request, "This skill isn't deleted.", back)
+    if not spent(skill):
+        back += "?deleted=1"
     try:
         save(Restore(skill), by=request.viewer.actor())
     except Refusal as refusal:
-        return nothing_changed(request, str(refusal), f"{back}?deleted=1")
+        return nothing_changed(request, str(refusal), back)
     note_saved(request)
     return redirect("show_skill", skill.pk)
 
@@ -392,6 +453,18 @@ def _asked_for(request, action, skill_id) -> Skill:
     skill = _seen(request, skill_id)
     require(request, action, skill)
     return skill
+
+
+def _page_of(skill) -> str:
+    """Where to go back to: its page, or the list for a committed copy, which has none."""
+    if spent(skill):
+        return reverse("skill_list")
+    return reverse("show_skill", args=[skill.pk])
+
+
+def _offered(kinds) -> str:
+    """What the add form says it offered, to compare with what may be added when it is sent."""
+    return " ".join("custom" if custom else "ordinary" for custom in kinds)
 
 
 def _kinds(viewer) -> list[bool]:
@@ -418,15 +491,25 @@ def _details(request, skill) -> dict:
     }
 
 
-def _ask(request, skills, *, title, warnings, button, back, ids=()):
-    """Ask before a step that can't be undone. The button sends the same again, confirmed."""
+def _ask(
+    request, skills, *, title, warnings, button, back, ids=(), seen="", notice="", moved=()
+):
+    """Ask before a step that can't be undone. The button sends the same again, confirmed.
+
+    `seen` is what the question carries of what it shows; `notice` says why it is asked again,
+    and `moved` are the IDs of those that have changed.
+    """
     context = {
         "title": title,
         "warnings": warnings,
-        "skills": [_details(request, skill) for skill in skills],
+        "skills": [
+            _details(request, skill) | {"moved": skill.pk in moved} for skill in skills
+        ],
         "button": button,
         "back": back,
         "ids": ids,
+        "seen": seen,
+        "notice": notice,
     }
     return render(request, "skill_confirm.html", context)
 
@@ -466,6 +549,7 @@ def _form(request, skill, boxes, *, state="", errors=(), kinds=()):
         "boxes": boxes,
         "state": state,
         "errors": errors,
+        "offered": _offered(kinds),
         "ask_kind": len(kinds) > 1,
         "only_custom": list(kinds) == [True],
     }

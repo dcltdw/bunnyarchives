@@ -19,6 +19,8 @@ LONGEST_NAME = Skill._meta.get_field("name").max_length
 NEEDS_NAME = "The skill needs a name."
 NOT_DIRECTLY = "A committed skill isn't changed directly. Revise it instead."
 ONE_COPY = "There is a working copy of this skill already."
+STATUS_KEPT = "A deleted skill's status isn't changed. Put it back first."
+NOT_WRITTEN = "A working copy is committed only by writing its text onto its skill."
 # None of these names the other skill: whoever is saving may not be one who may see it.
 NAME_TAKEN = "Another skill has this name, or one that differs only in capitals or spacing."
 NAME_TAKEN_SINCE = (
@@ -93,6 +95,24 @@ def _committed_by(ops, skill, stood) -> bool:
     return False
 
 
+def _check_text(ops, skill, was, stood):
+    """A committed skill's text is written only by committing its working copy, and a copy is
+    Committed only by that. Of a deleted skill too, which comes back as it was left.
+    """
+    if was is None:
+        return
+    if skill.revises_id is not None:
+        # A live copy that isn't Working is refused by _check_copy.
+        if skill.deleted and skill.status == COMMITTED and was.status != COMMITTED:
+            original = Skill.all_objects.get(pk=skill.revises_id)
+            if any(getattr(skill, part) != getattr(original, part) for part in TEXT):
+                raise Refusal(NOT_WRITTEN)
+    elif was.status == COMMITTED:
+        changed = any(getattr(skill, part) != getattr(was, part) for part in TEXT)
+        if changed and not _committed_by(ops, skill, stood):
+            raise Refusal(NOT_DIRECTLY)
+
+
 def _check_names(skills, restored):
     """No two live skills have one name, except a skill and its own working copy.
 
@@ -120,12 +140,14 @@ def _stored(ops):
 @after_save("skill", before=_stored)
 def _check_skills(ops, by, stood):
     """Every skill saved, however it was saved, is one there may be."""
-    ids = {op.record.pk for op in ops if op.record.kind == "skill"}
+    # In the order they were saved, so that the first thing wrong is the one said.
+    ids = dict.fromkeys(op.record.pk for op in ops if op.record.kind == "skill")
     restored = {
         op.record.pk for op in ops if op.record.kind == "skill" and isinstance(op, Restore)
     }
+    found = Skill.all_objects.in_bulk(ids)
     live = []
-    for skill in Skill.all_objects.filter(pk__in=ids):
+    for skill in (found[pk] for pk in ids if pk in found):
         was = stood.get(skill.pk)
         if was is not None:
             _check_unchanged(skill, was)
@@ -133,16 +155,15 @@ def _check_skills(ops, by, stood):
                 raise Refusal(
                     "This working copy has been committed, so there is nothing to put back."
                 )
+            if was.deleted and skill.status != was.status:
+                raise Refusal(STATUS_KEPT)
         _check_status(skill, was)
+        _check_text(ops, skill, was, stood)
         if skill.deleted:
             continue
         _check_values(skill)
         if skill.revises_id is not None:
             _check_copy(skill, was)
-        elif was is not None and was.status == COMMITTED:
-            changed = any(getattr(skill, part) != getattr(was, part) for part in TEXT)
-            if changed and not _committed_by(ops, skill, stood):
-                raise Refusal(NOT_DIRECTLY)
         live.append(skill)
     # A working copy comes back with its skill, without an operation of its own.
     live += Skill.objects.filter(revises__in=restored).exclude(pk__in=ids)

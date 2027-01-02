@@ -320,17 +320,19 @@ whether it needs preparation before an event.
   see no custom skill. Whether a skill is custom can't be changed later.
 - A new skill is a **Draft**, which only its owner sees. **Share** makes it **Working**: staff
   see it, and it can be changed. With `Committer` you **commit** it, which brings it into use.
-  Sharing and committing ask you to confirm first, and neither can be taken back.
-- **Add a list of skills** takes one name on each line and adds them all as Working, or, if a line
-  is wrong, none, and says which. It adds no custom skills.
+  Sharing and committing ask you to confirm first, and neither can be taken back. If a skill is
+  changed after you were asked, nothing is committed: you are shown it again and asked again.
+- **Add a list of skills** takes one name on each line, 200 at most, and adds them all as
+  Working, or, if a line is wrong, none, and says which. It adds no custom skills.
 - To commit several at once, tick them under **Not committed yet**.
 - A committed skill isn't changed directly. **Revise** makes a working copy: everyone goes on
   using the committed version until the copy is committed, which replaces it. It stays the same
   skill.
 - No two skills have the same name, capitals and spacing aside, custom ones included.
-- **Delete** takes a skill off the list, and its working copy with it, and asks first. With `DeletedContentReader`
-  as well as the tag that changes it, you tick **Also include deleted skills** on the list and
-  **put back** one that was deleted. If another skill has its name by then, rename that one first.
+- **Delete** takes a skill off the list, and its working copy with it, and asks first. It asks
+  again if the skill has been changed or committed since. With `DeletedContentReader` as well as
+  the tag that changes it, you tick **Also include deleted skills** on the list and **put back**
+  one that was deleted. If another skill has its name by then, rename that one first.
 
 Picking skills on a character sheet, categories and prerequisites are later pieces.
 

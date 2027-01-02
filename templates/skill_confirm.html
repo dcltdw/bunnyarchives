@@ -4,14 +4,21 @@
 
 {% block content %}
   <h1>{{ title }}</h1>
+  {% if notice %}
+    <ul class="errorlist" role="alert"><li>{{ notice }}</li></ul>
+  {% endif %}
   {% for warning in warnings %}<p>{% if forloop.first %}<strong>{{ warning }}</strong>{% else %}{{ warning }}{% endif %}</p>{% endfor %}
   {% for each in skills %}
-    {% if skills|length > 1 %}<h2>{{ each.skill.name }}</h2>{% endif %}
+    {% if skills|length > 1 %}
+      <h2>{{ each.skill.name }}</h2>
+      {% if each.moved %}<p><strong>This one has changed.</strong></p>{% endif %}
+    {% endif %}
     {% include "_skill.html" with skill=each.skill original=each.original staff=each.staff mine=each.mine %}
   {% endfor %}
   <form method="post" action="{{ request.path }}" data-read-first>
     {% csrf_token %}
     <input type="hidden" name="confirm" value="1">
+    {% if seen %}<input type="hidden" name="seen" value="{{ seen }}">{% endif %}
     {% for id in ids %}<input type="hidden" name="skill" value="{{ id }}">{% endfor %}
     <p><button type="submit">{{ button }}</button> <a href="{{ back }}">Cancel</a></p>
   </form>

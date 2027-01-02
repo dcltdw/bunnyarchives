@@ -14,7 +14,7 @@
   <form method="post" action="{% url 'add_skill_list' %}">
     {% csrf_token %}
     <div class="field">
-      <label for="names">One name on each line</label>
+      <label for="names">One name on each line, {{ most }} at most</label>
       <textarea id="names" name="names" rows="12">
 {{ names }}</textarea>
     </div>

@@ -14,7 +14,7 @@
   {% if only_custom %}<p>It will be a custom skill, which players can't pick: staff give it.</p>{% endif %}
   <form method="post" action="{% if skill %}{% url 'edit_skill' skill.pk %}{% else %}{% url 'new_skill' %}{% endif %}">
     {% csrf_token %}
-    {% if skill %}<input type="hidden" name="state" value="{{ state }}">{% endif %}
+    {% if skill %}<input type="hidden" name="state" value="{{ state }}">{% else %}<input type="hidden" name="offered" value="{{ offered }}">{% endif %}
     <div class="field">
       <label for="name">Name</label>
       <input type="text" id="name" name="name" value="{{ boxes.name }}" autocomplete="off">

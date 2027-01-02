@@ -5,6 +5,7 @@ import uuid
 
 from characters import catalog
 from characters.models import Skill
+from characters.rules import TEXT
 from characters.tests.helpers import (
     COMMITTER,
     CREATOR,
@@ -13,14 +14,18 @@ from characters.tests.helpers import (
     address,
     boxes,
     committed,
+    confirmed,
     skill,
     stored,
 )
+from core.editing import Unreadable, asked_about
 from core.save import SYSTEM, Actor, Create, Delete, Refusal, Restore, Update, save, versions
 from core.status import COMMITTED, DRAFT, ISSUED, WORKING
 
 TAKEN = "Another skill has this name, or one that differs only in capitals or spacing."
 NOT_DIRECTLY = "A committed skill isn't changed directly. Revise it instead."
+STATUS_KEPT = "A deleted skill's status isn't changed. Put it back first."
+NOT_WRITTEN = "A working copy is committed only by writing its text onto its skill."
 by = Actor(uuid.uuid4())
 
 
@@ -51,7 +56,7 @@ class CatalogTests(SkillTestCase):
             return [send(client).status_code for client in everyone]
 
         # Create
-        new = {"name": "Juggling"}
+        new = {"name": "Juggling", "offered": "ordinary"}
         self.assertEqual(codes(lambda c: c.get("/skills/new/")), [403, 403, 200, 200, 403])
         self.assertEqual(editor.post("/skills/new/", new | {"custom": "1"}).status_code, 403)
         self.assertEqual(codes(lambda c: c.post("/skills/new/", new))[:2], [403, 403])
@@ -60,7 +65,7 @@ class CatalogTests(SkillTestCase):
         self.assertEqual(
             (made.custom, made.status, made.owner_id), (False, DRAFT, editor.person.pk)
         )
-        creator.post("/skills/new/", {"name": "Glassblowing"})
+        creator.post("/skills/new/", {"name": "Glassblowing", "offered": "custom"})
         made = Skill.objects.get(name="Glassblowing")
         self.assertEqual((made.custom, made.owner_id), (True, creator.person.pk))
         # Edit
@@ -85,11 +90,11 @@ class CatalogTests(SkillTestCase):
             self.assertEqual(posted.status_code, 403)
         self.assertEqual((stored(ordinary).status, stored(custom).status), (WORKING, WORKING))
         for record in (ordinary, custom):
-            committer.post(address(record, "commit/"), {"confirm": "1"})
+            confirmed(committer, address(record, "commit/"))
             self.assertEqual(stored(record).status, COMMITTED)
         # Delete
-        creator.post(address(custom, "delete/"), {"confirm": "1"})
-        editor.post(address(ordinary, "delete/"), {"confirm": "1"})
+        confirmed(creator, address(custom, "delete/"))
+        confirmed(editor, address(ordinary, "delete/"))
         self.assertTrue(stored(custom).deleted and stored(ordinary).deleted)
         # Reading
         draft = skill("Half Written", status=DRAFT, owner_id=editor.person.pk)
@@ -241,6 +246,93 @@ class CatalogTests(SkillTestCase):
         self.assert_refused("A shared skill can't be made a Draft again.",
                             change(shared, status=DRAFT))
 
+    def test_deleting_in_the_same_save_does_not_let_a_committed_skill_be_changed(self):
+        for number, values in enumerate(
+            ({"name": "D9"}, {"description": "Lie."}, {"needs_prep": True})
+        ):
+            with self.subTest(values):
+                made = committed(f"Deception {number}")
+                self.assert_refused(NOT_DIRECTLY, change(made, **values), Delete(made))
+                now = stored(made)
+                self.assertEqual(
+                    (now.name, now.description, now.needs_prep, now.deleted),
+                    (made.name, "", False, False),
+                )
+
+    def test_a_deleted_committed_skill_is_not_changed_either(self):
+        made = committed("Deception")
+        save(Delete(made), by=SYSTEM)
+        self.assert_refused(NOT_DIRECTLY, Restore(made), change(made, name="D9"), Delete(made))
+        self.assertEqual(stored(made).name, "Deception")
+
+    def test_a_deleted_skills_status_stays_as_it_was(self):
+        """Or it would be in use, unasked, once put back."""
+        for status, to in ((WORKING, COMMITTED), (DRAFT, WORKING)):
+            with self.subTest(status):
+                made = skill(f"Juggling {status}", status=status)
+                save(Delete(made), by=SYSTEM)
+                self.assert_refused(STATUS_KEPT, change(made, status=to))
+                self.assert_refused(
+                    STATUS_KEPT, Restore(made), change(made, status=to), Delete(made)
+                )
+                self.assertEqual(stored(made).status, status)
+        self.assertEqual(list(catalog.pickable()), [])
+
+    def test_a_copy_is_committed_only_by_writing_its_text(self):
+        original = committed("Deception")
+        copy = catalog.revise(original, by)
+        save(change(copy, description="Lie better."), by=by)
+        # In the same save as it goes,
+        self.assert_refused(NOT_WRITTEN, change(copy, status=COMMITTED), Delete(copy))
+        # or after it was discarded.
+        save(Delete(copy), by=by)
+        self.assert_refused(STATUS_KEPT, change(copy, status=COMMITTED))
+        self.assertEqual((stored(copy).status, stored(original).description), (WORKING, ""))
+
+    def test_committing_takes_what_was_read(self):
+        one, two = skill("Juggling"), skill("Archery")
+
+        def read():
+            return asked_about((stored(each), TEXT) for each in (one, two))
+
+        seen = read()
+        save(change(two, description="Bows."), by=SYSTEM)
+        with self.assertRaises(catalog.Changed) as refused:
+            catalog.commit([one, two], by, seen=seen)
+        self.assertEqual(refused.exception.skills, [two])
+        with self.assertRaises(Unreadable):
+            catalog.commit([one, two], by, seen="")
+        self.assertEqual((stored(one).status, stored(two).status), (WORKING, WORKING))
+        catalog.commit([one, two], by, seen=read())
+        self.assertEqual((stored(one).status, stored(two).status), (COMMITTED, COMMITTED))
+
+    def test_a_copy_edited_after_it_was_read_is_not_committed(self):
+        original = committed("Deception")
+        copy = catalog.revise(original, by)
+        seen = asked_about([(stored(copy), TEXT)])
+        save(change(copy, needs_prep=True), by=by)
+        with self.assertRaises(catalog.Changed):
+            catalog.commit([copy], by, seen=seen)
+        self.assertEqual((stored(original).needs_prep, stored(copy).deleted), (False, False))
+
+    def test_deleting_takes_what_was_read_too(self):
+        made = skill("Juggling")
+
+        def read():
+            return asked_about([(stored(made), catalog.ASKED_TO_DELETE)])
+
+        seen = read()
+        save(change(made, status=COMMITTED), by=SYSTEM)
+        with self.assertRaises(catalog.Changed):
+            catalog.delete(made, by, seen=seen)
+        self.assertFalse(stored(made).deleted)
+        seen = read()
+        catalog.delete(made, by, seen=seen)
+        self.assertTrue(stored(made).deleted)
+        with self.assertRaises(Refusal) as refused:  # pressed again, by someone else
+            catalog.delete(made, by, seen=seen)
+        self.assertEqual(str(refused.exception), "This skill has been deleted.")
+
     def test_custom_never_changes(self):
         for made, to in ((skill("Juggling"), True), (skill("Firewalking", custom=True), False)):
             with self.subTest(to=to):
@@ -314,6 +406,19 @@ class CatalogTests(SkillTestCase):
         self.assertEqual(Skill.objects.count(), 6)
         self.assertTrue(saved.changes)
 
+    def test_a_list_is_200_names_at_most(self):
+        """Saving more would hold up everyone else who is saving."""
+        names = [f"Skill {number}" for number in range(201)]
+        with self.assertRaises(Refusal) as refused:
+            catalog.add_many("\n".join(names), by)
+        self.assertEqual(
+            str(refused.exception),
+            "Nothing was added. Add at most 200 names at once: this list has 201.",
+        )
+        self.assertFalse(Skill.objects.exists())
+        catalog.add_many("\n\n".join(names[:200]), by)  # blank lines don't count
+        self.assertEqual(Skill.objects.count(), 200)
+
     def test_several_are_committed_at_once(self):
         one, two = skill("Juggling"), skill("Firewalking", custom=True)
         original = committed("Deception")
@@ -382,7 +487,7 @@ class CatalogTests(SkillTestCase):
         director = self.holding(*EDITOR, "DeletedContentReader")
         editor = self.holding(*EDITOR, email="bea@example.org")
         made = committed("Deception")
-        editor.post(address(made, "delete/"), {"confirm": "1"})
+        confirmed(editor, address(made, "delete/"))
         self.assertTrue(stored(made).deleted)
         self.assertEqual(list(catalog.pickable()), [])
         for client in (director, editor):

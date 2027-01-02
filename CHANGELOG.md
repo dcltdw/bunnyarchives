@@ -15,12 +15,14 @@ starts a fresh one.
 
 - Skills. **Skills** in the **Campaign** menu is the campaign's skill list. Anyone signed in sees
   the skills a player may pick, with what each is and whether it needs preparation. With
-  `CatalogEditor` you add them, one at a time or a list of names at once; custom skills, which
-  players can't pick or see, take `CustomSkillCreator` instead. A new skill is a Draft only you
-  see until you share it, and `Committer` brings it into use, several at once if you like. A
-  committed skill is revised in a working copy, and stays as it was until the copy is committed.
-  Deleted skills can be put back with `DeletedContentReader`. Run `sudo bunny update` as usual;
-  on your own computer, run `python manage.py migrate`.
+  `CatalogEditor` you add them, one at a time or a list of up to 200 names at once; custom
+  skills, which players can't pick or see, take `CustomSkillCreator` instead. A new skill is a
+  Draft only you see until you share it, and `Committer` brings it into use, several at once if
+  you like. A committed skill is revised in a working copy, and stays as it was until the copy is
+  committed. If a skill changes while you are being asked about committing or deleting it, you
+  are shown it again and asked again. Deleted skills can be put back with
+  `DeletedContentReader`. Run `sudo bunny update` as usual; on your own computer, run
+  `python manage.py migrate`.
 - Events. **Events** in a new **Campaign** menu lists those coming up and those past, for anyone
   signed in. With `EventCreator` you add one (name, start, end, place, a short description and a
   capacity), change it, publish it and, while it is still a Draft, delete it. Players see an event

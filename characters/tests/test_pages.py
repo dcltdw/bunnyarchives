@@ -1,5 +1,6 @@
 """The skill pages: what a player can learn, what is asked first, and saving over each other."""
 
+import html
 import re
 import uuid
 
@@ -15,11 +16,12 @@ from characters.tests.helpers import (
     address,
     boxes,
     committed,
+    confirmed,
     skill,
     stored,
 )
 from core.editing import loaded
-from core.grants import take_away
+from core.grants import give, take_away
 from core.models import AwaitingMerge, Grant
 from core.save import SYSTEM, Actor, Delete, Update, save, versions
 from core.status import COMMITTED, DRAFT, WORKING
@@ -153,13 +155,71 @@ class HiddenTests(SkillTestCase):
         self.assertNotContains(shown, "The secret method.")
 
 
+class OtherKindTests(SkillTestCase):
+    """Staff with the tag for one kind of skill change nothing of the other kind."""
+
+    def test_a_custom_skill_creator_changes_no_ordinary_skill(self):
+        self.refused_every_change(custom=False, theirs=CREATOR, right=EDITOR)
+        # Nor can they add one: whatever they send, theirs is custom.
+        wrong = self.holding(*CREATOR, email="dee@example.org")
+        wrong.post("/skills/new/", {"name": "New One", "offered": "custom"})
+        self.assertTrue(Skill.objects.get(name="New One").custom)
+
+    def test_a_catalog_editor_changes_no_custom_skill(self):
+        self.refused_every_change(custom=True, theirs=EDITOR, right=CREATOR)
+        wrong = self.holding(*EDITOR, email="dee@example.org")
+        sent = {"name": "New One", "offered": "ordinary", "custom": "1"}
+        self.assertEqual(wrong.post("/skills/new/", sent).status_code, 403)
+        self.assertFalse(Skill.objects.filter(name="New One").exists())
+
+    def refused_every_change(self, *, custom, theirs, right):
+        wrong = self.holding(*theirs, "DeletedContentReader")
+        tagged = self.holding(*right, "DeletedContentReader", email="bea@example.org")
+        draft = skill("Half Written", status=DRAFT, owner_id=wrong.person.pk, custom=custom)
+        working = skill("Rope Making", custom=custom)
+        in_use = committed("Deception", custom=custom)
+        gone = skill("Juggling", custom=custom)
+        save(Delete(gone), by=SYSTEM)
+
+        def everything():
+            return [
+                (each.name, each.status, each.custom, each.deleted, versions(each))
+                for each in Skill.all_objects.order_by("pk")
+            ]
+
+        before = everything()
+        genuine = {"name": "Other", "state": loaded(stored(working), ("name",))}
+        changes = (
+            ("share/", draft),
+            ("edit/", working),
+            ("revise/", in_use),
+            ("delete/", working),
+            ("delete/", in_use),
+            ("put-back/", gone),
+        )
+        for what, record in changes:
+            for sent in ({}, {"confirm": "1"}, genuine):
+                with self.subTest(what, record=record.name, sent=list(sent)):
+                    self.assertEqual(wrong.post(address(record, what), sent).status_code, 403)
+        self.assertEqual(wrong.get(address(working, "edit/")).status_code, 403)
+        self.assertEqual(everything(), before)
+        for what, record in changes:
+            with self.subTest("offered", what=what, record=record.name):
+                query = "?deleted=1" if what == "put-back/" else ""
+                shown = wrong.get(address(record) + query)
+                self.assertEqual(shown.status_code, 200)
+                self.assertNotContains(shown, address(record, what))
+                if what != "share/":  # the Draft is its owner's alone, and they aren't
+                    self.assertContains(tagged.get(address(record) + query), address(record, what))
+
+
 class AddingTests(SkillTestCase):
     def test_adding_a_skill(self):
         editor = self.holding(*EDITOR)
         form = editor.get("/skills/new/")
         self.assertNotContains(form, 'name="custom"')  # only those who may do both are asked
         typed = {"name": "Juggling", "description": "Three\r\nballs.", "needs_prep": "1"}
-        response = editor.post("/skills/new/", typed)
+        response = editor.post("/skills/new/", boxes(form) | typed)
         made = Skill.objects.get()
         self.assertRedirects(response, address(made), fetch_redirect_response=False)
         self.assertEqual(
@@ -173,8 +233,9 @@ class AddingTests(SkillTestCase):
     def test_someone_who_may_add_both_kinds_is_asked_which(self):
         client = self.holding("Staff", "CatalogEditor", "CustomSkillCreator")
         self.assertContains(client.get("/skills/new/"), 'name="custom"')
-        client.post("/skills/new/", {"name": "Juggling"})
-        client.post("/skills/new/", {"name": "Firewalking", "custom": "1"})
+        form = boxes(client.get("/skills/new/"))
+        client.post("/skills/new/", form | {"name": "Juggling"})
+        client.post("/skills/new/", form | {"name": "Firewalking", "custom": "1"})
         self.assertEqual(
             dict(Skill.objects.values_list("name", "custom")),
             {"Juggling": False, "Firewalking": True},
@@ -183,6 +244,7 @@ class AddingTests(SkillTestCase):
     def test_what_is_wrong_is_said_and_what_was_typed_is_kept(self):
         editor = self.holding(*EDITOR)
         skill("Waterwalking", status=DRAFT)
+        form = boxes(editor.get("/skills/new/"))
         for typed, message in (
             ({"name": ""}, "The skill needs a name."),
             ({"name": "n" * 101}, "Name: 100 characters at most."),
@@ -193,18 +255,46 @@ class AddingTests(SkillTestCase):
             ),
         ):
             with self.subTest(list(typed)):
-                sent = {"name": "Juggling", "description": "Balls.", "needs_prep": "1"} | typed
+                sent = form | {"name": "Juggling", "description": "Balls.", "needs_prep": "1"}
+                sent |= typed
                 response = editor.post("/skills/new/", sent)
                 self.assertContains(response, message)
-                self.assertEqual(
-                    boxes(response),
-                    {"name": sent["name"], "description": sent["description"], "needs_prep": "1"},
-                )
+                self.assertEqual(boxes(response), sent)
         self.assertEqual(Skill.objects.count(), 1)
+
+    def test_losing_a_tag_while_the_form_is_open_asks_again(self):
+        """Not saved as the other kind, which couldn't be changed afterwards."""
+        both = ("Staff", "CatalogEditor", "CustomSkillCreator")
+        for lost, custom, note in (
+            ("CatalogEditor", True, "It will be a custom skill"),
+            ("CustomSkillCreator", False, "It can now only be a skill that isn't custom."),
+        ):
+            with self.subTest(lost=lost):
+                client = self.holding(*both, email=f"{lost.lower()}@example.org")
+                form = boxes(client.get("/skills/new/")) | {"name": f"Lost {lost}"}
+                for grant in Grant.objects.filter(person_id=client.person.pk, tag=lost):
+                    take_away(grant, by=SYSTEM)
+                response = client.post("/skills/new/", form)
+                self.assertContains(response, "What you may add has changed since you opened")
+                self.assertIn(note, html.unescape(words(response)))
+                self.assertFalse(Skill.objects.filter(name=f"Lost {lost}").exists())
+                response = client.post("/skills/new/", boxes(response))
+                self.assertEqual(response.status_code, 302)
+                self.assertIs(Skill.objects.get(name=f"Lost {lost}").custom, custom)
+
+    def test_gaining_a_tag_while_the_form_is_open_asks_again(self):
+        client = self.holding(*EDITOR)
+        form = boxes(client.get("/skills/new/")) | {"name": "Juggling"}
+        give(client.person.pk, by=SYSTEM, tag="CustomSkillCreator")
+        response = client.post("/skills/new/", form)
+        self.assertContains(response, "What you may add has changed since you opened")
+        self.assertContains(response, 'name="custom"')
+        self.assertFalse(Skill.objects.exists())
 
     def test_adding_a_list_on_its_page(self):
         editor = self.holding(*EDITOR)
         self.assertContains(editor.get("/skills/"), "/skills/add-list/")
+        self.assertContains(editor.get("/skills/add-list/"), "200 at most")
         response = editor.post("/skills/add-list/", {"names": "Juggling\r\njuggling"})
         self.assertContains(response, "Lines 1 and 2 have the same name.")
         self.assertEqual(boxes(response)["names"].split(), ["Juggling", "juggling"])
@@ -249,7 +339,7 @@ class StepTests(SkillTestCase):
         asked = self.client.post(address(made, "commit/"))
         self.assertContains(asked, "Players see it at once")
         self.assertEqual(stored(made).status, WORKING)
-        response = self.client.post(address(made, "commit/"), {"confirm": "1"})
+        response = self.client.post(address(made, "commit/"), boxes(asked))
         self.assertRedirects(response, address(made), fetch_redirect_response=False)
         self.assertEqual(stored(made).status, COMMITTED)
         again = self.client.post(address(made, "commit/"), {"confirm": "1"})
@@ -267,12 +357,12 @@ class StepTests(SkillTestCase):
         self.assertContains(asked, "Archery")
         self.assertEqual(asked.content.decode().count('<input type="hidden" name="skill"'), 2)
         self.assertEqual(stored(one).status, WORKING)
-        refused = self.client.post(
-            "/skills/commit/", {"skill": [str(one.pk), str(draft.pk)], "confirm": "1"}
+        refused = confirmed(
+            self.client, "/skills/commit/", {"skill": [str(one.pk), str(draft.pk)]}
         )
         self.assertContains(refused, "A Draft is shared before it is committed.")
         self.assertEqual(stored(one).status, WORKING)
-        response = self.client.post("/skills/commit/", chosen | {"confirm": "1"})
+        response = self.client.post("/skills/commit/", boxes(asked) | chosen)
         self.assertRedirects(response, "/skills/", fetch_redirect_response=False)
         self.assertEqual((stored(one).status, stored(two).status), (COMMITTED, COMMITTED))
         self.assertContains(self.client.post("/skills/commit/", {}), "No skill was ticked.")
@@ -298,7 +388,7 @@ class StepTests(SkillTestCase):
         self.client.post(address(copy, "edit/"), form | {"name": "Subterfuge"})
         asked = self.client.post(address(copy, "commit/"))
         self.assertContains(asked, "replaces")
-        response = self.client.post(address(copy, "commit/"), {"confirm": "1"})
+        response = self.client.post(address(copy, "commit/"), boxes(asked))
         self.assertRedirects(response, address(made), fetch_redirect_response=False)
         self.assertEqual(stored(made).name, "Subterfuge")
         self.assertEqual(self.client.get(address(copy)).status_code, 404)
@@ -316,7 +406,7 @@ class StepTests(SkillTestCase):
         self.assertFalse(stored(made).deleted)
         live = self.client.post(address(made, "put-back/"))
         self.assertContains(live, "This skill isn&#x27;t deleted.")
-        response = self.client.post(address(made, "delete/"), {"confirm": "1"})
+        response = self.client.post(address(made, "delete/"), boxes(asked))
         self.assertRedirects(response, "/skills/", fetch_redirect_response=False)
         self.assertContains(self.client.get("/skills/"), "The change was saved.")
         again = self.client.post(address(made, "delete/"), {"confirm": "1"})
@@ -340,6 +430,16 @@ class StepTests(SkillTestCase):
         self.assertRedirects(self.client.get("/skills/commit/"), "/skills/")
         self.assertEqual((stored(made).status, stored(made).deleted), (WORKING, False))
 
+    def test_a_committed_copy_leads_back_to_the_list(self):
+        """Its own page is answered as one that never was."""
+        copy = catalog.revise(committed("Deception"), by)
+        catalog.commit([copy], by)
+        for what, sent in (("put-back/", {}), ("commit/", {}), ("commit/", {"confirm": "1"})):
+            with self.subTest(what, sent=list(sent)):
+                response = self.client.post(address(copy, what), sent)
+                self.assertNotContains(response, str(copy.pk))
+                self.assertNotContains(response, "deleted=1")  # which is nothing, for a copy
+
     def test_a_skill_there_never_was(self):
         missing = Skill(pk=uuid.uuid4())
         self.assertEqual(self.client.get(address(missing)).status_code, 404)
@@ -359,6 +459,94 @@ class StepTests(SkillTestCase):
                  "Rope Making"]
         places = [listed.index(each) for each in order]
         self.assertEqual(places, sorted(places))
+
+
+class AskedTests(SkillTestCase):
+    """Saying yes to committing or deleting is saying it to what the question showed."""
+
+    def setUp(self):
+        self.client = self.holding("Staff", "CatalogEditor", "Committer")
+
+    def ask(self, record, what, sent=None):
+        response = self.client.post(address(record, what), sent or {})
+        self.assertContains(response, 'name="confirm"')
+        return response
+
+    def test_a_skill_edited_after_it_was_shown_is_not_committed(self):
+        made = skill("Juggling", description="Balls.")
+        asked = boxes(self.ask(made, "commit/"))
+        change(made, description="Knives.")
+        again = self.client.post(address(made, "commit/"), asked)
+        self.assertContains(
+            again, "This skill has changed since you were asked, so nothing was committed."
+        )
+        self.assertContains(again, "Knives.")
+        self.assertNotContains(again, "Balls.")
+        self.assertEqual(stored(made).status, WORKING)
+        response = self.client.post(address(made, "commit/"), boxes(again))
+        self.assertRedirects(response, address(made), fetch_redirect_response=False)
+        self.assertEqual(stored(made).status, COMMITTED)
+
+    def test_one_edited_among_several_commits_none(self):
+        one, two = skill("Juggling"), skill("Archery")
+        chosen = {"skill": [str(one.pk), str(two.pk)]}
+        asked = boxes(self.client.post("/skills/commit/", chosen)) | chosen
+        change(two, name="Bows")
+        again = self.client.post("/skills/commit/", asked)
+        self.assertContains(again, "Changed since you were asked, so nothing was committed: Bows.")
+        self.assertEqual(page_of(again).count("This one has changed."), 1)
+        self.assertEqual((stored(one).status, stored(two).status), (WORKING, WORKING))
+        response = self.client.post("/skills/commit/", boxes(again) | chosen)
+        self.assertRedirects(response, "/skills/", fetch_redirect_response=False)
+        self.assertEqual((stored(one).status, stored(two).status), (COMMITTED, COMMITTED))
+
+    def test_a_yes_without_what_was_shown_asks_again(self):
+        made = skill("Juggling")
+        questions = (("commit/", "nothing was committed"), ("delete/", "wasn&#x27;t deleted"))
+        for what, done in questions:
+            for sent in ({"confirm": "1"}, {"confirm": "1", "seen": "altered"}):
+                with self.subTest(what, sent=list(sent)):
+                    response = self.client.post(address(made, what), sent)
+                    self.assertContains(response, "This question couldn&#x27;t be read")
+                    self.assertContains(response, done)
+                    self.assertContains(response, 'name="seen"')
+        self.assertEqual((stored(made).status, stored(made).deleted), (WORKING, False))
+
+    def test_deleting_a_skill_committed_meanwhile_asks_again(self):
+        made = skill("Juggling")
+        question = self.ask(made, "delete/")
+        self.assertNotContains(question, "players will stop seeing it")
+        catalog.commit([made], by)
+        again = self.client.post(address(made, "delete/"), boxes(question))
+        self.assertContains(
+            again, "This skill has changed since you were asked, so it wasn&#x27;t deleted."
+        )
+        self.assertContains(again, "players will stop seeing it")
+        self.assertFalse(stored(made).deleted)
+        response = self.client.post(address(made, "delete/"), boxes(again))
+        self.assertRedirects(response, "/skills/", fetch_redirect_response=False)
+        self.assertTrue(stored(made).deleted)
+
+    def test_deleting_a_skill_edited_meanwhile_asks_again(self):
+        made = skill("Juggling")
+        question = boxes(self.ask(made, "delete/"))
+        change(made, description="Clubs.")
+        again = self.client.post(address(made, "delete/"), question)
+        self.assertContains(again, "This skill has changed since you were asked")
+        self.assertContains(again, "Clubs.")
+        self.assertFalse(stored(made).deleted)
+
+    def test_the_question_for_a_skill_in_use_says_who_loses_it(self):
+        ordinary, custom = committed("Deception"), committed("Firewalking", custom=True)
+        self.assertContains(
+            self.ask(ordinary, "delete/"), "It is in use: players will stop seeing it."
+        )
+        creator = self.holding(*CREATOR, email="bea@example.org")
+        asked = creator.post(address(custom, "delete/"))
+        self.assertContains(asked, "It is in use: staff can&#x27;t give it once it is deleted.")
+        self.assertNotContains(asked, "players will stop seeing it")
+        copy = catalog.revise(ordinary, by)  # which isn't in use itself
+        self.assertNotContains(self.ask(copy, "delete/"), "It is in use")
 
 
 class EditTogetherTests(SkillTestCase):

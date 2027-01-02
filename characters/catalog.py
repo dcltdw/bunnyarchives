@@ -11,16 +11,28 @@ from django.db.models.functions import Lower
 
 from characters.models import Skill
 from characters.rules import LONGEST_NAME, TEXT
+from core.editing import changed_since_asked
 from core.names import check_name, folded
 from core.save import Actor, Create, Delete, Refusal, Saved, Update, save, versions
 from core.status import COMMITTED, WORKING
 
+# What the question before deleting shows: its status too, which says who loses it.
+ASKED_TO_DELETE = (*TEXT, "status")
 ORIGINAL_DELETED = "The skill this is a working copy of has been deleted."
 DELETED = "This skill has been deleted."
 CHANGED = (
     "The skill has changed since this working copy was made, so committing it would undo "
     "that. Delete this working copy and revise the skill again."
 )
+MOST_AT_ONCE = 200  # names in a list: more would hold the write lock too long
+
+
+class Changed(Refusal):
+    """What was asked about has changed since, so ask again. `skills` are those that have."""
+
+    def __init__(self, skills):
+        super().__init__("This has changed since you were asked.")
+        self.skills = skills
 
 
 def pickable() -> QuerySet[Skill]:
@@ -51,6 +63,11 @@ def add_many(text: str, by: Actor) -> Saved:
     names = [(number, line.strip()) for number, line in enumerate(lines, 1) if line.strip()]
     if not names:
         raise Refusal("Nothing was added. Type at least one name, one on each line.")
+    if len(names) > MOST_AT_ONCE:
+        raise Refusal(
+            f"Nothing was added. Add at most {MOST_AT_ONCE} names at once: this list has "
+            f"{len(names)}."
+        )
     # Takes the write lock as it starts, so the names looked at still hold at the save.
     with transaction.atomic():
         if problems := _problems(names):
@@ -127,17 +144,44 @@ def revise(skill: Skill, by: Actor) -> Skill:
         return copy
 
 
-def commit(skills, by: Actor) -> Saved:
+def commit(skills, by: Actor, *, seen: str | None = None) -> Saved:
     """Commit all of these, as one action, or none.
 
     A working copy's text is written onto its skill, which keeps its ID, and the copy is
     deleted. One that is committed already is left as it is. Raises Refusal.
+
+    `seen` is what core.editing.asked_about made of the TEXT of each, if someone was asked:
+    nothing is committed if one has changed since (Changed), or if it can't be read
+    (core.editing.Unreadable).
     """
     with transaction.atomic():
-        ops = []
+        ops, todo = [], []
         for pk in dict.fromkeys(skill.pk for skill in skills):
-            ops += _commit_ops(Skill.all_objects.get(pk=pk))
+            skill = Skill.all_objects.get(pk=pk)
+            if mine := _commit_ops(skill):
+                ops += mine
+                todo.append(skill)
+        if seen is not None:
+            _check_seen(seen, todo, TEXT)
         return save(*ops, by=by)
+
+
+def delete(skill: Skill, by: Actor, *, seen: str) -> Saved:
+    """Delete `skill`, if its ASKED_TO_DELETE parts are still as the question showed them.
+
+    Raises Refusal, Changed among them, or core.editing.Unreadable.
+    """
+    with transaction.atomic():
+        stored = Skill.all_objects.get(pk=skill.pk)
+        if stored.deleted:
+            raise Refusal(DELETED)
+        _check_seen(seen, [stored], ASKED_TO_DELETE)
+        return save(Delete(stored), by=by)
+
+
+def _check_seen(seen, skills, parts):
+    if changed := changed_since_asked(seen, [(skill, parts) for skill in skills]):
+        raise Changed(changed)
 
 
 def _commit_ops(skill) -> list:
