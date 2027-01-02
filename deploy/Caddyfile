@@ -10,6 +10,16 @@
 	skip_install_trust
 	http_port {$BUNNY_HTTP_PORT:80}
 	https_port {$BUNNY_HTTPS_PORT:443}
+	# The address of a page opened from an email holds a secret, which is kept out of what
+	# is logged, here of errors. The same is done in people/private_paths.py for the
+	# program's log, and both name every page that takes one. The address a visitor says
+	# they came from could be such a page's, so it isn't logged at all.
+	log default {
+		format filter {
+			request>uri regexp "(?i)((?:confirm|sign-up|new-password)(?:/|%2f)+)[^/?&]+" "${1}hidden"
+			request>headers>Referer delete
+		}
+	}
 	# Not HTTP/3, which would need another port opened.
 	servers {
 		protocols h1 h2

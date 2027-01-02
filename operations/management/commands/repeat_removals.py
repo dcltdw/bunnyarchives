@@ -1,4 +1,5 @@
-"""Finish a restore: end every sign-in, and repeat what was removed since the backup.
+"""Finish a restore: end every sign-in and every link sent by email, hold back the email that
+was waiting, and repeat what was removed since the backup.
 
 "sudo bunny restore" runs it. With --skip, after a restore, one entry that can't be repeated is
 set aside for good: "sudo bunny manage repeat_removals --skip <its id>".
@@ -13,6 +14,7 @@ from django.core.management import BaseCommand, CommandError
 
 from mail import queue
 from operations import backup, closed, removals
+from people import links
 
 # What staff are shown of an email that a restore held back.
 NOT_SENT = (
@@ -124,9 +126,15 @@ class Command(BaseCommand):
         self.stdout.write("Everyone is signed out.")
         # Here, not as the backup is put in place: only now are the database's tables up to
         # date. What waited when the backup was made may have been sent since.
-        if closed.restore_unfinished() and (held := queue.hold_all(NOT_SENT)):
-            them = "email that was" if held == 1 else "emails that were"
-            self.stdout.write(f"{held} {them} waiting won't be sent, as they may have been.")
+        # So too the links sent by email: one used since the backup would work again.
+        if closed.restore_unfinished():
+            if links.end_all():
+                self.stdout.write(
+                    "Links sent by email before now no longer work: people can ask for new ones."
+                )
+            if held := queue.hold_all(NOT_SENT):
+                them = "email that was" if held == 1 else "emails that were"
+                self.stdout.write(f"{held} {them} waiting won't be sent, as they may have been.")
         # Never asked here: what this prints goes to a file. restore_backup has asked.
         try:
             found = removals.repeat_missing(agreed=closed.agreed())

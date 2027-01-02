@@ -18,7 +18,17 @@ from people import failures, second_step, temporary
 from people.models import FailedSignIn, Person, UsedCode
 from people.sign_in import set_password
 from people.sign_up import sign_up
-from people.tests.helpers import RIGHT, WRONG, at, make_person, open_sign_up, ours, weaker
+from people.tests.helpers import (
+    RIGHT,
+    WRONG,
+    at,
+    emails_to,
+    link_in,
+    make_person,
+    open_sign_up,
+    ours,
+    weaker,
+)
 
 ADA, ADDRESS = "ada@example.org", "192.0.2.1"
 
@@ -148,8 +158,10 @@ class PasswordLineTests(BunnyTestCase):
 
     def test_their_own_changes_are_cleared(self):
         set_password(self.bea, "a brand new password", by=Actor(self.bea.pk))
-        open_sign_up()
+        open_sign_up(self)
         sign_up("Cat", "cat@example.org", "a brand new password")
+        (email,) = emails_to("cat@example.org")
+        self.client.post(link_in(email), {"password": "a brand new password"})
         cat = Person.objects.get(email="cat@example.org")
         with weaker:
             dan = make_person("dan@example.org")

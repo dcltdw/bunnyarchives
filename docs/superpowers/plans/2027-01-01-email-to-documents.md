@@ -646,8 +646,9 @@ who may give a custom skill and who may approve are checked as anything is saved
   def use(link) -> bool: ...                            # False if another request got there first
   ```
 
-- Produces, in `people/asking.py`: `may_ask(email, ip) -> Answer`, one of `YES`, `TOO_MANY_HERE` (10 an hour from
-  one internet address) and `QUIETLY_NO` (3 an hour for one email address).
+- Produces, in `people/asking.py`: `may_ask(email, ip, purpose) -> Answer`, one of `YES`,
+  `TOO_MANY_HERE` (10 an hour from one internet address, for every purpose together) and
+  `QUIETLY_NO` (3 an hour for one email address, for each purpose by itself).
 
 - [ ] **Step 1: Write the failing tests** in `people/tests/test_confirming.py`, `test_links.py`, `test_sign_up.py`.
 
@@ -661,7 +662,7 @@ who may give a custom skill and who may approve are checked as anything is saved
       # the old link stops working. Refused once confirmed, and wherever why_not_temporary refuses
   def test_opening_a_link_changes_nothing_until_the_button_is_pressed(self): ...   # GET and HEAD, twice
   def test_a_link_works_once_and_not_after_it_ends(self): ...
-      # one page for used, old, and made up. no-store, and Referrer-Policy: no-referrer
+      # one page for used, old, and made up. no-store, and Referrer-Policy: strict-origin
   def test_signing_up_makes_no_account_until_the_link_is_opened(self): ...
   def test_signing_up_says_the_same_for_a_known_address(self): ...
       # same page and status, one email queued either way, and the same work done, a hash included
@@ -678,12 +679,43 @@ who may give a custom skill and who may approve are checked as anything is saved
 - [ ] **Step 3:** Rewrite the warnings about sign-up in `people/sign_up.py` and the README: the three leaks are
   closed, and P30 stays off until the site opens. Run everything. Finish the task.
 
+**As built**, where it differs from or adds to the above:
+
+- The sign-up link's page asks for the password chosen on the form before it makes the account.
+  With a button alone, anyone could sign up with another person's address and, once that person
+  pressed it, hold the password of their account.
+- The confirm page asks for the account's password too, the temporary one that the staff gave, with
+  signing in's lock and count of wrong tries. With a button alone, a stranger at a mistyped address
+  could confirm it: nobody could then correct the address, and with forgotten passwords the stranger
+  could take the account. So a confirmed address means that the person had both. An account that is
+  confirmed some other way, as by a password reset, needs no password there.
+- The confirm page and **Correct their email address** are open during setup, against "New pages stay
+  closed during setup" above: staff accounts can be made during setup, and such an account has to be
+  able to confirm its address, and have it corrected.
+- `reset_sign_in` has `--confirm-email`, for an account that can't be sent a link or can't receive one.
+- Where the site can't send, as on a practice server or a closed site, accounts are made confirmed,
+  as before email is set up. `mail.sending.can_send` answers for both.
+- The counts for an email address use the domain as it is sent to, so that look-alike letters don't
+  get more.
+- `Referrer-Policy` is `strict-origin` on every answer at an address with a secret, errors and
+  redirects included (`people.private_paths.OnlyTheSiteAsReferrer`). With `no-referrer` a browser
+  sends `Origin: null` with the page's own form, which the check against forged requests refuses.
+- `SecretLink.person` is a foreign key. The counts of requests are in a model, `people.Asked`.
+- The secrets are kept out of logs: `people/private_paths.py` for the program's, and the
+  Caddyfile's `log default` for the web server's, which leaves the `Referer` header out too. Both
+  already name `/new-password/`.
+
 ---
 
 ### Task 13: Forgotten passwords
 
 **Interfaces:**
 - Consumes: `people.links` and `people.asking` from Task 12, `people.sign_in.store_password`.
+  The pages take `never_cache` and `people.views.secret.no_good`; `templates/link_no_good.html`
+  has to say how to get a new reset link too. Ask with `may_ask(email, ip, links.RESET)`.
+  **Don't send a reset link to an account whose address is still unconfirmed** without deciding
+  otherwise: staff may have typed it wrongly, and a reset counts the address as confirmed, so a
+  stranger there would own the account.
 
 - [ ] **Step 1: Write the failing tests** in `people/tests/test_forgotten.py`.
 

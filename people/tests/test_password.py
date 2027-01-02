@@ -324,7 +324,7 @@ class TemporaryPasswordTests(PasswordTestCase):
         set_password(self.ada, TEMPORARY, by=SYSTEM, must_change=True)
 
     def test_must_change_password_blocks_every_other_page(self):  # except signing out
-        open_sign_up()
+        open_sign_up(self)
         make_person(BEA)
         client = self.device(TEMPORARY)
         for response in (

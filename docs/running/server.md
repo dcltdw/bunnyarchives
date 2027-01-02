@@ -586,6 +586,10 @@ For example:
 - `sudo bunny manage reset_sign_in ada@example.org` for someone who has lost their authenticator
   app. It prints a temporary password, once. First make sure it really is them: in person, or by
   calling a number you already had.
+- `sudo bunny manage reset_sign_in --confirm-email ada@example.org` for someone who can't sign in
+  because their email address is unconfirmed, and who can't be sent the link or can't receive it:
+  email is switched off or broken, say. It does what the command above does, and also marks the
+  address confirmed, so make sure too that the address is theirs.
 - `sudo bunny manage start_setup` prints a code for the setup wizard of a new site.
 
 A command is refused while an update is running, because what it saved would be lost if the

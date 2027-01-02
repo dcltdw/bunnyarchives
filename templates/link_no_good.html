@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+
+{% block title %}This link doesn't work – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>This link doesn't work.</h1>
+  <p>A link from an email works once, and only for a while.</p>
+  <p>If you have used it already, you are done: just sign in. If not, ask for a new one: signing in offers that, or sign up again if you have no account yet.</p>
+  <p><a href="{% url 'sign_in' %}">Sign in</a></p>
+{% endblock %}

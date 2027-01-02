@@ -1,6 +1,7 @@
 """What the tests of accounts and sign-in share."""
 
 import contextlib
+import re
 from contextlib import contextmanager
 from unittest import mock
 
@@ -14,13 +15,17 @@ from django.test import Client, override_settings
 from django.utils import timezone
 
 from bunnyarchives import settings as our_settings
+from core import ops
 from core.policies import change
 from core.save import SYSTEM, Create, save
+from mail import queue
+from mail.models import Email
 from people import hashing
 from people.models import Person
 
 RIGHT = "correct horse battery"
 WRONG = "wrong horse battery"
+SENDER = "post@example.org"
 
 
 class WeakArgon2(Argon2PasswordHasher):
@@ -42,9 +47,28 @@ def make_person(email, password=RIGHT, **values):
     return person
 
 
-def open_sign_up():
-    """Turn P30 on: anyone may make their own account."""
+def set_up_email(case):
+    """Let the site send email, for the length of the test. Nothing is sent: it waits."""
+    case.enterContext(override_settings(MAIL="ses:us-east-2"))
+    ops.change("email-address", SENDER, by=SYSTEM)
+
+
+def open_sign_up(case):
+    """Turn P30 on, and set up email, which making your own account takes too."""
+    set_up_email(case)
     change("new-registration", True, by=SYSTEM)
+
+
+def emails_to(address):
+    """What has been queued for this address, oldest first."""
+    return list(Email.objects.filter(to=address).order_by("made_at"))
+
+
+def link_in(email) -> str:
+    """The path of the link in a queued email, as whoever is sent it would open it."""
+    text = email.body.replace(queue.LINK, email.link)
+    (path,) = re.findall(r"https?://[^/\s]+(/(?:confirm|sign-up|new-password)/\S+)", text)
+    return path
 
 
 def same_browser(client):

@@ -20,7 +20,7 @@ from core.tests.helpers import ada, make_person, requirements_table, root_mode
 PASSWORD = "correct horse battery"
 LIST = "/policies/"
 STATE = re.compile(r'name="state" value="([^"]*)"')
-NOT_READY = "Don't turn this on for a real site yet."
+NOT_READY = "Don't turn this on until the site is open to players."
 
 DEFAULTS = {
     "required-waivers": [],
@@ -330,8 +330,10 @@ class PolicyScreenTests(ScreenTestCase):
         for url in (LIST, address("new-registration")):
             response = self.client.get(url)
             self.assertContains(response, NOT_READY.replace("'", "&#x27;"))
-            self.assertContains(response, "whether an email address already has an account")
-            self.assertContains(response, "email addresses aren&#x27;t confirmed")
+            self.assertContains(response, "needs email to be set up")
+            # What was true before sign-up was made safe.
+            self.assertNotContains(response, "already has an account")
+            self.assertNotContains(response, "confirmed")
 
     def test_each_policy_has_a_page_that_changes_it(self):
         give_root(3)

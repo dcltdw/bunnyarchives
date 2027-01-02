@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+
+{% block title %}Confirm your email address – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Confirm your email address first.</h1>
+  {% if set_up %}
+    <p>Open the link in the email that was sent to <bdi>{{ email }}</bdi>, type your temporary password on the page and press the button. Then sign in.</p>
+  {% else %}
+    <p>Your email address, <bdi>{{ email }}</bdi>, has yet to be confirmed, so you can't sign in.</p>
+  {% endif %}
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if sent %}<p class="saved" role="status">We've sent another link.</p>{% endif %}
+  {% if set_up %}
+    <p>No email? Look in your junk folder, or type your password again to have another link sent.</p>
+    <form method="post" action="{% url 'sign_in' %}">
+      {% csrf_token %}
+      <input type="hidden" name="email" value="{{ email }}" autocomplete="username">
+      <input type="hidden" name="send_link" value="1">
+      <p>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+      </p>
+      <p><button type="submit">Send another link</button></p>
+    </form>
+  {% else %}
+    <p>This site can't send email just now, so no new link can be sent. A link you already have still works. Otherwise, ask the staff: whoever looks after the server can let you in.</p>
+  {% endif %}
+  <p><a href="{% url 'sign_in' %}">Back to sign-in</a></p>
+{% endblock %}

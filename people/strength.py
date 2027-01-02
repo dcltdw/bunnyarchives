@@ -41,7 +41,7 @@ _PLAIN_LETTERS = str.maketrans(
 BETWEEN_LETTERS = r"[\s._,'’\-‐–—/]"
 _SHORTEST_TAKEN_OUT = 3  # shorter ones turn up in any password
 # Making a pattern takes time too, and one letter of a name can be 18 when written plainly. A
-# password is 72 at the most, and seldom more than twice that.
+# password is 72 at the most, and never more than twice that.
 _LONGEST_TAKEN_OUT = 2 * MAX_NEW_PASSWORD_LENGTH
 _YEAR = "(?:19|20)[0-9]{2}"
 

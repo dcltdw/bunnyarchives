@@ -54,7 +54,8 @@ def addresses():
         for route in every_route(patterns):
             path = "/" + str(route.pattern)
             for name in route.pattern.converters:
-                for kind, value in (("uuid", made_up), ("slug", "audit-retention")):
+                values = (("uuid", made_up), ("slug", "audit-retention"), ("str", "made-up"))
+                for kind, value in values:
                     path = path.replace(f"<{kind}:{name}>", value)
             assert "<" not in path, path
             found[route.name] = path

@@ -4,6 +4,7 @@
 
 {% block content %}
   <h1>Sign up</h1>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   {% for error in form.non_field_errors %}<p class="error" role="alert">{{ error }}</p>{% endfor %}
   <form method="post" action="{% url 'sign_up' %}">
     {% csrf_token %}

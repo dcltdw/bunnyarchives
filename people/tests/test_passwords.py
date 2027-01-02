@@ -671,7 +671,7 @@ class NewPasswordPageTests(BunnyTestCase):
                 self.assertNotIn("value=", str(box))
 
     def test_signing_up(self):
-        open_sign_up()
+        open_sign_up(self)
         for password in BUILT_FROM_THEM:
             with self.subTest(password), counting_hashes() as worked_out:
                 response = self.sign_up(password)
@@ -717,7 +717,7 @@ class NewPasswordPageTests(BunnyTestCase):
         self.assertTrue(Person.objects.get(pk=person.pk).check_password(LONGEST))
 
     def test_an_error_while_guessing_is_reported_without_the_password(self):
-        open_sign_up()
+        open_sign_up(self)
         _, client = self.signed_in()
         reports = []
 

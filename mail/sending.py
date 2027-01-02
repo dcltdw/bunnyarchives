@@ -76,6 +76,13 @@ def is_set_up() -> bool:
     return bool(settings.MAIL) and bool(ops.get("email-address"))
 
 
+def can_send() -> bool:
+    """Whether email queued now would be sent: it is set up, and this is a site that may send,
+    which a practice server isn't. Where it wouldn't be, nobody is asked to open a link.
+    """
+    return is_set_up() and _may_send()
+
+
 def address(path: str) -> str:
     """The full address of a page of this site, for an email. `path` begins with "/".
 
@@ -206,7 +213,7 @@ def _from() -> str:
 
 
 @sensitive_variables()
-def _as_sent(to: str) -> str:
+def as_sent(to: str) -> str:
     """The address as SES takes it: a domain that isn't plain ASCII in Punycode."""
     local, _, domain = to.rpartition("@")
     if domain.isascii():
@@ -224,7 +231,7 @@ def _as_sent(to: str) -> str:
 
 @sensitive_variables()
 def _send_by_ses(client, email) -> None:
-    to = _as_sent(email.to)
+    to = as_sent(email.to)
     try:
         client.send_email(
             FromEmailAddress=_from(),

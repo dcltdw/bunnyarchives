@@ -310,6 +310,9 @@ the program starts. If everyone forgets it, the event is taken back online.
 - the skill list, items, inventory and policies
 - the staff wiki export, once the wikis exist
 
+No link sent by email still works on the laptop: whatever makes its copy of the database ends them
+all there, with `people.links.end_all`, as a restore does.
+
 **What stays online (call):** waiver scans, except those waiting for review; post-event letters;
 the audit trail from before hand-over; donor details; and contact and medical details of anyone not
 at the event. Characters of people who aren't at the event are included without contact details,

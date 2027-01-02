@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block title %}Confirm your email address – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Confirm your email address</h1>
+  {% if confirmed %}
+    <p class="saved" role="status">Your email address is confirmed.</p>
+    <p><a href="{% url 'sign_in' %}">Sign in</a></p>
+  {% else %}
+    <p>An account was made with this email address. If it is yours, type the temporary password and press the button. If you weren't expecting this, don't: close this page, or tell the staff.</p>
+    {% for error in form.non_field_errors %}<p class="error" role="alert">{{ error }}</p>{% endfor %}
+    <form method="post">
+      {% csrf_token %}
+      <p>
+        <label for="email">Email</label>
+        <input id="email" type="email" value="{{ email }}" autocomplete="username" readonly>
+      </p>
+      <div class="field">{{ form.password.as_field_group }}</div>
+      <p><button type="submit">Confirm my email address</button></p>
+    </form>
+  {% endif %}
+{% endblock %}

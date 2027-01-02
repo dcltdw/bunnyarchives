@@ -21,6 +21,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from http.cookies import SimpleCookie
@@ -153,11 +154,24 @@ def interim_answer(sock):
     return answer
 
 
+def answer_half(listener):
+    """Start each answer and never finish it, until `listener` is closed."""
+    while True:
+        try:
+            connection, _ = listener.accept()
+        except OSError:
+            return
+        with connection:
+            connection.recv(65536)
+            connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nhalf")
+
+
 class Site:
     """deploy/serve.sh and Caddy, running on spare ports."""
 
-    def __init__(self, caddy, folder):
+    def __init__(self, caddy, folder, program=True):
         self.caddy = caddy
+        self.program = program  # without it, Caddy is alone and answers 502
         self.folder = Path(folder)
         self.uvicorn_log = self.folder / "uvicorn.log"
         self.caddy_log = self.folder / "caddy.log"
@@ -218,7 +232,8 @@ class Site:
             BUNNY_HTTPS_PORT=str(self.https_port),
             BUNNY_CADDY_TLS=str(tls),
         )
-        self.run([str(SERVE)], server, self.uvicorn_log)
+        if self.program:
+            self.run([str(SERVE)], server, self.uvicorn_log)
         self.run(
             [self.caddy, "run", "--config", str(CADDYFILE), "--adapter", "caddyfile"],
             proxy,
@@ -232,7 +247,8 @@ class Site:
             try:
                 if self.context is None:
                     self.context = ssl.create_default_context(cafile=root)
-                return Browser(self).request("GET", "/up/").status == 200
+                answer = Browser(self).request("GET", "/up/")
+                return answer.status == (200 if self.program else 502)
             except (OSError, http.client.HTTPException):
                 return False
 
@@ -581,6 +597,42 @@ class ProxyTests(SimpleTestCase):
         logs = self.site.logs()
         for secret in (RIGHT, WRONG, browser.cookies["sessionid"], browser.cookies["csrftoken"]):
             self.assertNotIn(secret, logs)
+
+
+class BrokenAnswerTests(SimpleTestCase):
+    """What Caddy writes down when an answer of the program's breaks off part way.
+
+    Of the requests it answers itself, such as one that is too big, or one it can't pass on, it
+    writes nothing, since the site has no access log. Of this it writes the whole address.
+    """
+
+    def test_no_log_holds_the_secret_of_a_link_sent_by_email(self):
+        caddy = need("caddy")
+        folder = tempfile.TemporaryDirectory(prefix="bunnyarchives-proxy-")
+        self.addCleanup(folder.cleanup)
+        # Caddy alone, and in the program's place something that gives up halfway.
+        site = Site(caddy, folder.name, program=False)
+        self.addCleanup(site.stop)
+        site.start()
+        listener = socket.create_server(("127.0.0.1", site.port))
+        self.addCleanup(listener.close)
+        threading.Thread(target=answer_half, args=[listener], daemon=True).start()
+        secret = "not-a-real-secret-" + "x" * 30
+        # The pages such links open, one of them written oddly, as a mail program might.
+        for path in ("/confirm/", "/sign-up/", "/new-password/", "/Confirm//"):
+            # As when a page at this address is left, by a link or by its own form, should it
+            # have told the browser to send the whole address.
+            referer = f"https://localhost{path}{secret}/"
+            with self.assertRaises((OSError, http.client.HTTPException)):
+                Browser(site).request("GET", f"{path}{secret}/", headers={"Referer": referer})
+            with self.assertRaises((OSError, http.client.HTTPException)):
+                Browser(site).request("GET", "/sign-in/", headers={"Referer": referer})
+        site.stop()  # so that all it has to say is written
+        log = site.caddy_log.read_text()
+        self.assertNotIn(secret, log)
+        # What is left still says which page it was.
+        for path in ("/confirm/", "/sign-up/", "/new-password/", "/Confirm//"):
+            self.assertIn(f'"uri":"{path}hidden/"', log)
 
 
 class CaddyfileTests(SimpleTestCase):

@@ -3,7 +3,8 @@
 {% block title %}Sign up – {{ site_name }}{% endblock %}
 
 {% block content %}
-  <h1>Sign up</h1>
-  <p role="status">If this email is new here, your account is ready. Sign in to continue.</p>
+  <h1>Check your email</h1>
+  <p role="status">We've sent an email to the address you gave. It says what to do next.</p>
+  <p>If none comes within a few minutes, look in your junk folder, or try again in an hour.</p>
   <p><a href="{% url 'sign_in' %}">Go to sign-in</a></p>
 {% endblock %}

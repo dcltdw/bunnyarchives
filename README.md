@@ -132,12 +132,43 @@ sign-up and for **Change password**,
 which is also where a temporary password is replaced. Passwords chosen before keep working, longer
 ones included. The temporary ones the program makes aren't affected.
 
-### An account to try it with
+### Signing up, and confirming an email address
 
-The sign-up page is closed unless the **New player registration enabled** policy is on (below).
-Leave it off on a real site for now. Someone can still learn whether an email has an account, by
-signing in afterwards with the password they chose (until email addresses are confirmed) or by
-timing the answer, and nothing limits how many sign-ups come from one address.
+Both send a link by email, so they work only once the site can send it (**Email**, below).
+
+**Signing up.** The sign-up page is there only while the **New player registration enabled** policy
+is on, which it is not unless you turn it on: **leave it off until the site is open to players.**
+The form makes no account. It sends a link to the address, which works once, for a day. Opening it,
+typing the password chosen on the form and pressing the button makes the account; then sign in. An
+address that already has an account is answered the same way and takes as long, and the email says
+that it has one, so the pages don't say who has an account.
+
+**Accounts set up by staff.** While the site can send email, such an account has to confirm its
+address before anyone can sign in to it: open the link sent there, type the temporary password the
+staff gave, and press the button. The link works once, for 7 days, and signs nobody in. Typing the
+password means that a stranger who gets the email, at a mistyped address, can't confirm the account.
+Signing in with the right password says that the address has yet to be confirmed, and offers to send
+another link.
+
+Accounts made by the setup wizard or a command count as confirmed, as do those made while the site
+can't send email: before it is set up, and on a practice server or a site closed after a restore.
+If the site can no longer send, or someone can't receive the link, `reset_sign_in` with
+`--confirm-email` (under **An authenticator app**, below) marks the address confirmed.
+
+Opening a link changes nothing: only pressing its button does, as programs that scan email open
+links. A link stops working when it is used, when it runs out, when its account is deleted or
+details of it erased or its address changed, and when a backup is restored.
+
+Ten such emails an hour can be asked for from one internet address. Three an hour can be asked for
+one email address, of each kind: links to finish signing up don't use up those that confirm an
+address. Past ten the visitor is told to wait. Past three nothing more is sent, and sign-up says
+what it always says.
+
+To try it on your own computer, give **Server settings** an address for email, start the site with
+`BUNNY_DEBUG=1 BUNNY_MAIL=print python manage.py runserver`, and print what is waiting, links and
+all, with the command under **Email**.
+
+### An account to try it with
 
 The root holders are accounts already. This makes another, and shows its password, once:
 
@@ -179,6 +210,10 @@ is printed once. Their old password stops working too, so that whoever else knew
 app of their own. In root mode, **People** has **Reset their sign-in**, which does the same on a page,
 for any account but your own.
 
+Someone whose email address is still unconfirmed has to open the link sent to it before the temporary
+password signs them in. Where the site can't send them one, or they can't receive it, and you know
+that the address is theirs, add `--confirm-email`.
+
 Ten wrong codes for one account within 15 minutes, from any addresses, stop further codes for a
 while. Only someone who has the account's password gets as far as a code, so if this happens to
 someone who didn't type those codes, another person has their password and can keep them out. A
@@ -210,7 +245,12 @@ menu then has **People**, which lists everyone's name and email address, and **A
 
 - **Add an account** asks for a name and an email address, and shows a temporary password. It is
   shown only once: copy it before you leave the page. To try it, sign in with it in a private window,
-  where you are asked to choose your own password before anything else.
+  where you are asked to choose your own password before anything else. If the site can send
+  email, the address has to be confirmed first: by the link that is sent to it, on whose page the
+  temporary password is typed.
+- Until it is confirmed, **Correct their email address** on **People** puts a mistyped one right.
+  The link sent to the old address stops working, and another goes to the new one. It is refused
+  where setting a temporary password would be, as it too would be a way into the account.
 - On **People**, **Set a temporary password** does the same for someone who already has an account,
   and signs them out everywhere. You can't set one for your own account.
 - Only root mode can set one for someone who holds root or `TagAdmin`, or could get either back
@@ -458,9 +498,11 @@ time, and a document you don't hold is answered like an address with nothing at 
 
 ### Email
 
-Emails wait in a queue, and are sent a few at a time. So far there are four: to someone whose edit
-wasn't saved because another person had changed the same thing first, and to a player whose
-character was approved, needs changes before it can be, or was retired by a `CharacterApprover`.
+Emails wait in a queue, and are sent a few at a time. So far there are seven: to someone whose edit
+wasn't saved because another person had changed the same thing first; to a player whose
+character was approved, needs changes before it can be, or was retired by a `CharacterApprover`;
+to confirm the address of an account that staff made; to finish signing up; and to someone who
+signs up with an address that already has an account.
 
 Nothing is sent until the program is told how (`BUNNY_MAIL`, under **Settings**) and there is an
 address on **Server settings** for emails to come from. Until then they wait, and one that has
@@ -494,6 +536,7 @@ This clears what is past its time, and says how many of each:
   tags, Roles and policies, accounts deleted or restored, and one person (or a command or the setup
   wizard) setting another's password;
 - sign-ins that have run out, and old counts of wrong tries and used codes;
+- links sent by email, a day after they run out, and old counts of how often one was asked for;
 - emails sent or given up on 30 days ago, and those still waiting that are past their use, such as
   one whose link has run out: they are given up, and the link forgotten;
 - on a server, the copies of the database from before updates, 30 days after each was made, and

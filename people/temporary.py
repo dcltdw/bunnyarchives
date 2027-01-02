@@ -1,7 +1,7 @@
-"""Accounts that staff set up for other people, temporary passwords, and resetting someone's
-sign-in (§15).
+"""Accounts that staff set up for other people, temporary passwords, correcting a mistyped
+address, and resetting someone's sign-in (§15).
 
-The first two need AccountManager. The pages ask before doing anything (people/views/people.py),
+The first three need AccountManager. The pages ask before doing anything (people/views/people.py),
 and it is asked again here, in the transaction that makes the change, as it may have been
 taken away while the password was being hashed, when nothing was locked.
 
@@ -21,6 +21,11 @@ Resetting a sign-in takes away someone's authenticator app and sets a temporary 
 one step, so that whoever knew the old password can't set up an app of their own. Only root
 mode, or the program itself, may, and not for the account of whoever does it.
 
+An account made while the site can send email has to confirm its address before it can be signed
+in to (people/confirming.py), whatever is done with its password. Until then its address may be
+corrected, by whoever may set it a temporary password: the link goes to the new address, so
+this too would be a way into the account.
+
 The password is returned to be shown once. It is stored only as its hash, and must never be
 put in a message, a log or the session: `sensitive_variables` keeps it out of error reports.
 """
@@ -33,8 +38,11 @@ from django.views.decorators.debug import sensitive_variables
 
 from core.access import NeedsTags, RootMode, Viewer, declare, may
 from core.grants import tags_held_or_waiting, tags_of
-from core.save import Actor, Create, Refusal, save, versions
+from core.merge import Refused, save_or_keep
+from core.save import Actor, Create, Refusal, Update, save, versions
 from core.tags import NEEDS_SECOND_STEP
+from mail import sending
+from people import confirming
 from people.forms import AccountForm
 from people.hashing import hash_password
 from people.models import Person
@@ -48,6 +56,7 @@ declare(
     "set a temporary password for someone",
 )
 declare("person.reset_sign_in", RootMode(), "reset someone's sign-in")
+declare("person.correct_email", NeedsTags("AccountManager"), "correct someone's email address")
 
 # Small letters and digits, without i, l, o, 0 and 1, which look like one another.
 _ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
@@ -62,6 +71,16 @@ _KNOWN = (
     "have just added it and don't have its temporary password, another can be set from the "
     "list of people, by an account manager who also has the Staff tag. An account that "
     "isn't in that list has been deleted."
+)
+_KNOWN_ALREADY = (
+    "There is already an account with that email address, so the address was not changed. An "
+    "account that isn't in the list of people has been deleted."
+)
+_CONFIRMED = "Their email address has been confirmed, so it can't be changed here."
+_SAME = "That is already their address, so nothing was changed."
+_AS_FOR_A_PASSWORD = (
+    "An address can be corrected only by someone who may set a temporary password for the "
+    "account."
 )
 _NOT_ANY_MORE = "What you may do has changed since that page was opened, so nothing was done."
 _DELETED = "That account has been deleted, so there is nothing to change."
@@ -135,12 +154,17 @@ def _ask_again(by: Actor, action: str) -> None:
 def create_account(name: str, email: str, by: Actor) -> tuple[Person, str]:
     """Make an account for someone else. Returns it and its temporary password.
 
-    The name and email are checked as at sign-up. Raises Refusal, saying why, and Busy.
+    The name and email are checked as at sign-up. If the site can send email, the account
+    can't be signed in to until its address is confirmed, by the link that this queues.
+    Raises Refusal, saying why, and Busy.
     """
     person, password = new_account(name, email)
     # Takes the write lock as it starts, so the answer to the look still holds at the save.
     with transaction.atomic():
+        person.email_unconfirmed = sending.can_send()
         save_new_account(person, by)
+        if person.email_unconfirmed:
+            confirming.send(person)
     return person, password
 
 
@@ -204,6 +228,51 @@ def why_not_temporary(person: Person, by: Actor) -> str:
     if not stored.email:
         return _NO_EMAIL
     return ""
+
+
+def why_not_correct(person: Person, by: Actor) -> str:
+    """Why `by` may not correct the email address of this account, or "" if they may.
+
+    It goes by what is stored about the account now. It doesn't ask whether `by` holds
+    AccountManager.
+    """
+    stored = Person.all_objects.get(pk=person.pk)
+    if stored.deleted:
+        return _DELETED
+    if not stored.email_unconfirmed:
+        return _CONFIRMED
+    if reason := why_not_temporary(person, by):
+        return f"{_AS_FOR_A_PASSWORD} {reason}"
+    return ""
+
+
+@sensitive_variables()
+def correct_email(person: Person, email: str, by: Actor, *, seen) -> bool | Refused:
+    """Give an account that has yet to confirm its address another one, and send the link
+    there. The old address is told nothing, and its links stop working (people/links.py).
+
+    `email` is tidied and checked already, and `seen` is the version of the address that the
+    change was made from: if it has been changed since, nothing is done, and what was typed is
+    kept (Refused). Returns whether a link was sent. Raises Refusal, saying why.
+    """
+    with transaction.atomic():
+        # In the transaction that makes the change, so that the address can't be confirmed,
+        # nor anything given to the account or taken from `by`, in between.
+        _ask_again(by, "person.correct_email")
+        if reason := why_not_correct(person, by):
+            raise Refusal(reason)
+        account = Person.all_objects.get(pk=person.pk)
+        if email == account.email:
+            raise Refusal(_SAME)
+        if _has_account(email):
+            raise Refusal(_KNOWN_ALREADY)
+        done = save_or_keep(Update(account, {"email": email}, {"email": seen}), by=by)
+        if isinstance(done, Refused):
+            return done
+        if not sending.can_send():
+            return False
+        confirming.send(account)
+    return True
 
 
 def password_seen(person: Person) -> str:
