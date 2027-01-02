@@ -232,7 +232,7 @@ def _kept(request, character_id, refused):
     parts = [Character._meta.get_field(item.part).verbose_name for item in refused.awaiting]
     context = {"items": list(zip(refused.awaiting, parts))}
     if character:  # not if it was deleted meanwhile
-        context |= _sheet(request, character)
+        context["character"] = character
     return render(request, "character_kept.html", context)
 
 

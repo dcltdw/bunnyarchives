@@ -722,6 +722,20 @@ class NewAndEditTests(SheetPageTestCase):
         found = stored(self.mine)
         self.assertEqual((found.background, found.pronouns), ("Staff's.", "they/them"))
 
+    def test_the_page_that_keeps_an_edit_works_out_no_skills(self):
+        """It shows what was written, and none of the skills or the flag over them."""
+        form = boxes(self.staff.get(address(self.mine, "edit/")))
+        set_(self.mine, background="Theirs.")
+        unused = mock.Mock(side_effect=AssertionError("worked out, and not shown"))
+        with mock.patch.multiple(
+            "characters.views.characters", skill_rows=unused, over_cap=unused
+        ):
+            response = self.staff.post(
+                address(self.mine, "edit/"), form | {"background": "Mine."}
+            )
+        self.assertContains(response, "none of your change was applied")
+        self.assertIn("Theirs.", words(response))
+
     def test_the_form_says_what_is_wrong(self):
         form = boxes(self.player.get(address(self.mine, "edit/")))
         for sent, message in (
