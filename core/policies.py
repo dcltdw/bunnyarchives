@@ -119,9 +119,11 @@ class Policy:
     default: Any
     check: Callable[[Any], None]  # raises Refusal, saying why, for a value it may not have
     # For one that an app adds, whose page core can't write for it: what it does, in words,
-    # and, for a whole number, the least and most it may be. Without limits it is a switch.
+    # and, for a whole number, the least and most it may be, or, for a list, what may be in it,
+    # each as (value, what it is called). With neither it is a switch.
     says: str = ""
     limits: tuple[int, int] | None = None
+    options: tuple[tuple[str, str], ...] = ()
 
 
 def switch(number: str, name: str, default: bool, *, says: str) -> Policy:
@@ -139,6 +141,24 @@ def whole_number(
             raise Refusal(f"Give a whole number from {least} to {most}.")
 
     return Policy(number, name, default, check, says=says, limits=(least, most))
+
+
+def choices(number: str, name: str, options, *, says: str) -> Policy:
+    """A policy that is a list of some of `options`, each (value, what it is called), and
+    empty until it is changed.
+    """
+    values = {value for value, _ in options}
+    words = ", ".join(called for _, called in options)
+
+    def check(value):
+        if not isinstance(value, list) or not all(
+            isinstance(each, str) and each in values for each in value
+        ):
+            raise Refusal(f"Choose from: {words}.")
+        if len(set(value)) != len(value):
+            raise Refusal("Choose each one once at most.")
+
+    return Policy(number, name, [], check, says=says, options=tuple(options))
 
 
 POLICIES: dict[str, Policy] = {
