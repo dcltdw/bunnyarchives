@@ -161,6 +161,18 @@ class LinkPasswordForm(_Form):
     )
 
 
+class ConfirmForm(_Form):
+    """The account's password, on the page of a link that confirms its address."""
+
+    password = PasswordField(
+        label="Temporary password",
+        autocomplete="current-password",
+        autofocus=True,
+        help_text="The one the staff gave you, hyphens included. If you don't have it, ask "
+        "the staff for another.",
+    )
+
+
 class ChangePasswordForm(_Form):
     """Whether the current password is right is for the view to check, as that is counted."""
 

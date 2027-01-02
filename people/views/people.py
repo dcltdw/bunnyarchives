@@ -77,7 +77,7 @@ def add_account(request):
             # Whoever typed the name and email may be shown them back.
             who = _shown(person, person.name, person.email)
             return _password_page(request, who, password, made=True)
-    context = {"form": form, "confirms": sending.is_set_up()}
+    context = {"form": form, "confirms": sending.can_send()}
     return render(request, "add_account.html", context, status=status)
 
 

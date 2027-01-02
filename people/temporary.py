@@ -161,7 +161,7 @@ def create_account(name: str, email: str, by: Actor) -> tuple[Person, str]:
     person, password = new_account(name, email)
     # Takes the write lock as it starts, so the answer to the look still holds at the save.
     with transaction.atomic():
-        person.email_unconfirmed = sending.is_set_up()
+        person.email_unconfirmed = sending.can_send()
         save_new_account(person, by)
         if person.email_unconfirmed:
             confirming.send(person)
@@ -269,7 +269,7 @@ def correct_email(person: Person, email: str, by: Actor, *, seen) -> bool | Refu
         done = save_or_keep(Update(account, {"email": email}, {"email": seen}), by=by)
         if isinstance(done, Refused):
             return done
-        if not sending.is_set_up():
+        if not sending.can_send():
             return False
         confirming.send(account)
     return True

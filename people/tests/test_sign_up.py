@@ -2,6 +2,7 @@
 
 import datetime
 import re
+import os
 import sys
 import threading
 import time
@@ -46,7 +47,7 @@ HAS_ACCOUNT = "There is already an account with this email address"
 CLOSED = "Sign-up is closed just now, so no account was made."
 NO_GOOD = "This link doesn't work."
 NOT_THAT = "That isn&#x27;t the password chosen when this link was asked for."
-WAIT = "Too many sign-ups have come from here. Wait an hour, then try again."
+WAIT = "Too many tries have come from here. Wait an hour, then try again."
 LOCKED = "Too many wrong tries."
 NEW_NAME = "That name can't be used any more."
 TOO_SHORT = "This password is too short. It must contain at least 12 characters."
@@ -590,6 +591,54 @@ class AskingLimitTests(SignUpTestCase):
             self.sign_up(NEW)
         self.assertEqual(len(emails_to(NEW)), 4)
 
+    def test_the_fourth_takes_the_same_work(self):
+        # Or the time would tell a visitor that others have asked for that address.
+        work = []
+        for _ in range(4):
+            with counting_hashes() as worked_out:
+                self.sign_up(NEW)
+            work.append(len(worked_out))
+        self.assertEqual(work, [work[0]] * 4)
+        self.assertGreater(work[0], 0)
+        self.assertEqual(len(emails_to(NEW)), 3)
+
+    def test_a_busy_site_gives_back_no_count_that_it_never_made(self):
+        for _ in range(3):
+            self.sign_up(NEW)
+        with every_turn_taken(), self.assertLogs("django.request", "ERROR"):
+            self.assertContains(
+                self.sign_up(NEW), "The site is busy just now.", status_code=503
+            )
+        self.sign_up(NEW)
+        self.assertEqual(len(emails_to(NEW)), 3)
+
+    def test_each_kind_of_email_is_counted_by_itself(self):
+        for purpose in (links.SIGN_UP, links.CONFIRM, links.RESET):
+            with self.subTest(purpose):
+                answers = [
+                    asking.may_ask(NEW, f"198.51.100.{number}", purpose).name
+                    for number in range(4)
+                ]
+                self.assertEqual(answers, ["YES"] * 3 + ["QUIETLY_NO"])
+
+    def test_but_the_internet_address_is_counted_across_them(self):
+        purposes = [links.SIGN_UP, links.CONFIRM, links.RESET]
+        answers = [
+            asking.may_ask(f"n{number}@example.org", "198.51.100.7", purposes[number % 3]).name
+            for number in range(11)
+        ]
+        self.assertEqual(answers, ["YES"] * 10 + ["TOO_MANY_HERE"])
+
+    def test_a_domain_written_in_look_alike_letters_is_the_same_one(self):
+        # Mail goes to the domain as it is sent, which for each of these is example.org.
+        wide = "".join(chr(ord(letter) + 0xFEE0) for letter in "example")
+        written = [NEW, f"new@{wide}.org", "new@example\u3002org", f"NEW@{wide}\uff0eorg"]
+        answers = [
+            asking.may_ask(address, f"198.51.100.{number}", links.SIGN_UP).name
+            for number, address in enumerate(written)
+        ]
+        self.assertEqual(answers, ["YES"] * 3 + ["QUIETLY_NO"])
+
     def test_a_form_that_was_refused_doesnt_count_against_the_email(self):
         for _ in range(5):
             self.sign_up(NEW, password="elevenchars")
@@ -622,7 +671,7 @@ class TogetherTests(BunnyTransactionTestCase):
         def ask(number):
             try:
                 start.wait()
-                answers.append(asking.may_ask(email(number), ip(number)))
+                answers.append(asking.may_ask(email(number), ip(number), links.SIGN_UP))
             except Exception as error:
                 failed.append(error)
             finally:
@@ -656,6 +705,13 @@ class ClosedSignUpTests(SignUpTestCase):
         change("new-registration", False, by=SYSTEM)
         self.assertEqual(self.client.get("/sign-up/").status_code, 404)
         self.assertNotContains(self.client.get("/sign-in/"), "/sign-up/")
+
+    def test_it_is_closed_where_the_site_may_not_send(self):
+        open_sign_up(self)
+        with mock.patch.dict(os.environ, {"BUNNY_PRACTICE": "1"}):
+            self.assertEqual(self.client.get("/sign-up/").status_code, 404)
+            self.assertEqual(self.sign_up(NEW).status_code, 404)
+        self.assertFalse(Email.objects.exists())
 
     def test_sign_up_stays_closed_until_email_is_set_up(self):
         change("new-registration", True, by=SYSTEM)

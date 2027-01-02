@@ -19,10 +19,9 @@ from people.sign_up import (
     sign_up_is_open,
 )
 from people.sign_up import sign_up as send_link
-from people.views.secret import no_good, takes_a_secret
-from people.views.sign_in import LOCKED
+from people.views.secret import no_good
+from people.views.sign_in import LOCKED, TOO_MANY
 
-TOO_MANY = "Too many sign-ups have come from here. Wait an hour, then try again."
 NOT_THAT = (
     "That isn't the password chosen when this link was asked for. If you signed up more than "
     "once, use the link in the newest email, or sign up again."
@@ -40,7 +39,7 @@ def sign_up(request):
         return render(request, "sign_up.html", {"form": SignUpForm()})
     email = request.POST.get("email", "")
     # Counted before the password is checked, which is slow.
-    answer = asking.may_ask(email, visitor(request))
+    answer = asking.may_ask(email, visitor(request), links.SIGN_UP)
     if answer is asking.Answer.TOO_MANY_HERE:
         # Not bound to what was sent, which would check it.
         form = SignUpForm(initial={"name": request.POST.get("name", ""), "email": email})
@@ -49,26 +48,27 @@ def sign_up(request):
     status = 200
     if form.is_valid():
         typed = form.cleaned_data
+        send = answer is asking.Answer.YES
         try:
-            if answer is asking.Answer.YES:
-                send_link(typed["name"], typed["email"], typed["password"])
+            send_link(typed["name"], typed["email"], typed["password"], send=send)
         except Closed:
             raise Http404 from None
         except Busy as busy:
-            asking.take_back(email)
+            if send:  # or it would take back an earlier one, which was sent
+                asking.take_back(email, links.SIGN_UP)
             form.add_error(None, str(busy))
             status = 503
         else:
             # The same page whatever was done, and nobody is signed in.
             return render(request, "sign_up_done.html")
     elif answer is asking.Answer.YES:
-        asking.take_back(email)
+        asking.take_back(email, links.SIGN_UP)
     return render(request, "sign_up.html", {"form": form}, status=status)
 
 
 @sensitive_variables()
 @sensitive_post_parameters("password")
-@takes_a_secret
+@never_cache
 @public_page("it takes a link sent by email")
 def sign_up_link(request, secret):
     link = links.find(links.SIGN_UP, secret)

@@ -58,7 +58,7 @@ def registration_is_on() -> bool:
 
 def sign_up_is_open() -> bool:
     """Whether the sign-up form is there: that takes email too, to send the link."""
-    return registration_is_on() and sending.is_set_up()
+    return registration_is_on() and sending.can_send()
 
 
 def has_account(email: str) -> bool:
@@ -67,13 +67,15 @@ def has_account(email: str) -> bool:
 
 
 @sensitive_variables()
-def sign_up(name: str, email: str, password: str) -> None:
+def sign_up(name: str, email: str, password: str, *, send: bool = True) -> None:
     """Email the link that will make the account, or, to an address that has one, say so.
 
-    `email` is tidied already, and the name and password have been checked. Raises Busy, and
-    Closed.
+    `email` is tidied already, and the name and password have been checked. Without `send`,
+    for one past its limit, nothing is sent, after the same slow work. Raises Busy, and Closed.
     """
-    hashed = hash_password(password)  # in both cases, so the time doesn't tell
+    hashed = hash_password(password)  # in every case, so the time doesn't tell
+    if not send:
+        return
     site = ops.get("site-name")
     # Takes the write lock as it starts, so sign-up can't be closed between the look and the
     # send, as it could while the password was being hashed.

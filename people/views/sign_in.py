@@ -14,14 +14,14 @@ from django.views.decorators.http import require_POST
 
 from core.pages import public_page
 from mail import sending
-from people import asking, confirming
+from people import asking, confirming, links
 from people.models import MAX_EMAIL_LENGTH
 from people.sign_in import Busy, Locked, finish_sign_in, try_password, visitor
 from people.sign_up import sign_up_is_open
 
 NO_MATCH = "That email and password don't match."
 LOCKED = "Too many wrong tries. Wait 15 minutes, then try again."
-TOO_MANY = "Too many links have been asked for from here. Wait an hour, then try again."
+TOO_MANY = "Too many tries have come from here. Wait an hour, then try again."
 NO_MORE = (
     "No more links can be sent to this address for now. Look for the last one, or try again "
     "in an hour."
@@ -63,9 +63,9 @@ def sign_in(request):
 
 def _confirm_first(request, person):
     """For whoever has just given the password of an account whose address isn't confirmed."""
-    context = {"email": person.email, "set_up": sending.is_set_up()}
+    context = {"email": person.email, "set_up": sending.can_send()}
     if "send_link" in request.POST and context["set_up"]:
-        match asking.may_ask(person.email, visitor(request)):
+        match asking.may_ask(person.email, visitor(request), links.CONFIRM):
             case asking.Answer.TOO_MANY_HERE:
                 context["error"] = TOO_MANY
             case asking.Answer.QUIETLY_NO:

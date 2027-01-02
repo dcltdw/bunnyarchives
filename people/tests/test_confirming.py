@@ -1,11 +1,18 @@
 """§7a: an account that staff make confirms its email address before its first sign-in."""
 
 import datetime
+import os
+import re
+import sys
 import uuid
+from io import StringIO
 from unittest import mock
 
+from django.core.management import call_command, load_command_class
+from django.core.signals import got_request_exception
 from django.test import Client
 from django.utils import timezone
+from django.views.debug import ExceptionReporter
 
 from core import access, ops
 from core.access import NeedsTags
@@ -17,13 +24,14 @@ from first_run import setup
 from mail import queue
 from mail.models import Email
 from people import asking, confirming, links, temporary
-from people.models import Person, SecretLink
+from people.models import FailedSignIn, Person, SecretLink
 from people.tests.helpers import (
     RIGHT,
     SENDER,
     WRONG,
     at,
     emails_to,
+    every_turn_taken,
     link_in,
     make_person,
     meanwhile,
@@ -41,11 +49,14 @@ NO_MATCH = "That email and password don&#x27;t match."
 CONFIRM_FIRST = "Confirm your email address first."
 SENT = "We've sent another link."
 NO_MORE = "No more links can be sent to this address for now."
-WAIT = "Too many links have been asked for from here. Wait an hour, then try again."
+WAIT = "Too many tries have come from here. Wait an hour, then try again."
 CANT_SEND = "This site can't send email just now"
 NO_GOOD = "This link doesn't work."
 CONFIRMED = "Your email address is confirmed."
 NOT_YET = "email not confirmed yet"
+NOT_THAT = "That isn&#x27;t the temporary password for this account."
+LOCKED = "Too many wrong tries."
+BUSY = "The site is busy just now."
 
 
 class ConfirmingTestCase(BunnyTestCase):
@@ -83,6 +94,11 @@ class ConfirmingTestCase(BunnyTestCase):
     def confirmed(self, person):
         return not Person.all_objects.get(pk=person.pk).email_unconfirmed
 
+    def press(self, path, password=None, client=None):
+        """Press the button on a link's page, having typed the account's password."""
+        password = self.password if password is None else password
+        return (client or Client()).post(path, {"password": password})
+
     def assert_dead(self, response):
         self.assertContains(response, NO_GOOD, status_code=404)
 
@@ -118,7 +134,7 @@ class MadeByStaffTests(ConfirmingTestCase):
         """An account with a temporary password needs both, in this order."""
         cy, password = self.add()
         client = Client()
-        confirmed = client.post(self.link_to(NEW))
+        confirmed = self.press(self.link_to(NEW), password, client)
         self.assertContains(confirmed, CONFIRMED)
         self.assertContains(confirmed, 'href="/sign-in/"')
         self.assertIsNone(self.signed_in_as(client))  # the link signs nobody in
@@ -177,6 +193,16 @@ class CountedAsConfirmedTests(BunnyTestCase):
                 self.assert_signs_in(email, password)
         self.assertFalse(Email.objects.exists())
 
+    def test_made_where_the_site_may_not_send(self):
+        # A practice server has email set up, as the real one it was restored from, and
+        # sends none of it: a link would never come.
+        set_up_email(self)
+        with mock.patch.dict(os.environ, {"BUNNY_PRACTICE": "1"}):
+            person, password = temporary.create_account("Cy", NEW, by=SYSTEM)
+            self.assertFalse(person.email_unconfirmed)
+            self.assert_signs_in(NEW, password)
+        self.assertFalse(Email.objects.exists())
+
     def test_made_before_email_was_set_up_and_already_signed_in(self):
         make_person(ADA, name="Ada")
         client = Client()
@@ -208,7 +234,7 @@ class SendAnotherTests(ConfirmingTestCase):
         client, response = self.send()
         self.assertContains(response, SENT)
         self.assertIsNone(self.signed_in_as(client))
-        self.assertContains(Client().post(self.link_to(NEW)), CONFIRMED)
+        self.assertContains(self.press(self.link_to(NEW)), CONFIRMED)
 
     def test_without_the_password_nothing_is_sent(self):
         _, response = self.send(WRONG)
@@ -233,7 +259,7 @@ class SendAnotherTests(ConfirmingTestCase):
 
     def test_ten_an_hour_from_one_internet_address(self):
         for number in range(asking.HERE_LIMIT):
-            asking.may_ask(f"n{number}@example.org", "127.0.0.1")
+            asking.may_ask(f"n{number}@example.org", "127.0.0.1", links.SIGN_UP)
         _, response = self.send()
         self.assertContains(response, WAIT)
         self.assertFalse(Email.objects.exists())
@@ -243,11 +269,27 @@ class SendAnotherTests(ConfirmingTestCase):
         client, response = self.sign_in(NEW, self.password)
         self.assertContains(response, CANT_SEND)
         self.assertNotContains(response, "Send another link")
+        self.assertContains(response, "A link you already have still works")
+        self.assertContains(response, "whoever looks after the server")
         _, response = self.send()
         self.assertContains(response, CANT_SEND)
         self.assertFalse(Email.objects.exists())
         self.assertIsNone(self.signed_in_as(client))
         self.assertFalse(self.confirmed(self.cy))
+
+    def test_nor_where_the_site_may_not_send(self):
+        with mock.patch.dict(os.environ, {"BUNNY_PRACTICE": "1"}):
+            self.assertContains(self.send()[1], CANT_SEND)
+            self.assertFalse(confirming.send_again(self.cy))
+            self.assertNotContains(self.staff.get("/people/new/"), "must open a link")
+        self.assertFalse(Email.objects.exists())
+
+    def test_sign_ups_with_their_address_dont_use_up_their_links(self):
+        # Someone else can ask for those: they are counted by themselves.
+        for number in range(asking.EMAIL_LIMIT + 1):
+            asking.may_ask(NEW, f"198.51.100.{number}", links.SIGN_UP)
+            asking.may_ask(NEW, f"198.51.100.{number}", links.RESET)
+        self.assertContains(self.send()[1], SENT)
 
     def test_none_is_sent_if_it_is_no_longer_wanted_or_cannot_be(self):
         # Looked at again where it is queued, whatever the page found a moment before.
@@ -289,13 +331,12 @@ class LinkTests(ConfirmingTestCase):
         self.assertFalse(self.confirmed(self.cy))
         # As a browser sends it: with the token, and saying where the page came from.
         token = client.get(self.path).context["csrf_token"]
-        response = client.post(
-            self.path, {"csrfmiddlewaretoken": str(token)}, HTTP_ORIGIN="http://testserver"
-        )
+        data = {"csrfmiddlewaretoken": str(token), "password": self.password}
+        response = client.post(self.path, data, HTTP_ORIGIN="http://testserver")
         self.assertContains(response, CONFIRMED)
 
     def test_a_link_works_once_and_not_after_it_ends(self):
-        used = Client().post(self.path)
+        used = self.press(self.path)
         self.assertContains(used, CONFIRMED)
         old_person, _ = self.add("old@example.org")
         old = self.link_to("old@example.org")
@@ -317,7 +358,7 @@ class LinkTests(ConfirmingTestCase):
         for response in (
             Client().get(self.path),
             Client().get(made_up),
-            Client().post(self.path),
+            self.press(self.path),
         ):
             self.assertIn("no-store", response["Cache-Control"])
             # Never the address, with its secret. "no-referrer" would have the browser say
@@ -328,7 +369,7 @@ class LinkTests(ConfirmingTestCase):
         self.sign_in(NEW, self.password, send_link="1")
         second = self.link_to(NEW)
         self.assertNotEqual(second, self.path)
-        Client().post(second)
+        self.press(second)
         self.assert_dead(Client().get(self.path))
 
     def test_deleted_erased_or_given_another_address(self):
@@ -347,43 +388,174 @@ class LinkTests(ConfirmingTestCase):
             with self.subTest(what):
                 do()
                 self.assert_dead(Client().get(self.path))
-                self.assert_dead(Client().post(self.path))
+                self.assert_dead(self.press(self.path))
                 self.assertFalse(self.confirmed(self.cy))
 
     def test_a_link_for_an_address_the_account_no_longer_has(self):
         # Should one ever outlive the change, it still confirms nothing.
         SecretLink.objects.update(email=TYPO)
         self.assert_dead(Client().get(self.path))
-        self.assert_dead(Client().post(self.path))
+        self.assert_dead(self.press(self.path))
         self.assertFalse(self.confirmed(self.cy))
 
     def test_a_link_for_an_address_confirmed_some_other_way_does_nothing(self):
         # As a password chosen through an emailed link will do.
         save(Update(self.cy, {"email_unconfirmed": False}), by=SYSTEM)
         self.assert_dead(Client().get(self.path))
-        self.assert_dead(Client().post(self.path))
+        self.assert_dead(self.press(self.path))
 
     def test_two_requests_with_one_link_at_the_same_moment(self):
         def the_other():
-            self.assertContains(Client().post(self.path), CONFIRMED)
+            self.assertContains(self.press(self.path), CONFIRMED)
 
         with meanwhile(links, "use", the_other):
-            response = Client().post(self.path)
+            response = self.press(self.path)
         self.assert_dead(response)
         lines = Change.objects.filter(record_id=self.cy.pk, part="email_unconfirmed", op="update")
         self.assertEqual(lines.count(), 1)
 
     def test_while_signed_in_as_someone_else(self):
-        response = self.staff.post(self.path)
+        response = self.press(self.path, client=self.staff)
         self.assertContains(response, CONFIRMED)
         self.assertTrue(self.confirmed(self.cy))
         self.assertEqual(self.signed_in_as(self.staff), BEA)
 
     def test_it_still_works_once_email_is_switched_off(self):
         ops.change("email-address", "", by=SYSTEM)
-        self.assertContains(Client().post(self.path), CONFIRMED)
+        self.assertContains(self.press(self.path), CONFIRMED)
         _, response = self.sign_in(NEW, self.password)
         self.assertRedirects(response, "/", fetch_redirect_response=False)
+
+
+class ConfirmPasswordTests(ConfirmingTestCase):
+    """The page asks for the account's password: a stranger at a mistyped address has the
+    link, and not what the staff gave to the person.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.cy, self.password = self.add()
+        self.path = self.link_to(NEW)
+
+    def wrong_tries(self, count):
+        for _ in range(count):
+            self.assertContains(self.press(self.path, WRONG), NOT_THAT)
+
+    def test_the_page_says_which_password_and_what_to_do_without_it(self):
+        response = Client().get(self.path)
+        self.assertContains(response, "Temporary password")
+        self.assertContains(response, "ask the staff for another")
+        self.assertContains(response, 'autocomplete="current-password"')
+
+    def test_the_button_alone_confirms_nothing(self):
+        self.assertContains(Client().post(self.path), "This field is required.")
+        self.assertFalse(self.confirmed(self.cy))
+
+    def test_a_wrong_password_confirms_nothing_and_leaves_the_link_good(self):
+        response = self.press(self.path, "not the one they gave")
+        self.assertContains(response, NOT_THAT)
+        self.assertNotContains(response, "not the one they gave")
+        self.assertFalse(self.confirmed(self.cy))
+        self.assertContains(self.press(self.path), CONFIRMED)
+        self.assertTrue(self.confirmed(self.cy))
+
+    def test_another_persons_password_confirms_nothing(self):
+        self.assertContains(self.press(self.path, RIGHT), NOT_THAT)  # Bea's
+        self.assertFalse(self.confirmed(self.cy))
+
+    def test_the_newest_temporary_password_is_the_one(self):
+        page = f"/people/{self.cy.pk}/temporary-password/"
+        seen = self.staff.get(page).context["seen"]
+        newer = self.staff.post(page, {"seen": seen}).context["password"]
+        self.assertContains(self.press(self.path), NOT_THAT)
+        self.assertContains(self.press(self.path, newer), CONFIRMED)
+
+    def test_it_signs_nobody_in(self):
+        client = Client()
+        response = self.press(self.path, client=client)
+        self.assertContains(response, CONFIRMED)
+        self.assertNotIn("sessionid", response.cookies)
+        self.assertIsNone(self.signed_in_as(client))
+        # A temporary password still has to be replaced.
+        signed_in, response = self.sign_in(NEW, self.password)
+        self.assertRedirects(signed_in.get("/"), "/change-password/", fetch_redirect_response=False)
+
+    def test_wrong_passwords_are_counted_as_wrong_sign_ins(self):
+        for _ in range(2):
+            self.sign_in(NEW, WRONG)
+        self.wrong_tries(3)
+        for response in (self.press(self.path), self.sign_in(NEW, self.password)[1]):
+            self.assertContains(response, LOCKED)
+        self.assertFalse(self.confirmed(self.cy))
+        with at(timezone.now() + datetime.timedelta(minutes=16)):
+            self.assertContains(self.press(self.path), CONFIRMED)
+
+    def test_a_right_password_is_not_counted_as_a_wrong_one(self):
+        before = FailedSignIn.objects.count()
+        self.press(self.path)
+        self.assertEqual(FailedSignIn.objects.count(), before)
+
+    def test_a_busy_site_leaves_the_link_good(self):
+        with every_turn_taken(), self.assertLogs("django.request", "ERROR"):
+            response = self.press(self.path)
+        self.assertContains(response, BUSY, status_code=503)
+        self.assertFalse(FailedSignIn.objects.exists())
+        self.assertContains(self.press(self.path), CONFIRMED)
+
+    def test_an_error_report_shows_no_password(self):
+        reports = []
+
+        def report(sender, request, **kwargs):
+            reporter = ExceptionReporter(request, *sys.exc_info())
+            reports.append(reporter.get_traceback_text() + reporter.get_traceback_html())
+
+        got_request_exception.connect(report)
+        self.addCleanup(got_request_exception.disconnect, report)
+        secret = self.path.split("/")[2]
+        with (
+            mock.patch("people.confirming.save", side_effect=RuntimeError("broke")),
+            self.assertLogs("django.request", "ERROR") as logged,
+        ):
+            self.press(self.path, client=Client(raise_request_exception=False))
+        self.assertIn("RuntimeError", reports[-1])
+        self.assertNotIn(self.password, reports[-1])
+        self.assertNotIn(secret, "\n".join(logged.output))
+
+
+class ConfirmByCommandTests(ConfirmingTestCase):
+    """For whoever looks after the server, when no link can be sent or used."""
+
+    def setUp(self):
+        super().setUp()
+        self.cy, self.password = self.add()
+        self.path = self.link_to(NEW)
+
+    def reset(self, *options):
+        out = StringIO()
+        call_command("reset_sign_in", NEW, *options, stdout=out)
+        return out.getvalue(), re.search("[a-z0-9]{4}(-[a-z0-9]{4}){3}", out.getvalue()).group()
+
+    def test_it_marks_the_address_confirmed(self):
+        said, password = self.reset("--confirm-email")
+        self.assertIn("marked confirmed", said)
+        self.assertNotIn("still to be confirmed", said)
+        self.assertTrue(self.confirmed(self.cy))
+        self.assert_dead(Client().get(self.path))
+        client, response = self.sign_in(NEW, password)
+        self.assertRedirects(response, "/", fetch_redirect_response=False)
+
+    def test_without_the_option_it_says_of_it_and_confirms_nothing(self):
+        said, password = self.reset()
+        self.assertIn("still to be confirmed", said)
+        self.assertIn("--confirm-email", said)
+        self.assertFalse(self.confirmed(self.cy))
+        self.assertContains(self.sign_in(NEW, password)[1], CONFIRM_FIRST)
+
+    def test_the_help_says_when_to_use_it(self):
+        parser = load_command_class("people", "reset_sign_in").create_parser("manage.py", "x")
+        said = " ".join(parser.format_help().split())
+        self.assertIn("--confirm-email", said)
+        self.assertIn("when the site can't send them a link", said)
 
 
 class CorrectingTests(ConfirmingTestCase):
@@ -416,7 +588,7 @@ class CorrectingTests(ConfirmingTestCase):
         self.assert_dead(Client().post(self.old_link))
         self.assertEqual(emails_to(TYPO), [])  # the old address is told nothing
         (email,) = emails_to(NEW)
-        self.assertContains(Client().post(link_in(email)), CONFIRMED)
+        self.assertContains(self.press(link_in(email)), CONFIRMED)
         _, signed_in = self.sign_in(NEW, self.password)
         self.assertEqual(signed_in.status_code, 302)
         line = Change.objects.get(record_id=self.cy.pk, part="email", op="update")
@@ -436,14 +608,14 @@ class CorrectingTests(ConfirmingTestCase):
 
     def test_once_confirmed_it_cannot_be_changed(self):
         seen = str(versions(self.cy)["email"])
-        Client().post(self.old_link)
+        self.press(self.old_link)
         why = "Their email address has been confirmed"
         self.assert_refused(self.correct(seen=seen), why)
         self.assert_refused(self.staff.get(self.page), why)
 
     def test_confirmed_between_the_page_and_the_button(self):
         def they_confirm():
-            Client().post(self.old_link)
+            self.press(self.old_link)
 
         with meanwhile(people_views, "correct_email", they_confirm):
             response = self.correct()
@@ -534,7 +706,7 @@ class CorrectingTests(ConfirmingTestCase):
     def test_the_list_offers_it_only_while_unconfirmed(self):
         link = f'href="{self.page}"'
         self.assertContains(self.staff.get("/people/"), link)
-        Client().post(self.old_link)
+        self.press(self.old_link)
         self.assertNotContains(self.staff.get("/people/"), link)
 
     def test_staff_see_whether_it_is_confirmed_only_where_they_see_the_address(self):
@@ -562,5 +734,5 @@ class CorrectingTests(ConfirmingTestCase):
                 self.assertNotContains(response, TYPO)
                 self.assertNotContains(response, NOT_YET)
                 self.assertNotContains(response, "First they open the link")
-        Client().post(self.old_link)
+        self.press(self.old_link, made.context["password"])
         self.assertNotContains(self.staff.get("/people/"), NOT_YET)
