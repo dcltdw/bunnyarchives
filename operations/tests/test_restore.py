@@ -1736,9 +1736,9 @@ class FromACopyTests(BackupTestCase):
             is_of(Bucket(b"garbage"))
 
 
-class WholeRestoreTests(SimpleTestCase):
-    """`manage.py`'s three commands, as `bunny restore` and `bunny open` run them, each in a
-    process of its own on a database of its own.
+class ASiteOfItsOwn(SimpleTestCase):
+    """`manage.py` run in processes of its own, on a data folder of its own, with storage in a
+    folder. Needs restic.
     """
 
     @classmethod
@@ -1793,30 +1793,28 @@ class WholeRestoreTests(SimpleTestCase):
         )
         return self.manage("shell", "-v", "0", "-c", head + code)
 
+    def restic(self, folder, when, *names):
+        """Send `names` from `folder` to the set of the day `when` is on, as restic itself."""
+        with mock.patch.dict(os.environ, {"RESTIC_PASSWORD": get_key("backup")}):
+            repository = str(self.storage / when.date().isoformat())
+            restic = ["restic", "--no-cache", "--quiet", "--repo", repository]
+            run = {"cwd": folder, "check": True, "stdout": subprocess.DEVNULL, "timeout": 300}
+            environment = os.environ.copy() | {"TZ": "UTC"}
+            if not Path(repository, "config").exists():
+                subprocess.run([*restic, "init"], env=environment, **run)
+            at = f"{when:%Y-%m-%d %H:%M:%S}"
+            subprocess.run([*restic, "backup", "--time", at, *names], env=environment, **run)
+
     def a_damaged_newer_backup(self):
         folder = self.folder / "damaged"
         folder.mkdir()
         (folder / DATABASE).write_bytes(b"not a database" * 100)
         now = datetime.datetime.now(datetime.UTC)
-        with mock.patch.dict(os.environ, {"RESTIC_PASSWORD": get_key("backup")}):
-            subprocess.run(
-                [
-                    "restic",
-                    "--no-cache",
-                    "--quiet",
-                    "--repo",
-                    str(self.storage / now.date().isoformat()),
-                    "backup",
-                    "--time",
-                    f"{now + datetime.timedelta(seconds=1):%Y-%m-%d %H:%M:%S}",
-                    DATABASE,
-                ],
-                cwd=folder,
-                check=True,
-                stdout=subprocess.DEVNULL,
-                env=os.environ.copy() | {"TZ": "UTC"},
-                timeout=300,
-            )
+        self.restic(folder, now + datetime.timedelta(seconds=1), DATABASE)
+
+
+class WholeRestoreTests(ASiteOfItsOwn):
+    """`manage.py`'s three commands, as `bunny restore` and `bunny open` run them."""
 
     def a_site_with_a_backup(self):
         self.manage("migrate", "-v", "0")

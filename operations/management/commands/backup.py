@@ -48,7 +48,7 @@ def _letting_go(lock_fd):
 
 
 class Command(BaseCommand):
-    help = "Back up the database, the settings and the Caddyfile now. The site may be running."
+    help = "Back up the databases, the settings and the Caddyfile now. The site may be running."
     # Django's checks open the database. "--last" must work when that one can't be opened.
     requires_system_checks = []
 

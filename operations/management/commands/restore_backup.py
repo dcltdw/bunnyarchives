@@ -1,4 +1,4 @@
-"""Put the newest good backup where the database is. See operations.restore.
+"""Put the newest good backup where the databases are. See operations.restore.
 
 "sudo bunny restore" runs it, with the site stopped, and then migrate and repeat_removals. The
 site is closed from the start, and stays closed until "sudo bunny open".
@@ -14,7 +14,7 @@ from pathlib import Path
 
 from django.conf import settings
 from django.core.management import BaseCommand, CommandError
-from django.db import connection
+from django.db import connection, connections
 
 from bunnyarchives.keys import BadKey, MissingKey
 from cipherdb.base import Database
@@ -41,7 +41,7 @@ class Command(BaseCommand):
         parser.add_argument(
             "--replace",
             action="store_true",
-            help="replace the database that is here, which is moved aside",
+            help="replace the databases that are here, which are moved aside",
         )
         parser.add_argument(
             "--from",
@@ -107,7 +107,8 @@ class Command(BaseCommand):
                 "writes nothing to them."
             )
         current = self._current(database) if there else None
-        connection.close()
+        for alias in backup.ALIASES.values():
+            connections[alias].close()
         shutil.rmtree(work, ignore_errors=True)
         work.mkdir(mode=0o700)
         if copy:
@@ -129,8 +130,18 @@ class Command(BaseCommand):
             self.stdout.write(
                 f"The database here now holds {current.text}. It is moved aside, not deleted."
             )
-        (name,) = backup.BACKED_UP
-        entries = self._removals(found.folder / name)
+        files = Path(connections[backup.ALIASES[backup.FILES]].settings_dict["NAME"])
+        # A backup from before there were files names none, so any here are only kept aside.
+        restored = found.folder / backup.FILES if backup.FILES in found.names else None
+        if files.exists():
+            if restored is None:
+                self.stdout.write(
+                    "That backup is from before the site kept files, so the uploaded files here "
+                    "are moved aside, not deleted, and none are put back."
+                )
+            else:
+                self.stdout.write("The uploaded files here are moved aside too, not deleted.")
+        entries = self._removals(found.folder / backup.MAIN)
         # Always asked, so that there is a moment to see which backup it is and stop.
         self._confirm(CONFIRM, "to restore that backup")
         if entries:
@@ -140,7 +151,9 @@ class Command(BaseCommand):
         # repeat_removals does nothing that isn't in this.
         closed.agree(entry.name for entry in entries if entry.doable)
         closed.begin_restore(made, copy)
-        restore.put_in_place(found.folder / name, database, aside)
+        restore.put_in_place(
+            found.folder / backup.MAIN, database, aside, also=[(restored, files)]
+        )
         self.stdout.write("The backup is in place.")
 
     def _removals(self, database):

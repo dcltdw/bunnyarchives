@@ -1,11 +1,12 @@
-"""Restoring: which backup is put back, and putting it where the database is.
+"""Restoring: which backup is put back, and putting it where the databases are.
 
 `manage.py restore_backup` does it, run by "sudo bunny restore" with the site stopped. After
 it come the migrations, and repeating what was removed since the backup
 (operations.removals.repeat_missing). See docs/running/restore.md.
 
-Only the database is put back. The settings and the Caddyfile in a backup are the server's that
-made it: a practice server that took them would think it was the real one.
+Only the databases are put back, the main one and that of the uploaded files. A backup from
+before there were files holds the main one alone. The settings and the Caddyfile in a backup are
+the server's that made it: a practice server that took them would think it was the real one.
 """
 
 import errno
@@ -20,13 +21,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from django.conf import settings
-from django.db import DatabaseError, connection
+from django.db import DatabaseError, connection, connections
 from django.db.migrations.loader import MigrationLoader
 
 from cipherdb.base import Database, open_file
 from core import tidy
 from operations import backup, closed, removals
-from operations.copy import BadCopy, check_copy, check_live
+from operations.copy import BadCopy, check_live
 
 # How hard it looks: this many of one day's backups, and this many days that have something.
 TRIES_A_DAY = 6
@@ -97,6 +98,7 @@ class Contents:
 class Found:
     snapshot: backup.Snapshot
     folder: Path  # where its files are now
+    names: tuple[str, ...]  # the databases in it
     contents: Contents
     skipped: tuple[str, ...]  # what is newer and couldn't be used, and why
 
@@ -157,10 +159,10 @@ def find_backup(work: Path, go_older: Callable[[str], bool] = lambda question: F
             _check_room(work, snapshot.size)
             try:
                 _tried(lambda snapshot=snapshot, into=into: _fetch(snapshot, into))
-                for name in backup.BACKED_UP:
-                    check_copy(into / name)
-                (database,) = backup.BACKED_UP
-                unknown = _unknown_changes(into / database)
+                names = backup.check_fetched(into)
+                # The main one says which version made the backup. The other may be ahead of
+                # it, after an update that went back, which does no harm.
+                unknown = _unknown_changes(into / backup.MAIN)
             except (backup.BackupFailed, OSError) as failed:
                 _check_for_full_disk(failed)
                 why = failed.strerror if isinstance(failed, OSError) else failed
@@ -183,7 +185,8 @@ def find_backup(work: Path, go_older: Callable[[str], bool] = lambda question: F
                         f"The backup of {made} has database changes that this version doesn't "
                         f"know ({', '.join(unknown)}), so it was made by a newer version."
                     )
-                return Found(snapshot, into, describe(into / database), tuple(skipped))
+                contents = describe(into / backup.MAIN)
+                return Found(snapshot, into, names, contents, tuple(skipped))
             shutil.rmtree(into, ignore_errors=True)
         if days >= DAYS_TRIED:
             break
@@ -268,36 +271,49 @@ def still_to_send() -> int | None:
     return waiting
 
 
-def put_in_place(new: Path, database: Path, aside: Path) -> None:
+def put_in_place(new: Path, database: Path, aside: Path, *, also=()) -> None:
     """Move the database that is there, if any, into a folder of its own in `aside`, and put
-    the file `new` where it was. Nothing is written over, and nothing is lost if this is cut
-    off anywhere: run again, it finishes.
+    the file `new` where it was. `also` is more such pairs, of a new file and a database; with
+    no new file, that database is only moved aside. Nothing is written over, and nothing is lost
+    if this is cut off anywhere: run again, it finishes.
+
+    Every old one is kept, all in the one folder, before any is replaced.
     """
-    database = Path(database)
-    if database.exists():
+    pairs = [(new, Path(database)), *((other, Path(there)) for other, there in also)]
+    if there := [database for _, database in pairs if database.exists()]:
         aside.mkdir(mode=0o700, parents=True, exist_ok=True)
         kept = Path(tempfile.mkdtemp(prefix=f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-", dir=aside))
-        # These hold changes not yet in the file itself, and go with it.
-        beside = [Path(f"{database}{suffix}") for suffix in ("-wal", "-journal")]
-        if beside := [path for path in beside if path.exists()]:
-            # Copies, not second names: once these are gone from beside the old file, and
-            # until the new one takes its place, whatever opens it must not touch what is kept.
-            for path in (database, *beside):
-                shutil.copyfile(path, kept / path.name)
-                os.chmod(kept / path.name, 0o600)
-                _sync(kept / path.name)
-        else:
-            # A second name for it, so that it stays where it is until the new one does.
-            os.link(database, kept / database.name)
+        for database in there:
+            _keep(database, kept)
         for folder in (kept, aside, aside.parent):
             _sync(folder)
-    # SQLite would take what is beside the old one for part of the new one.
-    for suffix in ("-wal", "-shm", "-journal"):
-        Path(f"{database}{suffix}").unlink(missing_ok=True)
-    os.chmod(new, 0o600)
-    _sync(new)
-    os.replace(new, database)
-    _sync(database.parent)
+    for new, database in pairs:
+        # SQLite would take what is beside the old one for part of the new one.
+        for suffix in ("-wal", "-shm", "-journal"):
+            Path(f"{database}{suffix}").unlink(missing_ok=True)
+        if new is None:
+            database.unlink(missing_ok=True)
+        else:
+            os.chmod(new, 0o600)
+            _sync(new)
+            os.replace(new, database)
+        _sync(database.parent)
+
+
+def _keep(database: Path, kept: Path) -> None:
+    """Put the database, and what is beside it, in the folder `kept` too."""
+    # These hold changes not yet in the file itself, and go with it.
+    beside = [Path(f"{database}{suffix}") for suffix in ("-wal", "-journal")]
+    if beside := [path for path in beside if path.exists()]:
+        # Copies, not second names: once these are gone from beside the old file, and until
+        # the new one takes its place, whatever opens it must not touch what is kept.
+        for path in (database, *beside):
+            shutil.copyfile(path, kept / path.name)
+            os.chmod(kept / path.name, 0o600)
+            _sync(kept / path.name)
+    else:
+        # A second name for it, so that it stays where it is until the new one does.
+        os.link(database, kept / database.name)
 
 
 def clear_aside(now: datetime) -> int:
@@ -381,7 +397,7 @@ def clear_update_copies(now: datetime) -> int:
 
 def _keep_if_they_may_be_needed(due: list[Path], what: str) -> None:
     """Raise tidy.Kept, so that nothing in `due` is deleted, while the site is closed after a
-    restore, which may yet prove to be the wrong one, or unless the database passes its checks
+    restore, which may yet prove to be the wrong one, or unless both databases pass their checks
     now. Those take a while on a big one, so nothing is checked while nothing is due.
     """
     if not due:
@@ -394,7 +410,8 @@ def _keep_if_they_may_be_needed(due: list[Path], what: str) -> None:
         )
     else:
         try:
-            check_live(connection.settings_dict["NAME"])
+            for alias in backup.ALIASES.values():
+                check_live(connections[alias].settings_dict["NAME"], alias)
         except BadCopy as failed:
             why = f"they may be the only good data left. {failed}"
             then = "Delete nothing, and tell whoever writes the program."

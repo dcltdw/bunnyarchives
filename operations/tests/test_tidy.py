@@ -15,7 +15,7 @@ from unittest import mock
 from django.conf import settings
 from django.contrib.sessions.models import Session
 from django.core.management import CommandError, call_command
-from django.db import DatabaseError, OperationalError, connection
+from django.db import DatabaseError, OperationalError, connection, connections
 from django.test import override_settings
 from django.utils import timezone
 from sqlcipher3 import dbapi2 as sqlcipher
@@ -52,6 +52,7 @@ class DamageCase(BunnyTransactionTestCase):
         self.data = Path(folder.name)
         self.database = self.data / "bunnyarchives.sqlite3"
         copy_database(self.database)
+        copy_database(self.data / "bunnyarchives-files.sqlite3", "files")
         self.whole = self.database.read_bytes()
         self.pages = len(self.whole) // PAGE
         self.now = timezone.now()
@@ -78,6 +79,10 @@ class DamageCase(BunnyTransactionTestCase):
         """Has the jobs, run in this process, look at this database and these folders."""
         self.enterContext(override_settings(DATA_DIR=self.data))
         self.enterContext(mock.patch.dict(connection.settings_dict, NAME=str(self.database)))
+        files = str(self.data / "bunnyarchives-files.sqlite3")
+        connections["files"].close()
+        self.enterContext(mock.patch.dict(connections["files"].settings_dict, NAME=files))
+        self.addCleanup(connections["files"].close)  # before the name is put back
 
     def assert_all_kept(self, *said):
         self.assertEqual([path for path in self.old if not path.is_file()], [], said)
@@ -358,19 +363,20 @@ class OtherJobsTests(DamageCase):
         saved = []
         real = copy._check_whole
 
-        def save_meanwhile(opened, path, damaged):
+        def save_meanwhile(opened, path, damaged, database):
             other = connector.open_file(path, "database")
             other.isolation_level = None
             other.execute("PRAGMA busy_timeout = 0")
             other.execute("BEGIN IMMEDIATE")  # fails if anyone else has the write lock
             other.execute("ROLLBACK")
             other.close()
-            saved.append(True)
-            real(opened, path, damaged)
+            saved.append(database)
+            real(opened, path, damaged, database)
 
         with mock.patch("operations.copy._check_whole", save_meanwhile):
             tidy.run(self.now)
-        self.assertEqual(saved, [True, True])
+        # Both databases, before each of the two deletions.
+        self.assertEqual(saved, ["default", "files"] * 2)
         self.assertEqual([path for path in self.old if path.exists()], [])
 
     def test_when_the_tidying_of_the_database_fails_no_copy_is_deleted(self):
