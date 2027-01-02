@@ -48,7 +48,7 @@ def spoil(file_id):
     """Change the bytes kept, and nothing else, as damage that SQLite can't see would."""
     with connections["files"].cursor() as cursor:
         cursor.execute(
-            "UPDATE files_storedfile SET data = %s WHERE id = %s", [b"changed", file_id.hex]
+            "UPDATE files_filebytes SET data = %s WHERE file_id = %s", [b"changed", file_id.hex]
         )
 
 

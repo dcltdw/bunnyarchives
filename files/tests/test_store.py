@@ -12,9 +12,10 @@ from unittest import mock
 
 from django.conf import settings
 from django.core.management import CommandError, call_command
-from django.db import connection, connections, models
+from django.db import DatabaseError, connection, connections, models
 from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.operations import AddField, AddIndex, CreateModel
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from sqlcipher3 import dbapi2 as sqlcipher
 
@@ -24,7 +25,7 @@ from core.models import Role
 from core.save import SYSTEM, Create, save
 from core.testing import BunnyTransactionTestCase
 from files import store
-from files.models import StoredFile
+from files.models import FileBytes, StoredFile
 
 SECRET = b"penicillin-allergy-of-ada@example.org " * 200
 DAY = datetime.timedelta(days=1)
@@ -64,6 +65,33 @@ class KeepingTests(BunnyTransactionTestCase):
         self.assertIsNone(row.unused_since)
         self.assertLess(timezone.now() - row.stored_at, datetime.timedelta(minutes=1))
 
+    def test_the_bytes_are_in_a_table_of_their_own(self):
+        # So that looking through the files, which the tidy does each day, reads none of them.
+        kept = store.keep(SECRET)
+        self.assertEqual(
+            [field.column for field in StoredFile._meta.concrete_fields],
+            ["id", "size", "sha256", "stored_at", "unused_since"],
+        )
+        self.assertEqual(bytes(FileBytes.objects.get(file_id=kept).data), SECRET)
+
+    def test_if_the_bytes_cannot_be_written_nothing_is_kept(self):
+        raw(
+            "CREATE TEMP TRIGGER made_up BEFORE INSERT ON files_filebytes "
+            "BEGIN SELECT RAISE(ABORT, 'made up'); END"
+        )
+        self.addCleanup(raw, "DROP TRIGGER made_up")
+        with self.assertRaisesMessage(DatabaseError, "made up"):
+            store.keep(SECRET)
+        self.assertEqual(StoredFile.objects.count(), 0)
+
+    def test_one_with_no_bytes_is_damaged(self):
+        kept = store.keep(SECRET)
+        FileBytes.objects.all().delete()
+        with self.assertLogs("files", "ERROR"), self.assertRaises(store.Damaged):
+            store.read(kept)
+        connections["files"].ensure_connection()
+        self.assertEqual(store.damaged_in(connections["files"].connection), [str(kept)])
+
     def test_each_is_kept_apart_even_if_the_same(self):
         self.assertNotEqual(store.keep(SECRET), store.keep(SECRET))
 
@@ -72,10 +100,13 @@ class KeepingTests(BunnyTransactionTestCase):
             store.read(uuid.uuid4())
 
     def test_one_whose_bytes_are_not_what_was_kept_is_refused_and_logged(self):
-        for column, value in (("data", SECRET[:-1] + b"!"), ("size", 1)):
+        for table, column, key, value in (
+            ("files_filebytes", "data", "file_id", SECRET[:-1] + b"!"),
+            ("files_storedfile", "size", "id", 1),
+        ):
             with self.subTest(column):
                 kept = store.keep(SECRET)
-                raw(f"UPDATE files_storedfile SET {column} = %s WHERE id = %s", [value, kept.hex])
+                raw(f"UPDATE {table} SET {column} = %s WHERE {key} = %s", [value, kept.hex])
                 with self.assertLogs("files", "ERROR") as logs:
                     with self.assertRaises(store.Damaged) as refused:
                         store.read(kept)
@@ -86,7 +117,7 @@ class KeepingTests(BunnyTransactionTestCase):
 
     def test_the_damaged_ones_are_found_in_a_copy_of_the_database(self):
         good, bad = store.keep(b"good"), store.keep(b"bad")
-        raw("UPDATE files_storedfile SET data = %s WHERE id = %s", [b"mad", bad.hex])
+        raw("UPDATE files_filebytes SET data = %s WHERE file_id = %s", [b"mad", bad.hex])
         connections["files"].ensure_connection()
         self.assertEqual(store.damaged_in(connections["files"].connection), [str(bad)])
         self.assertNotEqual(good, bad)
@@ -97,8 +128,9 @@ class KeepingTests(BunnyTransactionTestCase):
             alias: set(connections[alias].introspection.table_names())
             for alias in ("default", "files")
         }
-        self.assertIn("files_storedfile", tables["files"])
-        self.assertNotIn("files_storedfile", tables["default"])
+        for table in ("files_storedfile", "files_filebytes"):
+            self.assertIn(table, tables["files"])
+            self.assertNotIn(table, tables["default"])
         self.assertNotIn("people_person", tables["files"])
         self.assertNotIn("core_change", tables["files"])
         self.assertNotEqual(files_path(), Path(connection.settings_dict["NAME"]))
@@ -242,6 +274,7 @@ class MigrateTests(BunnyTransactionTestCase):
         self.manage("migrate", "-v", "0")
         opened = sqlcipher.connect(self.files)
         opened.execute(f"""PRAGMA key = "x'{get_key("database")}'" """)
+        opened.execute("DROP TABLE files_filebytes")
         opened.execute("DROP TABLE files_storedfile")
         opened.execute("DELETE FROM django_migrations WHERE app = 'files'")
         opened.commit()
@@ -347,6 +380,39 @@ class ForgettingTests(InUseTestCase):
         # Only once it has been seen unused for over a day.
         self.assertEqual(self.tidy_at(self.start + DAY / 24 + DAY), 0)
         self.assertEqual(self.tidy_at(self.start + DAY / 24 + DAY * 1.01), 1)
+
+    def test_looking_and_marking_never_touch_the_bytes(self):
+        used, unused = self.keep(), self.keep()
+        self.used = [used]
+        wrote_something(self.start)
+        with CaptureQueriesContext(connections["files"]) as marking:
+            self.assertEqual(store.forget_unused(self.start), 0)
+        self.assertIsNotNone(StoredFile.objects.get(pk=unused).unused_since)
+        self.used = [used, unused]
+        with CaptureQueriesContext(connections["files"]) as unmarking:
+            self.assertEqual(store.forget_unused(self.start), 0)
+        said = " ".join(query["sql"] for query in [*marking, *unmarking])
+        self.assertIn("files_storedfile", said)  # the control: these are the queries
+        self.assertNotIn("files_filebytes", said)
+
+    def test_the_bytes_go_with_the_file(self):
+        used, _ = self.keep(data=b"used"), self.keep(data=b"unused")
+        self.used = [used]
+        self.tidy_at(self.start)
+        self.assertEqual(self.tidy_at(self.start + 2 * DAY), 1)
+        self.assertEqual([row.file_id for row in FileBytes.objects.all()], [used])
+
+    def test_the_file_and_its_bytes_go_together_or_not_at_all(self):
+        kept = self.keep()
+        self.tidy_at(self.start)
+        raw(
+            "CREATE TEMP TRIGGER made_up BEFORE DELETE ON files_storedfile "
+            "BEGIN SELECT RAISE(ABORT, 'made up'); END"
+        )
+        self.addCleanup(raw, "DROP TRIGGER made_up")
+        with self.assertRaises(tidy.Kept):
+            self.tidy_at(self.start + 2 * DAY)
+        self.assertEqual(store.read(kept), b"made up")
 
     def test_one_used_again_is_counted_afresh(self):
         again = self.keep()

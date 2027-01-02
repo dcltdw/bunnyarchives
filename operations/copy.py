@@ -43,7 +43,7 @@ COPY_SECONDS = 300
 # a wrong name, and the other database in this one's place, pass SQLite's own checks.
 _TABLES = {
     "default": ("django_migrations", "core_change"),
-    "files": ("django_migrations", "files_storedfile"),
+    "files": ("django_migrations", "files_storedfile", "files_filebytes"),
 }
 
 # Run on its own, with nothing of this program's: pairs of names, each copied in turn.

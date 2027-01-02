@@ -19,7 +19,7 @@ from django.views.decorators.debug import sensitive_variables
 
 from core import tidy
 from core.models import Change, PartVersion
-from files.models import StoredFile
+from files.models import FileBytes, StoredFile
 
 # How long a file has to have been seen unused before it is forgotten.
 UNUSED_FOR = datetime.timedelta(days=1)
@@ -46,21 +46,25 @@ class Damaged(Missing):
 @sensitive_variables()
 def keep(data: bytes) -> uuid.UUID:
     """Keep these bytes, and return the id to name them by. Keep first, then save the record."""
-    return StoredFile.objects.create(
-        size=len(data),
-        sha256=hashlib.sha256(data).hexdigest(),
-        data=data,
-        stored_at=timezone.now(),
-    ).pk
+    with transaction.atomic(using=StoredFile.objects.db):
+        kept = StoredFile.objects.create(
+            size=len(data), sha256=hashlib.sha256(data).hexdigest(), stored_at=timezone.now()
+        )
+        FileBytes.objects.create(file=kept, data=data)
+    return kept.pk
 
 
 @sensitive_variables()
 def read(file_id) -> bytes:
     """The bytes kept as `file_id`. Raises Missing, or Damaged if they aren't as kept."""
-    row = StoredFile.objects.filter(pk=file_id).values_list("data", "size", "sha256").first()
+    row = (
+        StoredFile.objects.filter(pk=file_id)
+        .values_list("content__data", "size", "sha256")
+        .first()
+    )
     if row is None:
         raise Missing(f"There is no file {file_id}.")
-    data = bytes(row[0])
+    data = None if row[0] is None else bytes(row[0])
     if not _as_kept(data, row[1], row[2]):
         # The id says which, and nothing of what is in it. The next backup finds it too, and
         # doesn't count as good (operations.backup), which the alerts notice.
@@ -74,11 +78,13 @@ def damaged_in(opened) -> list[str]:
     """The ids of the files that aren't as they were kept, in a file database opened by itself
     (cipherdb.base.open_file), such as a copy for a backup. One file is held at a time.
     """
-    table = StoredFile._meta.db_table
+    files, contents = StoredFile._meta.db_table, FileBytes._meta.db_table
     damaged = []
-    for (key,) in opened.execute(f"SELECT id FROM {table}").fetchall():
+    for (key,) in opened.execute(f"SELECT id FROM {files}").fetchall():
         data, size, sha256 = opened.execute(
-            f"SELECT data, size, sha256 FROM {table} WHERE id = ?", (key,)
+            f"SELECT data, size, sha256 FROM {files} LEFT JOIN {contents} ON file_id = id "
+            "WHERE id = ?",
+            (key,),
         ).fetchone()
         if not _as_kept(data, size, sha256):
             damaged.append(str(uuid.UUID(key)))
@@ -178,6 +184,7 @@ def _forget(used, now, newest) -> int:
             for batch in _batches(keys):
                 StoredFile.objects.filter(pk__in=batch).update(unused_since=since)
         for batch in _batches(due):
+            FileBytes.objects.filter(pk__in=batch).delete()
             StoredFile.objects.filter(pk__in=batch).delete()
     return len(due)
 
