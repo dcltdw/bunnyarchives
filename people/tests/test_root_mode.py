@@ -25,6 +25,7 @@ from core.models import AwaitingMerge, Change, Role, RootLogEntry
 from core.save import SYSTEM, Actor, Create, Delete, Restore, Update, save, versions
 from core.testing import BunnyTestCase
 from events.models import Event
+from files import store
 from mail.models import Email
 from people.models import FailedSignIn, Person
 from people.sign_in import end_sign_ins, set_password
@@ -40,6 +41,7 @@ from people.tests.helpers import (
     weaker,
 )
 from people.tests.test_second_step import CodeClock
+from writing.models import Document
 
 ADA, BEA, CAT, DAN = "ada@example.org", "bea@example.org", "cat@example.org", "dan@example.org"
 ENTER, LEAVE = "/root-mode/", "/root-mode/leave/"
@@ -507,6 +509,7 @@ class LookTests(RootModeTestCase):
             "event_id": Event.objects.get().pk,
             "skill_id": Skill.objects.get().pk,
             "character_id": Character.objects.get().pk,
+            "document_id": Document.objects.get().pk,
         }
         shown = {}
         for route in self.routes(get_resolver("bunnyarchives.urls").url_patterns):
@@ -534,6 +537,10 @@ class LookTests(RootModeTestCase):
         sheets.create(made, by=SYSTEM)
         # Submitted, so that the page to answer it is there.
         sheets.submit(made, sheets.submission(made), by=SYSTEM)
+        # With a PDF, so that its address sends the file, which is no page.
+        letter = Document(owner_id=self.ada.pk, title="Made Up Letter")
+        letter.file_id = store.keep(b"%PDF-1.4 made up")
+        save(Create(letter), by=SYSTEM)
         every = {
             "home",
             "sign_in",
@@ -579,6 +586,13 @@ class LookTests(RootModeTestCase):
             "npc_list",
             "new_npc",
             "print_character",
+            # The steps a document takes are buttons' presses, and its PDF is a file.
+            "document_list",
+            "show_document",
+            "new_document",
+            "edit_document",
+            "issue_document",
+            "replace_document",
             # The setup wizard's: on a site that is set up, each is the "not found" page.
             "setup",
             "setup_site",
