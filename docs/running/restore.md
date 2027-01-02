@@ -589,6 +589,13 @@ Temporary password (shown only now): ...
 
 Sign in with that password, hyphens included, choose your own, and set up the app again.
 
+**If it says that your email address has yet to be confirmed**, you confirmed it after the backup
+was made. A closed site sends no link, so add `--confirm-email` to the command:
+
+```sh
+sudo bunny manage reset_sign_in --confirm-email <EMAIL>
+```
+
 ## 5. Payments from Stripe
 
 *Nothing to do yet: the site takes no payments. The piece that adds them (piece 19) writes this
@@ -638,6 +645,10 @@ Go through all of these: on the site in root mode, and on the server.
 3. **Everyone in a *password-changed* line can't sign in** until they are given a new password:
    open the **People** menu at the top of the site, then **People**, then **Set a temporary
    password** beside their name. Note who they are, to do it and tell them.
+
+   **An account whose address was confirmed after the backup is unconfirmed again**, and needs a
+   new link. Once the site is open, signing in offers to send one. On its page they type their
+   password, or the temporary one that you set.
 4. **Everything else saved after the backup is gone**: new accounts, edits, things given to
    people. Make again what matters.
 5. Open **People's access**: the right people hold root and the other Roles.

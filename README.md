@@ -144,15 +144,23 @@ address that already has an account is answered the same way and takes as long, 
 that it has one, so the pages don't say who has an account.
 
 **Accounts set up by staff.** While the site can send email, such an account has to confirm its
-address before anyone can sign in to it, with a link that works once, for 7 days. Signing in with
-the right password says so, and offers to send another. Accounts made before the site could send
-email, and those made by the setup wizard or a command, count as confirmed.
+address before anyone can sign in to it: open the link sent there, type the temporary password the
+staff gave, and press the button. The link works once, for 7 days, and signs nobody in. Typing the
+password means that a stranger who gets the email, at a mistyped address, can't confirm the account.
+Signing in with the right password says that the address has yet to be confirmed, and offers to send
+another link.
+
+Accounts made by the setup wizard or a command count as confirmed, as do those made while the site
+can't send email: before it is set up, and on a practice server or a site closed after a restore.
+If the site can no longer send, or someone can't receive the link, `reset_sign_in` with
+`--confirm-email` (under **An authenticator app**, below) marks the address confirmed.
 
 Opening a link changes nothing: only pressing its button does, as programs that scan email open
 links. A link stops working when it is used, when it runs out, when its account is deleted or
 details of it erased or its address changed, and when a backup is restored.
 
-Ten such emails an hour can be asked for from one internet address, and three for one email
+Ten such emails an hour can be asked for from one internet address. Three an hour can be asked for
+one email address, of each kind: links to finish signing up don't use up those that confirm an
 address. Past ten the visitor is told to wait. Past three nothing more is sent, and sign-up says
 what it always says.
 
@@ -202,6 +210,10 @@ is printed once. Their old password stops working too, so that whoever else knew
 app of their own. In root mode, **People** has **Reset their sign-in**, which does the same on a page,
 for any account but your own.
 
+Someone whose email address is still unconfirmed has to open the link sent to it before the temporary
+password signs them in. Where the site can't send them one, or they can't receive it, and you know
+that the address is theirs, add `--confirm-email`.
+
 Ten wrong codes for one account within 15 minutes, from any addresses, stop further codes for a
 while. Only someone who has the account's password gets as far as a code, so if this happens to
 someone who didn't type those codes, another person has their password and can keep them out. A
@@ -234,7 +246,8 @@ menu then has **People**, which lists everyone's name and email address, and **A
 - **Add an account** asks for a name and an email address, and shows a temporary password. It is
   shown only once: copy it before you leave the page. To try it, sign in with it in a private window,
   where you are asked to choose your own password before anything else. If the site can send
-  email, the address has to be confirmed first, by the link that is sent to it.
+  email, the address has to be confirmed first: by the link that is sent to it, on whose page the
+  temporary password is typed.
 - Until it is confirmed, **Correct their email address** on **People** puts a mistyped one right.
   The link sent to the old address stops working, and another goes to the new one. It is refused
   where setting a temporary password would be, as it too would be a way into the account.

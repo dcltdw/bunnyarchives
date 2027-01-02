@@ -14,9 +14,10 @@ starts a fresh one.
 ### Added
 
 - **Email addresses are confirmed.** Once the site can send email, an account that staff make
-  can't be signed in to until the link sent to its address has been opened and its button
-  pressed. Accounts made before that, and by the setup wizard, count as confirmed. Until it is,
-  someone with `AccountManager` can correct a mistyped address.
+  can't be signed in to until the link sent to its address has been opened, the temporary
+  password typed there and the button pressed. Accounts made before that, and by the setup wizard,
+  count as confirmed. Until it is, someone with `AccountManager` can correct a mistyped address.
+  Where the site can't send the link, `sudo bunny manage reset_sign_in` has `--confirm-email`.
 - **Safe sign-up.** Signing up now makes no account until the emailed link is opened and the
   chosen password typed, says the same whether or not the address has an account, and is limited
   for each internet address and email address. The sign-up page stays closed until the site can
