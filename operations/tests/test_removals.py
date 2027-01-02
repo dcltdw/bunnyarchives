@@ -21,6 +21,7 @@ from django.db import transaction
 from django.test import SimpleTestCase
 from django.utils import timezone
 
+from characters.models import Skill
 from core import tidy
 from core.grants import give, take_away
 from core.models import (
@@ -287,6 +288,7 @@ class NotingTests(Elsewhere, BunnyTestCase):
             "setup_state": lambda: SetupState.objects.get(),
             "site_logo": lambda: SiteLogo(picture="bWFkZSB1cA=="),
             "event": lambda: Event(name="Made Up Night", starts_at=STARTS, ends_at=ENDS),
+            "skill": lambda: Skill(name="Made Up Art"),
             "person": lambda: self.person,  # last: the others belong to them
         }
         whose = {
