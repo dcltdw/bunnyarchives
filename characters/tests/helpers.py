@@ -5,7 +5,7 @@ import re
 
 from django.test import Client
 
-from characters import sheets
+from characters import sheets, standing
 from characters.models import Character, HeldSkill, Skill
 from core.grants import give
 from core.policies import change
@@ -96,6 +96,13 @@ def submitted(made):
 def approved(made, approver):
     submitted(made)
     sheets.approve(made, sheets.fingerprint(made), by=acting(approver))
+    return made
+
+
+def activated(made, approver):
+    """Approved, and made active by its player."""
+    approved(made, approver)
+    standing.activate(made, by=acting(made.owner))
     return made
 
 

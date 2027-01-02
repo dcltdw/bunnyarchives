@@ -101,6 +101,9 @@ class Character(Record):
         "retired_by_staff": Part(PartKind.STATE),
     }
 
+    def only_some_may_read(self):
+        return self.npc  # who is a player's to know of no NPC
+
 
 class StaffNotes(Record):
     """What staff have written about a character, which its player never sees or learns of.
@@ -140,3 +143,6 @@ class HeldSkill(Record):
     kind = "held_skill"
     parent_field = "character"
     parts = {"character": Part(PartKind.STATE), "skill": Part(PartKind.STATE)}
+
+    def only_some_may_read(self):
+        return self.character.npc

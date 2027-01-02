@@ -1064,6 +1064,7 @@ class ListAndDeleteTests(SheetPageTestCase):
         self.assertTrue(notes_of(self.mine).deleted)
 
     def test_only_a_speculative_one_is_offered_and_deleted(self):
+        approved(self.mine, self.approver.person)
         set_(self.mine, standing="active")
         shown = self.player.get(address(self.mine))
         self.assertNotContains(shown, address(self.mine, "delete/"))
@@ -1072,7 +1073,7 @@ class ListAndDeleteTests(SheetPageTestCase):
             response = client.post(address(self.mine, "delete/"), {"confirm": "1"})
             self.assertContains(response, "Only a speculative character can be deleted.")
         self.assertFalse(stored(self.mine).deleted)
-        set_(self.mine, standing="speculative")
+        fresh = character(self.player.person, "Ash")
         self.assertRedirects(
-            self.staff.post(address(self.mine, "delete/"), {"confirm": "1"}), LIST
+            self.staff.post(address(fresh, "delete/"), {"confirm": "1"}), LIST
         )

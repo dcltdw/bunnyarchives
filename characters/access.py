@@ -1,7 +1,11 @@
 """Who may do what with skills and with characters (§6).
 
-A character is its player's and staff's to see and change: to anyone else its pages are
-answered as addresses with nothing at them are. Staff notes are for staff alone.
+A PC is its player's and staff's to see and change. An NPC is staff's alone: its owner's only
+while they hold Staff. To anyone else a character's pages are answered as addresses with
+nothing at them are. Staff notes are for staff alone.
+
+A PC's player makes it active, and retires it, as a CharacterApprover may too. Who brings it
+back goes by who retired it. An NPC's standing and owner are any staff's to change.
 
 Players see the committed skills that aren't custom. A Draft is its owner's alone (§23). An
 ordinary skill is changed by a CatalogEditor, and a custom one by a CustomSkillCreator: neither
@@ -35,6 +39,49 @@ class _IsCustom(Rule):
 
     def takes(self):
         return "a custom skill" if self.custom else "a skill that isn't custom"
+
+
+class _Player(Owner):
+    """The viewer is a PC's player. An NPC has none: its owner sees it only as staff."""
+
+    def judge(self, viewer, record):
+        if record is not None and record.npc:
+            return False, Because.WRONG_KIND, ""
+        return super().judge(viewer, record)
+
+    def takes(self):
+        return "being its player"
+
+
+class _IsNpc(Rule):
+    """The character is an NPC, or, given False, a PC. Of no character at all, neither."""
+
+    def __init__(self, npc):
+        self.npc = npc
+
+    def judge(self, viewer, record):
+        if record is not None and record.npc is self.npc:
+            return True, Because.KIND, f"it is {'an NPC' if self.npc else 'a PC'}"
+        return False, Because.WRONG_KIND, ""
+
+    def takes(self):
+        return "an NPC" if self.npc else "a PC"
+
+
+class _RetiredByStaff(Rule):
+    """A CharacterApprover retired the character, or, given False, nobody but its player did."""
+
+    def __init__(self, by_staff):
+        self.by_staff = by_staff
+
+    def judge(self, viewer, record):
+        if record is not None and record.retired_by_staff is self.by_staff:
+            who = "a character approver" if self.by_staff else "nobody but its player"
+            return True, Because.KIND, f"{who} retired it"
+        return False, Because.WRONG_KIND, ""
+
+    def takes(self):
+        return "one that a character approver retired" if self.by_staff else "one that wasn't"
 
 
 class _OrNone(Rule):
@@ -99,8 +146,12 @@ declare(
     "put back this skill",
 )
 
-# A character's owner is its player.
-_THEIRS_OR_STAFF = AnyOf(Owner(), NeedsTags("Staff"))
+# A PC's owner is its player. An NPC's may be someone who has since stopped being staff, who
+# then sees it no more than anyone else does.
+_PC, _NPC = _IsNpc(False), _IsNpc(True)
+_THEIRS_OR_STAFF = AnyOf(_Player(), NeedsTags("Staff"))
+_STAFF_NPC = AllOf(_NPC, NeedsTags("Staff"))
+_APPROVER = NeedsTags("CharacterApprover")
 
 declare("character.list", SignedIn(), "see your characters")
 declare("character.list_all", NeedsTags("Staff"), "see everyone's characters")
@@ -112,5 +163,28 @@ declare("character.submit", Owner(), "submit this character for approval")
 declare("character.approve", NeedsTags("CharacterApprover"), "approve characters")
 declare("character.change_locked", NeedsTags("Staff"), "change a locked skill")
 declare("character.give_custom", NeedsTags("Staff", "CustomSkillCreator"), "give a custom skill")
+declare(
+    "character.activate",
+    AnyOf(_Player(), _STAFF_NPC),
+    "make this character active",
+)
+declare(
+    "character.retire",
+    AnyOf(_Player(), AllOf(_PC, _APPROVER), _STAFF_NPC),
+    "retire this character",
+)
+declare(
+    "character.bring_back",
+    AnyOf(
+        AllOf(_Player(), _RetiredByStaff(False)),
+        AllOf(_PC, _RetiredByStaff(True), _APPROVER),
+        _STAFF_NPC,
+    ),
+    "bring back this character",
+)
+declare("character.set_standing", _STAFF_NPC, "choose an NPC's standing")
+declare("character.hand_over", _STAFF_NPC, "hand an NPC to someone else")
+declare("character.list_npcs", NeedsTags("Staff"), "see the NPCs")
+declare("character.create_npc", NeedsTags("Staff"), "make an NPC")
 declare("staff_notes.read", NeedsTags("Staff"), "see staff notes")
 declare("staff_notes.edit", NeedsTags("Staff"), "change staff notes")

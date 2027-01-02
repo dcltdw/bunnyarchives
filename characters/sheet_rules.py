@@ -1,12 +1,14 @@
 """What a character sheet may be, checked after every save, however it was saved.
 
-Who may change a sheet at all is for the page to ask. Three things turn on who is saving and
+Who may change a sheet at all is for the page to ask. Four things turn on who is saving and
 are held here all the same, so that no other way of saving gets round them: who may take off a
-locked skill, who may give a custom one, and who may approve a character or ask for changes.
-None of the three holds the program itself, which repeats removals after a restore. The steps
-that change a sheet are in characters.sheets.
+locked skill, who may give a custom one, who may approve a character or ask for changes, and
+who may change its standing. None of the four holds the program itself, which repeats removals
+after a restore. The steps that change a sheet are in characters.sheets, and those that change
+whether a character is in play in characters.standing.
 """
 
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db.models import Count
 from django.db.models.functions import Lower
@@ -29,6 +31,13 @@ APPROVAL_STEPS = {
     Character.CHANGES_REQUESTED: {Character.AWAITING},
 }
 
+# The steps a PC's standing takes (§6, §13). Nothing goes back to Speculative.
+STANDING_STEPS = {
+    (Character.SPECULATIVE, Character.ACTIVE): "character.activate",
+    (Character.ACTIVE, Character.RETIRED): "character.retire",
+    (Character.RETIRED, Character.ACTIVE): "character.bring_back",
+}
+
 NEEDS_NAME = "The character needs a name."
 NEEDS_CHANGES = "Say what should be changed."
 NEEDS_NOTES = "A character is made with its staff notes."
@@ -42,6 +51,19 @@ ONLY_SPECULATIVE = "Only a speculative character can be deleted."
 NOT_ON_LIST = "That skill isn't on the list, so it wasn't added."
 HELD_ALREADY = "That skill is on this sheet already."
 NOT_ALTERED = "A skill on a sheet isn't altered: take it off and add the other."
+NEEDS_APPROVAL = "A character has to be approved before it can be made active."
+NOT_THAT_WAY = "A character goes from Speculative to Active, and then between Active and Retired."
+ONLY_PLAYER_ACTIVATES = "Only its player can make a character active."
+ONLY_RETIRERS = "Only its player or a character approver can retire a character."
+STAFF_RETIRED = (
+    "A character approver retired this character, so only a character approver can bring it "
+    "back."
+)
+PLAYER_RETIRED = "Its player retired this character, so only they can bring it back."
+WHO_RETIRED = "Who retired a character is written down when it is retired, and not changed."
+ONLY_STAFF_STANDING = "Only staff can change an NPC's standing."
+PC_KEPT = "A PC stays with its player. Only an NPC can be handed over."
+OWNER_NOT_STAFF = "Only someone who holds the Staff tag can own an NPC."
 
 
 def held(character) -> list[HeldSkill]:
@@ -95,7 +117,35 @@ def is_locked(held_skill: HeldSkill, players_change=None) -> bool:
     )
 
 
-def _may_not(by, action: str) -> bool:
+def may_own_npcs(person_id) -> bool:
+    """Whether this account may be given an NPC: one that isn't deleted, and holds Staff.
+
+    An account's details are erased only once it is deleted, so an erased one is neither.
+    """
+    live = get_user_model().objects.filter(pk=person_id)
+    return live.exists() and "Staff" in tags_of(person_id)
+
+
+def active_of(owner_id, *, other_than=None) -> Character | None:
+    """The player's active PC, if they have one, `other_than` that with this ID."""
+    found = Character.objects.filter(owner=owner_id, npc=False, standing=Character.ACTIVE)
+    return found.exclude(pk=other_than).first()
+
+
+def active_already(active: Character, *, yours: bool) -> str:
+    """Why a player's second character isn't made active: it names the first."""
+    if yours:
+        return (
+            f"“{active.name}” is your active character already. Retire it first: you have "
+            "one at a time."
+        )
+    return (
+        f"“{active.name}” is this player's active character already. Retire it first: a "
+        "player has one at a time."
+    )
+
+
+def _may_not(by, action: str, record=None) -> bool:
     """Whether a person is saving who may not do `action`. The program itself is not held to it.
 
     No tag asked about this way needs a code.
@@ -104,7 +154,7 @@ def _may_not(by, action: str) -> bool:
         return False
     held_tags = tags_of(by.person_id)
     viewer = Viewer(by.person_id, held_tags, held_tags - NEEDS_SECOND_STEP, by.root_mode)
-    return not may(viewer, action).allowed
+    return not may(viewer, action, record).allowed
 
 
 def _live(character_id):
@@ -185,6 +235,60 @@ def _time_of_approval(character):
     return version.values_list("made_at", flat=True).get()
 
 
+def _check_standing(character, was, by):
+    """Who may move a character, and where to. `was` is None for a new one.
+
+    A PC is in play, or has been, only once approved. An NPC is moved by staff as they like.
+    """
+    old = was.standing if was else Character.SPECULATIVE
+    moved = character.standing != old
+    retired = character.standing == Character.RETIRED
+    if character.retired_by_staff and (character.npc or not retired):
+        raise Refusal(WHO_RETIRED)
+    if character.npc:
+        if moved and was is not None and _may_not(by, "character.set_standing", character):
+            raise Refusal(ONLY_STAFF_STANDING)
+        return
+    if character.standing != Character.SPECULATIVE and character.approval != Character.APPROVED:
+        raise Refusal(NEEDS_APPROVAL)
+    if not moved:
+        if was is not None and character.retired_by_staff != was.retired_by_staff:
+            raise Refusal(WHO_RETIRED)
+        return
+    step = STANDING_STEPS.get((old, character.standing))
+    if step is None:
+        raise Refusal(NOT_THAT_WAY)
+    # Asked of the character as it was: who retired it says who may bring it back.
+    if was is not None and _may_not(by, step, was):
+        if step == "character.activate":
+            raise Refusal(ONLY_PLAYER_ACTIVATES)
+        if step == "character.retire":
+            raise Refusal(ONLY_RETIRERS)
+        raise Refusal(STAFF_RETIRED if was.retired_by_staff else PLAYER_RETIRED)
+    # By anyone but its player, it is staff who retire it.
+    if retired and by.person_id is not None:
+        if character.retired_by_staff != (by.person_id != character.owner_id):
+            raise Refusal(WHO_RETIRED)
+
+
+def _check_one_active(character, by):
+    """One active PC for each player (§6). NPCs don't count."""
+    if character.npc or character.standing != Character.ACTIVE:
+        return
+    if other := active_of(character.owner_id, other_than=character.pk):
+        raise Refusal(active_already(other, yours=by.person_id == character.owner_id))
+
+
+def _check_owner(character, was):
+    """A PC keeps its player. An NPC's new owner must be staff (§6)."""
+    if was is None or character.owner_id == was.owner_id:
+        return
+    if not character.npc:
+        raise Refusal(PC_KEPT)
+    if not may_own_npcs(character.owner_id):
+        raise Refusal(OWNER_NOT_STAFF)
+
+
 def _approved_as(character):
     return character.approval, character.approved_at, character.approved_skills
 
@@ -214,6 +318,7 @@ def _check_characters(ops, by, stood):
         was = stood.get(character.pk)
         if was is not None and character.npc != was.npc:
             raise Refusal(KIND_KEPT)
+        _check_owner(character, was)
         if character.deleted:
             # By a person. The program, repeating a removal after a restore, is not held to
             # it: what was removed has to stay removed, however the backup has it.
@@ -225,9 +330,13 @@ def _check_characters(ops, by, stood):
             erasing = isinstance(op, Purge)
             if isinstance(op, (Create, Update)) or (erasing and by.person_id is not None):
                 _check_approval(character, was, by, erasing=erasing)
+            if isinstance(op, (Create, Update)):
+                _check_standing(character, was, by)
             continue
         _check_values(character)
         _check_approval(character, was, by)
+        _check_standing(character, was, by)
+        _check_one_active(character, by)
         if isinstance(op, Create):
             if not StaffNotes.objects.filter(character=character).exists():
                 raise Refusal(NEEDS_NOTES)
