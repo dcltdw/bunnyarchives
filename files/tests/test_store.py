@@ -12,7 +12,7 @@ from unittest import mock
 
 from django.conf import settings
 from django.core.management import CommandError, call_command
-from django.db import DatabaseError, connection, connections, models
+from django.db import DatabaseError, connection, connections, models, transaction
 from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.operations import AddField, AddIndex, CreateModel
 from django.test.utils import CaptureQueriesContext
@@ -23,7 +23,7 @@ from bunnyarchives.keys import get_key
 from core import tidy
 from core.models import Role
 from core.save import SYSTEM, Create, save
-from core.testing import BunnyTransactionTestCase
+from core.testing import BunnyTestCase, BunnyTransactionTestCase
 from files import store
 from files.models import FileBytes, StoredFile
 
@@ -91,6 +91,12 @@ class KeepingTests(BunnyTransactionTestCase):
             store.read(kept)
         connections["files"].ensure_connection()
         self.assertEqual(store.damaged_in(connections["files"].connection), [str(kept)])
+
+    def test_keeping_inside_a_transaction_on_the_main_database_is_refused(self):
+        # It would hold off all saving for as long as the file takes to be written.
+        with transaction.atomic(), self.assertRaisesMessage(RuntimeError, "outside it"):
+            store.keep(SECRET)
+        self.assertEqual(StoredFile.objects.count(), 0)
 
     def test_each_is_kept_apart_even_if_the_same(self):
         self.assertNotEqual(store.keep(SECRET), store.keep(SECRET))
@@ -189,6 +195,15 @@ class KeepingTests(BunnyTransactionTestCase):
         self.assertFalse(router.allow_migrate("default", "files"))
         self.assertFalse(router.allow_migrate("files", "core"))
         self.assertTrue(router.allow_migrate("default", "core"))
+
+
+class KeepingInATestTests(BunnyTestCase):
+    """Each such test runs in a transaction of the test's own, which holds nobody up."""
+
+    def test_keeping_works_and_is_still_refused_in_one_of_the_program_s(self):
+        self.assertEqual(store.read(store.keep(SECRET)), SECRET)
+        with transaction.atomic(), self.assertRaisesMessage(RuntimeError, "outside it"):
+            store.keep(SECRET)
 
 
 class MigrationTests(BunnyTransactionTestCase):

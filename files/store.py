@@ -55,7 +55,17 @@ class NoDatabase(Exception):
 
 @sensitive_variables()
 def keep(data: bytes) -> uuid.UUID:
-    """Keep these bytes, and return the id to name them by. Keep first, then save the record."""
+    """Keep these bytes, and return the id to name them by. Keep first, then save the record.
+
+    Never inside a transaction on the main database, which this refuses: writing a big file
+    takes a while, and nothing else could be saved meanwhile.
+    """
+    # The transaction that a test runs in is let be: it holds nobody up.
+    if any(not block._from_testcase for block in connections["default"].atomic_blocks):
+        raise RuntimeError(
+            "store.keep was called in a transaction on the main database. Call it outside it, "
+            "and save what names the file afterwards."
+        )
     with transaction.atomic(using=StoredFile.objects.db):
         kept = StoredFile.objects.create(
             size=len(data), sha256=hashlib.sha256(data).hexdigest(), stored_at=timezone.now()
