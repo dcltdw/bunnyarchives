@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% load times %}
+
+{% block title %}An email – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>{{ kind }}</h1>
+  {% if may_list %}<p><a href="{% url 'email_list' %}">All email</a></p>{% endif %}
+  <p>To <bdi>{{ to }}</bdi></p>
+  <p>Written <time datetime="{{ made_at|date:'c' }}">{{ made_at|with_zone:"j F Y, H:i" }}</time>.
+    {% if sent_at %}Sent <time datetime="{{ sent_at|date:'c' }}">{{ sent_at|with_zone:"j F Y, H:i" }}</time>.
+    {% elif given_up_at %}Not sent: given up <time datetime="{{ given_up_at|date:'c' }}">{{ given_up_at|with_zone:"j F Y, H:i" }}</time>.
+    {% else %}Still waiting to be sent.{% endif %}
+    {{ trouble }}</p>
+  <h2>Subject</h2>
+  <p><bdi>{{ subject }}</bdi></p>
+  <h2>Message</h2>
+  <p class="message">{{ body }}</p>
+{% endblock %}

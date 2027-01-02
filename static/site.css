@@ -330,15 +330,23 @@ select {
 }
 
 /* Long names and addresses wrap, so a narrow screen needn't scroll sideways. */
-.people {
+.people,
+.emails {
   padding: 0;
   list-style: none;
   overflow-wrap: anywhere;
 }
 
-.people li {
+.people li,
+.emails li {
   border-top: 1px solid var(--line);
   padding: 0.5rem 0;
+}
+
+/* An email's text, with its own line breaks. */
+.message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* Read out by screen readers, to tell one link from the next, and not drawn. */

@@ -199,4 +199,5 @@ NOT_RECORDS = {
     "people.UsedCode": "so a code works only once, for a minute or so: nothing to audit or sync",
     "first_run.WrongSetupCode": "a count for the lock on the setup code: nothing to audit or sync",
     "operations.Removal": "the removal list, written only as save makes a removal it lists",
+    "mail.Email": "the email queue: kept 30 days, and some hold a secret link, which no log may",
 }

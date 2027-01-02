@@ -7,6 +7,7 @@ from core.views.home import home
 urlpatterns = [
     path("", home, name="home"),
     path("", include("core.urls")),
+    path("", include("mail.urls")),
     path("", include("people.urls")),
     path("", include("first_run.urls")),
     path("", include("operations.urls")),

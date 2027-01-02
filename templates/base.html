@@ -79,7 +79,7 @@
                 </ul>
               </details>
             {% endif %}
-            {% if request.viewer.root_mode or "PolicyAdmin" in request.viewer.active or "OpsAdmin" in request.viewer.active or "RootLogReader" in request.viewer.active and not setup_banner %}
+            {% if request.viewer.root_mode or "PolicyAdmin" in request.viewer.active or "OpsAdmin" in request.viewer.active or "Staff" in request.viewer.active and not setup_banner or "RootLogReader" in request.viewer.active and not setup_banner %}
               <details name="menu">
                 <summary>Site</summary>
                 <ul class="menu">
@@ -89,6 +89,9 @@
                   {% if request.viewer.root_mode or "OpsAdmin" in request.viewer.active %}
                     <li><a href="{% url 'server_settings' %}">Server settings</a></li>
                   {% endif %}
+                  {% if not setup_banner %}{% if request.viewer.root_mode or "Staff" in request.viewer.active %}
+                    <li><a href="{% url 'email_list' %}">Email</a></li>
+                  {% endif %}{% endif %}
                   {% if not setup_banner %}{% if request.viewer.root_mode or "RootLogReader" in request.viewer.active %}
                     <li><a href="{% url 'root_log' %}">Root log</a></li>
                   {% endif %}{% endif %}

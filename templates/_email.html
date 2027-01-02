@@ -1,0 +1,3 @@
+<strong>{{ email.kind }}</strong>
+<br>To {% if email.name %}<bdi>{{ email.name }}</bdi> (<bdi>{{ email.to }}</bdi>){% else %}<bdi>{{ email.to }}</bdi>{% endif %}
+{% if may_read %}<br><a href="{% url 'read_email' email.pk %}">Read it<span class="unseen">: {{ email.kind }}, to {{ email.to }}</span></a>{% endif %}

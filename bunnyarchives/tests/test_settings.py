@@ -21,6 +21,8 @@ class SettingsTests(SimpleTestCase):
             "BUNNY_HOSTS",
             "BUNNY_DATA_DIR",
             "BUNNY_DATABASE_MUST_EXIST",
+            "BUNNY_MAIL",
+            "BUNNY_SITE_ADDRESS",
         ):
             env.pop(name, None)
         for name, value in environment.items():
@@ -54,6 +56,27 @@ class SettingsTests(SimpleTestCase):
                 self.assertIn("BUNNY_MODE", self.refusal(BUNNY_MODE=mode))
         self.assertEqual(self.output("print(settings.MODE)", BUNNY_MODE="site"), "site")
         self.assertEqual(self.output("print(settings.MODE)"), "site")
+
+    def test_email_goes_nowhere_unless_told_where(self):
+        code = "print(repr(settings.MAIL), repr(settings.SITE_ADDRESS))"
+        self.assertEqual(self.output(code), "'' ''")
+        self.assertEqual(
+            self.output(code, BUNNY_MAIL="ses:us-east-2", BUNNY_SITE_ADDRESS="a.example.test"),
+            "'ses:us-east-2' 'a.example.test'",
+        )
+        for mail in ("ses:", "ses:Ohio", "ses:us-east-2 ", "smtp:example.org", "SES:us-east-2"):
+            with self.subTest(mail):
+                self.assertIn("BUNNY_MAIL", self.refusal(BUNNY_MAIL=mail))
+
+    def test_email_is_only_printed_while_developing(self):
+        code = "print(settings.MAIL)"
+        self.assertEqual(self.output(code, BUNNY_MAIL="print", BUNNY_DEBUG="1"), "print")
+        self.assertIn("BUNNY_DEBUG", self.refusal(BUNNY_MAIL="print"))
+
+    def test_starting_the_program_loads_no_mail_client(self):
+        # What mail adds mustn't slow a start. operations loads boto3 for the removal list.
+        code = "import mail.sending, sys; print('sesv2' in str(sys.modules))"
+        self.assertEqual(self.output(code), "False")
 
     def test_debug_is_off_unless_turned_on(self):
         code = "print(settings.DEBUG)"
