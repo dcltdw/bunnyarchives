@@ -14,12 +14,22 @@ from files import store
 # more is told to wait.
 MOST_HELD = 200_000_000
 
+# Held only to count, never while anything is read: a finalizer, which takes it, may run on the
+# thread that serves every request.
 _lock = threading.RLock()  # re-entrant: a finalizer may run while it is held
-_held = {}  # file ID -> [its bytes, how many answers are sending them]
+_held = {}  # file ID -> _File
 
 
 class Busy(Exception):
     """So much is being sent out that no more is read for now."""
+
+
+class _File:
+    def __init__(self, size):
+        self.size = size  # its room is taken from before it is read
+        self.data = None
+        self.wanted = 0  # the answers that are sending it, or waiting for it to be read
+        self.reading = threading.Lock()
 
 
 def hold(file_id, answer) -> bytes:
@@ -28,16 +38,18 @@ def hold(file_id, answer) -> bytes:
     `answer` is what they are sent with, which holds one file at most. Raises Busy, and what
     files.store.read and row_of raise.
     """
-    with _lock:
-        found = _held.get(file_id)
-        if found is None:
-            row = store.row_of(file_id)
-            if row is not None and held_bytes() + row.size > MOST_HELD:
-                raise Busy
-            found = _held[file_id] = [store.read(file_id), 0]
-        found[1] += 1
-        answer.held_file = weakref.finalize(answer, _release, file_id)
-        return found[0]
+    file = _want(file_id)
+    try:
+        # One reads it, and those who ask meanwhile wait, for this file alone. If that one
+        # fails, the next asks again.
+        with file.reading:
+            if file.data is None:
+                file.data = store.read(file_id)
+    except BaseException:
+        _release(file_id, file)
+        raise
+    answer.held_file = weakref.finalize(answer, _release, file_id, file)
+    return file.data
 
 
 def let_go(answer) -> None:
@@ -47,12 +59,29 @@ def let_go(answer) -> None:
 
 
 def held_bytes() -> int:
-    return sum(len(data) for data, _ in list(_held.values()))
+    return sum(file.size for file in list(_held.values()))
 
 
-def _release(file_id):
+def _want(file_id) -> _File:
+    """The file, counted as wanted once more. Raises Busy if there is no room for another."""
     with _lock:
-        if found := _held.get(file_id):
-            found[1] -= 1
-            if not found[1]:
-                del _held[file_id]
+        if file := _held.get(file_id):
+            file.wanted += 1
+            return file
+    row = store.row_of(file_id)  # outside the lock, as it asks the database
+    size = 0 if row is None else row.size  # reading says what is wrong with one with no row
+    with _lock:
+        file = _held.get(file_id)
+        if file is None:
+            if held_bytes() + size > MOST_HELD:
+                raise Busy
+            file = _held[file_id] = _File(size)
+        file.wanted += 1
+        return file
+
+
+def _release(file_id, file):
+    with _lock:
+        file.wanted -= 1
+        if not file.wanted and _held.get(file_id) is file:
+            del _held[file_id]

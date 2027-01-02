@@ -83,3 +83,86 @@ class HeldTests(BunnyTransactionTestCase):
         self.assertEqual(len(answers), 8)
         self.assertEqual(read.call_count, 1)
         self.assertEqual(len({id(each) for each in answers}), 1)
+
+class WaitingTests(BunnyTransactionTestCase):
+    """Reading a file holds up only those who want that file."""
+
+    def setUp(self):
+        self.enterContext(mock.patch.object(held, "_held", {}))
+        self.file = store.keep(DATA)
+        self.other = store.keep(DATA)
+        self.reading, self.go = threading.Event(), threading.Event()
+        self.addCleanup(self.go.set)
+        self.reads, self.answers, self.failed = [], [], []
+
+    def slow(self, first_fails=False):
+        """store.read, which for self.file waits until it is told to go on."""
+        real = store.read
+
+        def read(file_id):
+            if file_id == self.file:
+                self.reads.append(file_id)
+                self.reading.set()
+                self.go.wait(20)
+                if first_fails and len(self.reads) == 1:
+                    raise store.Missing
+            return real(file_id)
+
+        return mock.patch.object(store, "read", side_effect=read)
+
+    def in_a_thread(self, file_id):
+        """Start asking for a file, and give back the thread that does."""
+
+        def ask():
+            answer = HttpResponse()
+            try:
+                self.answers.append((answer, held.hold(file_id, answer)))
+            except store.Missing:
+                self.failed.append(answer)
+
+        thread = threading.Thread(target=ask, daemon=True)
+        thread.start()
+        return thread
+
+    def test_one_in_memory_is_not_held_up_by_the_reading_of_another(self):
+        held.hold(self.other, kept := HttpResponse())
+        with self.slow():
+            reader = self.in_a_thread(self.file)
+            self.assertTrue(self.reading.wait(10))
+            second = self.in_a_thread(self.other)
+            second.join(5)
+            waited = second.is_alive()
+            held.let_go(kept)
+            self.go.set()
+            reader.join(10)
+            second.join(10)
+        self.assertFalse(waited, "it waited for another file to be read")
+
+    def test_a_second_who_asks_while_it_is_read_waits_and_shares_it(self):
+        with self.slow():
+            readers = [self.in_a_thread(self.file)]
+            self.assertTrue(self.reading.wait(10))
+            readers.append(self.in_a_thread(self.file))
+            readers[1].join(0.2)
+            self.assertTrue(readers[1].is_alive())
+            # Its room is taken from the start of the reading.
+            self.assertEqual(held.held_bytes(), 1000)
+            self.go.set()
+            for reader in readers:
+                reader.join(10)
+        self.assertEqual(len(self.reads), 1)
+        self.assertIs(self.answers[0][1], self.answers[1][1])
+
+    def test_when_the_reading_fails_the_one_waiting_asks_again(self):
+        with self.slow(first_fails=True):
+            readers = [self.in_a_thread(self.file)]
+            self.assertTrue(self.reading.wait(10))
+            readers.append(self.in_a_thread(self.file))
+            readers[1].join(0.2)
+            self.go.set()
+            for reader in readers:
+                reader.join(10)
+        self.assertEqual((len(self.reads), len(self.failed)), (2, 1))
+        self.assertEqual([data for _, data in self.answers], [DATA])
+        held.let_go(self.answers[0][0])
+        self.assertEqual(held.held_bytes(), 0)
