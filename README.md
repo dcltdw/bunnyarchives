@@ -172,8 +172,9 @@ A key file made by `bunnyarchives.keys make` already has the key that protects t
 
 ### Roles and who holds them
 
-With `TagAdmin` (above), and once you have entered a code, the top of each page links to
-**Roles** and **People's access**. The setup wizard adds the nine Roles bunnyarchives ships with.
+With `TagAdmin` (above), and once you have entered a code, **Roles** and **People's access** are
+in the **People** menu at the top of each page. The setup wizard adds the nine Roles bunnyarchives
+ships with.
 Make an account with `dev_person` to have someone to give them to. Every change first shows
 who would gain and who would lose which tags, and is saved only when you press **Save this
 change**. That button works for 10 minutes, and if anything about Roles or who holds them changes
@@ -187,9 +188,8 @@ Taking `TagAdmin` away from yourself takes these screens away too; give it back 
 
 ### Accounts set up by staff
 
-On **People's access**, give your own account the `Staff` and `AccountManager` tags. The top of each
-page then links to **People**, which lists everyone's name and email address, and to **Add an
-account**.
+On **People's access**, give your own account the `Staff` and `AccountManager` tags. The **People**
+menu then has **People**, which lists everyone's name and email address, and **Add an account**.
 
 - **Add an account** asks for a name and an email address, and shows a temporary password. It is
   shown only once: copy it before you leave the page. To try it, sign in with it in a private window,
@@ -217,11 +217,11 @@ saves nothing and the next warning names them.
 Holding root allows nothing until you switch to root mode. The people you made root holders while
 setting up have it. Once the site is open, nobody can bring their number below the minimum.
 
-Sign in as one of them and enter a code, follow **Switch to root mode** at the top of the page, and give
-your password again. Every page then has a banner saying so, with a button to leave. Root mode also
-ends when you sign out, after an hour in which you do nothing, or if the computer's clock is put
-back. Root mode expiring can sign you out completely: sign in again. So can a double click on
-**Switch to root mode** in a browser with JavaScript turned off.
+Sign in as one of them and enter a code, follow **Switch to root mode** in the menu under your name,
+at the top of the page, and give your password again. Every page then has a banner saying so, with a
+button to leave. Root mode also ends when you sign out, after an hour in which you do nothing, or if
+the computer's clock is put back. Root mode expiring can sign you out completely: sign in again. So
+can a double click on **Switch to root mode** in a browser with JavaScript turned off.
 
 Root is given and taken away on a person's page under **People's access**, in root mode only.
 
@@ -265,7 +265,7 @@ give(ada.pk, tag='OpsAdmin', by=SYSTEM)
 "
 ```
 
-The top of each page then links to **Policies** and **Server settings**.
+**Policies** and **Server settings** are then in the **Site** menu at the top of each page.
 
 - **Policies** are the campaign's own settings: required waivers, audit logging, how long the change
   log is kept, how many people may hold root, the rulebook edition and new player registration.

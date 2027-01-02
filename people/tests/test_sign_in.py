@@ -274,10 +274,11 @@ class SignOutTests(SignInTestCase):
     def test_each_page_shows_who_is_signed_in_with_a_button_to_sign_out(self):
         self.assertContains(self.client.get("/"), '<a href="/sign-in/">Sign in</a>')
         page = self.device().get("/")
-        self.assertContains(page, "Signed in as Ada")
+        self.assertContains(page, '<summary><span class="unseen">Signed in as </span>Ada</summary>')
         self.assertContains(page, '<form method="post" action="/sign-out/">')
         self.assertContains(page, '<button type="submit">Sign out</button>')
-        self.assertContains(self.device(BEA).get("/"), f"Signed in as {BEA}")  # no name yet
+        summary = f'<summary><span class="unseen">Signed in as </span>{BEA}</summary>'
+        self.assertContains(self.device(BEA).get("/"), summary)  # no name yet
 
     def test_sign_out(self):
         device, other = self.device(), self.device()

@@ -30,6 +30,7 @@ class HomePageTests(BunnyTestCase):
         self.assertContains(page, '<html lang="en">')
         self.assertContains(page, '<meta name="viewport" content="width=device-width, initial-scale=1">')
         self.assertContains(page, "<title>bunnyarchives</title>")
+        self.assertContains(page, "<h1>Welcome</h1>")
         self.assertContains(page, "<main>")
 
     def test_everything_the_page_loads_is_ours_and_allowed(self):
@@ -66,6 +67,14 @@ class ScriptTests(SimpleTestCase):
         body = b"".join(response) if response.streaming else response.content
         for elsewhere in (b"http:", b"https:", b"import", b"fetch(", b"eval("):
             self.assertNotIn(elsewhere, body)
+
+
+class LogoTests(SimpleTestCase):
+    def test_the_default_logo_is_served(self):
+        response = self.client.get("/static/logo.webp")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "image/webp")
+        self.assertEqual(response["X-Content-Type-Options"], "nosniff")
 
 
 class StylesheetTests(SimpleTestCase):
