@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+from unittest import mock
 
 from asgiref.sync import async_to_sync
 from django.conf import settings
@@ -27,7 +28,7 @@ def form(size: int) -> bytes:
     return encode_multipart(BOUNDARY, {"file": SimpleUploadedFile("made-up.pdf", b"x" * size)})
 
 
-async def _ask(app, path, body, announced=True):
+async def _ask(app, path, body, announced=True, method="POST"):
     waiting, sent = in_pieces(body) or [b""], []
     answered = asyncio.Event()
 
@@ -50,7 +51,7 @@ async def _ask(app, path, body, announced=True):
         "type": "http",
         "asgi": {"version": "3.0"},
         "http_version": "1.1",
-        "method": "POST",
+        "method": method,
         "scheme": "http",
         "path": path,
         "query_string": b"",
@@ -187,14 +188,14 @@ class FewAtATimeTests(SimpleTestCase):
             async def send(message):
                 sent.append(message)
 
-            for headers in ([(b"content-length", b"3000000")], []):
-                sent.clear()
-                scope = {"type": "http", "path": UPLOAD, "headers": headers}
-                async with asyncio.timeout(5):
-                    await app(scope, receive, send)
-                self.assertEqual(sent[0]["status"], 503)
-                self.assertEqual(sent[1]["body"].decode(), limits.BUSY)
-                self.assertIn((b"retry-after", b"60"), sent[0]["headers"])
+            # One that says it is large. One that doesn't say is looked at as it comes (below).
+            headers = [(b"content-length", b"3000000")]
+            scope = {"type": "http", "path": UPLOAD, "headers": headers}
+            async with asyncio.timeout(5):
+                await app(scope, receive, send)
+            self.assertEqual(sent[0]["status"], 503)
+            self.assertEqual(sent[1]["body"].decode(), limits.BUSY)
+            self.assertIn((b"retry-after", b"60"), sent[0]["headers"])
             self.assertEqual(taken, [])
             # Small ones, and other addresses, are answered as ever.
             small = await _ask_in_background(app, arrived, UPLOAD, 1000)
@@ -226,3 +227,69 @@ class FewAtATimeTests(SimpleTestCase):
                     await _ask(app, UPLOAD, b"a" * 3_000_000)
 
         self.run_them(steps)
+
+    def reading_app(self):
+        """A program that takes in a whole body, as Django does, and then waits to be let go."""
+        release, held = asyncio.Event(), []
+
+        async def program(scope, receive, send):
+            while True:
+                message = await receive()
+                if message["type"] == "http.disconnect":
+                    return  # with no answer, as Django
+                if not message.get("more_body"):
+                    break
+            held.append(scope["path"])
+            await release.wait()
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"done"})
+
+        return LimitedRequests(program), release, held
+
+    async def until(self, true):
+        async with asyncio.timeout(5):
+            while not true():
+                await asyncio.sleep(0.001)
+
+    def test_a_request_with_no_body_holds_no_place(self):
+        # A GET states no size, and there may be any number of them at once.
+        async def steps():
+            app, release, arrived = self.held_app()
+            tasks = [
+                asyncio.ensure_future(_ask(app, UPLOAD, b"", announced=False, method="GET"))
+                for _ in range(limits.LARGE_AT_ONCE + 2)
+            ]
+            await self.until(lambda: len(arrived) == len(tasks))
+            release.set()
+            for task in tasks:
+                self.assertEqual(await task, (200, b"done"))
+
+        self.run_them(steps)
+
+    def test_one_of_no_stated_size_takes_a_place_only_once_it_is_large(self):
+        async def steps():
+            app, release, held = self.reading_app()
+
+            def send_one(size):
+                return asyncio.ensure_future(_ask(app, UPLOAD, b"a" * size, announced=False))
+
+            small = [send_one(1000) for _ in range(limits.LARGE_AT_ONCE + 2)]
+            await self.until(lambda: len(held) == len(small))  # none took a place
+            large = [send_one(3_000_000) for _ in range(limits.LARGE_AT_ONCE)]
+            await self.until(lambda: len(held) == len(small) + len(large))
+            status, body = await send_one(3_000_000)  # no place by the time it is large
+            self.assertEqual((status, body.decode()), (503, limits.BUSY))
+            one_more = send_one(1000)
+            await self.until(lambda: len(held) == len(small) + len(large) + 1)
+            release.set()
+            for task in [*small, *large, one_more]:
+                self.assertEqual(await task, (200, b"done"))
+            self.assertEqual(app.large, 0)
+
+        self.run_them(steps)
+
+    def test_django_is_told_no_more_of_one_that_has_no_place(self):
+        with mock.patch.object(application, "large", limits.LARGE_AT_ONCE):
+            status, body = ask(UPLOAD, b"a" * 3_000_000, announced=False)
+            self.assertEqual((status, body.decode()), (503, limits.BUSY))
+            self.assertEqual(application.large, limits.LARGE_AT_ONCE)  # none given up twice

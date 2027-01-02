@@ -37,11 +37,21 @@ class LimitedRequests:
         size = int(announced) if announced.isdigit() else None
         if size is not None and size > most:
             return await _refuse(send, 413, said)
-        # One that doesn't say its size may turn out large.
-        large = most > limits.USUAL and (size is None or size > limits.USUAL)
-        if large and self.large >= limits.LARGE_AT_ONCE:
-            return await _refuse(send, 503, limits.BUSY, [(b"retry-after", b"60")])
-        taken = 0
+        taken, placed, no_place = 0, False, False
+
+        def take_a_place():
+            nonlocal placed, no_place
+            if self.large < limits.LARGE_AT_ONCE:
+                self.large += 1
+                placed = True
+            else:
+                no_place = True
+
+        # One that says it is large takes its place before any of it is read.
+        if size is not None and size > limits.USUAL:
+            take_a_place()
+            if no_place:
+                return await _refuse_for_now(send)
 
         async def counted():
             nonlocal taken
@@ -49,15 +59,27 @@ class LimitedRequests:
             taken += len(message.get("body", b""))
             if taken > most:  # Django then gives the request up, and answers nothing
                 return {"type": "http.disconnect"}
+            # One that didn't say, once it turns out large. Most of those have no body at all.
+            if taken > limits.USUAL and not placed:
+                take_a_place()
+                if no_place:
+                    return {"type": "http.disconnect"}  # given up in the same way
             return message
 
-        self.large += large
         try:
             await self.application(scope, counted, send)
         finally:
-            self.large -= large
+            if placed:
+                self.large -= 1
         if taken > most:
             await _refuse(send, 413, said)
+        elif no_place:
+            await _refuse_for_now(send)
+
+
+async def _refuse_for_now(send):
+    """Every place for a large request is taken."""
+    await _refuse(send, 503, limits.BUSY, [(b"retry-after", b"60")])
 
 
 async def _refuse(send, status, words, more=()):
