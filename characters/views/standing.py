@@ -13,7 +13,7 @@ from django.shortcuts import redirect
 from django.urls import reverse
 
 from characters import standing
-from characters.views.common import as_id, seen
+from characters.views.common import as_id, list_of, seen
 from core.editing import Unreadable
 from core.pages import page, require
 from core.save import Refusal
@@ -28,7 +28,7 @@ def _sheet_or_list(character) -> str:
     """Where to go back to: the sheet, unless the character has gone."""
     if not character.deleted:
         return reverse("show_character", args=[character.pk])
-    return reverse("npc_list" if character.npc else "character_list")
+    return list_of(character.npc)
 
 
 def _press(request, character_id, action, step):

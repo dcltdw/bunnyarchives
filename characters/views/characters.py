@@ -30,6 +30,7 @@ from characters.sheet_rules import (
 from characters.views.common import (
     UNCHANGED,
     UNREADABLE,
+    list_of,
     over_cap,
     over_caps,
     seen,
@@ -227,13 +228,9 @@ def _new(request, *, npc):
             message = DELETED_SINCE if made.deleted else MADE_ALREADY
             return again([message], _new_state(viewer, salt))
         if made.deleted:
-            return nothing_changed(request, sheets.DELETED, _list_of(npc))
+            return nothing_changed(request, sheets.DELETED, list_of(npc))
     note_saved(request)
     return redirect("show_character", new)
-
-
-def _list_of(npc) -> str:
-    return reverse("npc_list" if npc else "character_list")
 
 
 def _new_state(viewer, salt) -> str:
@@ -263,7 +260,7 @@ def edit_character(request, character_id):
 
 def _edit_posted(request, character):
     def gone():
-        return nothing_changed(request, sheets.DELETED, reverse("character_list"))
+        return nothing_changed(request, sheets.DELETED, list_of(character.npc))
 
     def afresh(message):
         return gone() if character.deleted else _loaded_form(request, character, [message])
@@ -293,15 +290,15 @@ def _edit_posted(request, character):
             state, errors = new_state, [*errors, MOVED]
         return _form(request, character, boxes, state=state, errors=errors)
     if isinstance(done, Refused):
-        return _kept(request, character.pk, done)
+        return _kept(request, character, done)
     note_saved(request)
     return redirect("show_character", character.pk)
 
 
-def _kept(request, character_id, refused):
-    character = Character.objects.select_related("owner").filter(pk=character_id).first()
+def _kept(request, edited, refused):
+    character = Character.objects.select_related("owner").filter(pk=edited.pk).first()
     parts = [Character._meta.get_field(item.part).verbose_name for item in refused.awaiting]
-    context = {"items": list(zip(refused.awaiting, parts))}
+    context = {"items": list(zip(refused.awaiting, parts)), "npc": edited.npc}
     if character:  # not if it was deleted meanwhile
         context["character"] = character
     return render(request, "character_kept.html", context)
@@ -316,7 +313,7 @@ def delete_character(request, character_id):
         return redirect("show_character", character.pk)
     back = reverse("show_character", args=[character.pk])
     if character.deleted:
-        return nothing_changed(request, sheets.DELETED, _list_of(character.npc))
+        return nothing_changed(request, sheets.DELETED, list_of(character.npc))
     if character.standing != Character.SPECULATIVE:
         return nothing_changed(request, ONLY_SPECULATIVE, back)
     if "confirm" not in request.POST:
@@ -326,7 +323,7 @@ def delete_character(request, character_id):
     except Refusal as refusal:
         return nothing_changed(request, str(refusal), back)
     note_saved(request)
-    return redirect(_list_of(character.npc))
+    return redirect(list_of(character.npc))
 
 
 def _loaded_form(request, character, errors=()):

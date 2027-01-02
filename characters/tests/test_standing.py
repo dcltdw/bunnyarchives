@@ -744,6 +744,25 @@ class NpcPageTests(StandingPageTestCase):
         self.assertContains(response, "This character has been deleted.")
         self.assertTrue(stored(own).deleted)
 
+    def test_what_says_it_is_deleted_leads_back_to_the_npcs(self):
+        edit, notes = address(self.mill, "edit/"), address(self.mill, "staff-notes/")
+        skills = address(self.mill, "skills/")
+        sheet_form, notes_form = boxes(self.staff.get(edit)), boxes(self.staff.get(notes))
+        sheets.delete(self.mill, by=acting(self.staff.person))
+        for what, url, sent in (
+            ("the sheet, unchanged", edit, sheet_form),
+            ("the sheet, unreadable", edit, sheet_form | {"state": "x", "name": "Wren"}),
+            ("the sheet, kept", edit, sheet_form | {"background": "Mine."}),
+            ("the notes, unchanged", notes, notes_form),
+            ("the notes, kept", notes, notes_form | {"text": "Mine."}),
+            ("a skill", skills, {"action": "add", "skill": str(self.swimming.pk)}),
+        ):
+            with self.subTest(what):
+                page = page_of(self.staff.post(url, sent))
+                main = page[page.find("<main") : page.find("</main>")]
+                self.assertIn(f'href="{NPCS}"', main)
+                self.assertNotIn(f'href="{LIST}"', main)
+
     def test_deleting_one_goes_back_to_the_list_of_npcs(self):
         url = address(self.mill, "delete/")
         self.assertContains(self.staff.post(url), "Delete “<bdi>The Miller</bdi>”?")

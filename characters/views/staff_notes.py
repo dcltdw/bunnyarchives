@@ -7,11 +7,10 @@ character of their own as of any other. Nothing of the notes is on any other pag
 from django import forms
 from django.http import Http404
 from django.shortcuts import redirect, render
-from django.urls import reverse
 
 from characters import sheets
 from characters.models import StaffNotes
-from characters.views.common import UNCHANGED, UNREADABLE, seen
+from characters.views.common import UNCHANGED, UNREADABLE, list_of, seen
 from core.access import may
 from core.editing import Unreadable, changed, loaded, reloaded
 from core.forms import text_box, told
@@ -45,7 +44,7 @@ def staff_notes(request, character_id):
 
 def _posted(request, character, notes):
     def gone():
-        return nothing_changed(request, sheets.DELETED, reverse("character_list"))
+        return nothing_changed(request, sheets.DELETED, list_of(character.npc))
 
     def afresh(message):
         return gone() if notes.deleted else _loaded_form(request, character, notes, [message])

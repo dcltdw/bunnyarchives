@@ -7,6 +7,7 @@ import uuid
 
 from django.contrib.auth import get_user_model
 from django.http import Http404
+from django.urls import reverse
 
 from characters import sheets
 from characters.models import Character
@@ -32,6 +33,11 @@ def seen(request, character_id, *, deleted_too=False) -> Character:
         raise Http404
     require(request, "character.read", character)
     return character
+
+
+def list_of(npc) -> str:
+    """The list an NPC, or given False a PC, is on."""
+    return reverse("npc_list" if npc else "character_list")
 
 
 def as_id(text) -> uuid.UUID | None:

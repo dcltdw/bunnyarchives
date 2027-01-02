@@ -6,12 +6,11 @@ hold however it is saved.
 """
 
 from django.shortcuts import redirect, render
-from django.urls import reverse
 
 from characters import catalog, sheets
 from characters.models import HeldSkill, Skill
 from characters.sheet_rules import NOT_ON_LIST
-from characters.views.common import as_id, over_cap, seen, skill_rows
+from characters.views.common import as_id, list_of, over_cap, seen, skill_rows
 from core import policies
 from core.access import may
 from core.pages import page, require
@@ -29,7 +28,7 @@ def character_skills(request, character_id):
     if not posted:
         return _page(request, character)
     if character.deleted:
-        return nothing_changed(request, sheets.DELETED, reverse("character_list"))
+        return nothing_changed(request, sheets.DELETED, list_of(character.npc))
     try:
         _act(request, character)
     except Refusal as refusal:
