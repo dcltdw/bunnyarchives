@@ -590,6 +590,20 @@ class GuessingTests(BunnyTestCase):
         self.assertLessEqual(readings.call_count, 16 * asked.call_count)
         self.assertLess(asked.call_count, 10)
 
+    def test_nor_can_a_name_that_grows_when_written_plainly(self):
+        # Each of these letters is written as up to 18, and making a pattern takes time too.
+        for letter in ("\u00df", "\ufdfa"):
+            with self.subTest(letter):
+                person = Person(name=letter * 200, email=f"{letter * 60}@{letter * 60}.example.org")
+                with mock.patch.object(strength.re, "sub", wraps=re.sub) as looked_for:
+                    reasons("thimble orchard pelican", person)
+                longest = max(len(call.args[0]) for call in looked_for.call_args_list)
+                self.assertLess(longest, 3_000)
+
+    def test_a_long_name_is_still_taken_out(self):
+        person = Person(name="Bartholomew-Maximilian " * 3, email="night.owl@example.org")
+        self.assertEqual(reasons("maximilian-2027!", person), [strength.WITHOUT_YOU])
+
     def test_nothing_between_words_can_be_read_as_a_letter(self):
         # Else a name of many short words could take for ever to look for.
         for letter, look_alikes in matching.L33T_TABLE.items():

@@ -40,6 +40,9 @@ _PLAIN_LETTERS = str.maketrans(
 # for a letter: a pattern would then have so many ways to match that it could take for ever.
 BETWEEN_LETTERS = r"[\s._,'’\-‐–—/]"
 _SHORTEST_TAKEN_OUT = 3  # shorter ones turn up in any password
+# Making a pattern takes time too, and one letter of a name can be 18 when written plainly. A
+# password is 72 at the most, and seldom more than twice that.
+_LONGEST_TAKEN_OUT = 2 * MAX_NEW_PASSWORD_LENGTH
 _YEAR = "(?:19|20)[0-9]{2}"
 
 # Ordinary passwords with look-alikes have a handful; 32 is a lot.
@@ -73,12 +76,16 @@ def _spellings(word: str) -> str:
 
 
 def _patterns(runs: list[list[str]]) -> list[str]:
-    """A pattern for each run of words, written together or apart, if it is long enough to be
-    worth looking for. The longest come first, so that no part of one is taken out before it.
+    """A pattern for each run of words, written together or apart, if its length makes it worth
+    looking for. The longest come first, so that no part of one is taken out before it.
     """
-    long_enough = [run for run in runs if len("".join(run)) >= _SHORTEST_TAKEN_OUT]
-    long_enough.sort(key=lambda run: len("".join(run)), reverse=True)
-    return [f"{BETWEEN_LETTERS}*".join(map(_spellings, run)) for run in long_enough]
+    lengths = {tuple(run): len("".join(run)) for run in runs}  # each run once
+    worth_it = [
+        run for run, letters in lengths.items()
+        if _SHORTEST_TAKEN_OUT <= letters <= _LONGEST_TAKEN_OUT
+    ]
+    worth_it.sort(key=lengths.get, reverse=True)
+    return [f"{BETWEEN_LETTERS}*".join(map(_spellings, run)) for run in worth_it]
 
 
 def _theirs(user) -> list[str]:
