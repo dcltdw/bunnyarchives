@@ -13,6 +13,16 @@ starts a fresh one.
 
 ### Added
 
+- **Email addresses are confirmed.** Once the site can send email, an account that staff make
+  can't be signed in to until the link sent to its address has been opened and its button
+  pressed. Accounts made before that, and by the setup wizard, count as confirmed. Until it is,
+  someone with `AccountManager` can correct a mistyped address.
+- **Safe sign-up.** Signing up now makes no account until the emailed link is opened and the
+  chosen password typed, says the same whether or not the address has an account, and is limited
+  for each internet address and email address. The sign-up page stays closed until the site can
+  send email. Keep the **New player registration enabled** policy off until the site is open to
+  players. The secrets in emailed links are kept out of the server's logs. Run `sudo bunny
+  update` as usual; on your own computer, run `python manage.py migrate`.
 - **Documents**, in the **Campaign** menu: in-game letters and rumours, as text, a PDF of up to
   20 MB, or both. Staff write them, a `Committer` commits them, and a `DocumentIssuer` issues them
   to characters, whose players can read them from then on, without any email. One can be taken back
@@ -68,8 +78,7 @@ starts a fresh one.
   have the form open, yours is kept under **My edits awaiting merge** and theirs stays. Run
   `sudo bunny update` as usual; on your own computer, run `python manage.py migrate`.
 - An email queue. Nothing the site does needs email yet, apart from telling someone that an edit
-  of theirs wasn't saved; approvals of characters, confirming an address and forgotten passwords
-  will. Emails wait in a queue that the server works through each minute, and **Email** in the
+  of theirs wasn't saved; approvals of characters and forgotten passwords will. Emails wait in a queue that the server works through each minute, and **Email** in the
   **Site** menu shows staff who each is for, what kind it is and how long it has waited. Reading
   one takes a new tag, `EmailReader`, and links that let someone in are shown to nobody. The
   **Roles** screen says the tag is new and suggested for the Director Role: an update never
@@ -311,8 +320,7 @@ starts a fresh one.
   root at the time. Every change is logged, even with logging off. An edit of a policy
   that someone else has changed since is kept as *Awaiting Merge*. Apart from opening a
   new site, nothing asks for waivers or the rulebook edition yet, and registration
-  should stay off on a real site: sign-up still shows who has an account, and addresses
-  aren't confirmed.
+  should stay off on a real site until it is open to players.
 - Server settings, for holders of `OpsAdmin` and for root mode: the site's name,
   shown on every page, and the time zone that pages show times in. Times say which
   zone they are in, in the hour the clocks go back too. The zones offered are those

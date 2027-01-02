@@ -661,7 +661,7 @@ who may give a custom skill and who may approve are checked as anything is saved
       # the old link stops working. Refused once confirmed, and wherever why_not_temporary refuses
   def test_opening_a_link_changes_nothing_until_the_button_is_pressed(self): ...   # GET and HEAD, twice
   def test_a_link_works_once_and_not_after_it_ends(self): ...
-      # one page for used, old, and made up. no-store, and Referrer-Policy: no-referrer
+      # one page for used, old, and made up. no-store, and Referrer-Policy: strict-origin
   def test_signing_up_makes_no_account_until_the_link_is_opened(self): ...
   def test_signing_up_says_the_same_for_a_known_address(self): ...
       # same page and status, one email queued either way, and the same work done, a hash included
@@ -678,12 +678,27 @@ who may give a custom skill and who may approve are checked as anything is saved
 - [ ] **Step 3:** Rewrite the warnings about sign-up in `people/sign_up.py` and the README: the three leaks are
   closed, and P30 stays off until the site opens. Run everything. Finish the task.
 
+**As built**, where it differs from or adds to the above:
+
+- The sign-up link's page asks for the password chosen on the form before it makes the account.
+  With a button alone, anyone could sign up with another person's address and, once that person
+  pressed it, hold the password of their account.
+- `Referrer-Policy` is `strict-origin`. With `no-referrer` a browser sends `Origin: null` with the
+  page's own form, which the check against forged requests refuses.
+- `SecretLink.person` is a foreign key. The counts of requests are in a model, `people.Asked`.
+- The secrets are kept out of logs: `people/private_paths.py` for the program's, and the
+  Caddyfile's `log default` for the web server's. Both already name `/new-password/`.
+
 ---
 
 ### Task 13: Forgotten passwords
 
 **Interfaces:**
 - Consumes: `people.links` and `people.asking` from Task 12, `people.sign_in.store_password`.
+  The pages take `people.views.secret.takes_a_secret` and `no_good`; `templates/link_no_good.html`
+  has to say how to get a new reset link too. An account whose address is still unconfirmed may
+  have been typed wrongly by staff, and a stranger may have pressed its Confirm button: weigh that
+  before sending such an account a reset link.
 
 - [ ] **Step 1: Write the failing tests** in `people/tests/test_forgotten.py`.
 
