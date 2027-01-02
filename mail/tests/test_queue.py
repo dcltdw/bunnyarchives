@@ -5,7 +5,7 @@ import datetime
 from django.db import transaction
 from django.utils import timezone
 
-from core import tidy
+from core import ops, tidy
 from core.merge import Refused, save_or_keep, settle
 from core.models import Role
 from core.save import SYSTEM, Actor, Create, Delete, Purge, Update, save, versions
@@ -84,6 +84,30 @@ class PutTests(BunnyTestCase):
         self.assertNotIn(SECRET, str(refused.exception))
         self.assertEqual(Email.objects.count(), 0)
 
+    def test_a_place_for_a_secret_needs_the_secret(self):
+        with self.assertRaises(ValueError):
+            put(body="Open {link} to go on.")  # it would be sent just like that
+        self.assertEqual(Email.objects.count(), 0)
+
+    def test_text_that_isnt_one_address_is_refused(self):
+        for bad in (
+            "ada@example.org, bea@example.org",
+            "ada@example.org;bea@example.org",
+            "Ada <ada@example.org>",
+            "ada@example.org ",
+            "not-an-address",
+            "ada@",
+        ):
+            with self.subTest(bad):
+                with self.assertRaises(ValueError) as refused:
+                    put(bad)
+                error = refused.exception
+                self.assertNotIn("ada", str(error))
+                # Nothing hangs on it that quotes the address, as Django's own complaint does.
+                self.assertEqual((error.__cause__, error.__context__), (None, None))
+        self.assertEqual(Email.objects.count(), 0)
+        self.assertIsNotNone(put("ada@ex\u00e4mple.org"))  # the site takes this, so it goes
+
     def test_each_kind_of_email_is_added_once(self):
         queue.add_kind(KIND, "A test email")  # the same again is fine
         with self.assertRaisesMessage(ValueError, KIND):
@@ -125,6 +149,27 @@ class OldAndHeldTests(BunnyTestCase):
         self.three(when)
         self.assertIn(("Old emails", 2), tidy.run(now=when + queue.KEEP))
         self.assertEqual(Email.objects.count(), 1)
+
+    def test_the_daily_tidy_gives_up_those_past_their_use(self):
+        # Sending may be off, and nothing else then gets rid of a link that has run out.
+        now = timezone.now()
+        useless = secret_email(useless_after=now)
+        of_use = secret_email(useless_after=now + SECOND)
+        no_limit = secret_email()
+        being_sent, let_go = secret_email(useless_after=now), secret_email(useless_after=now)
+        Email.objects.filter(pk=being_sent.pk).update(being_sent_since=now)
+        long_ago = now - datetime.timedelta(minutes=10)  # cut off, so nobody has it now
+        Email.objects.filter(pk=let_go.pk).update(being_sent_since=long_ago)
+        self.assertIn(("Emails past their use", 2), tidy.run(now=now))
+        for email in (useless, let_go):
+            found = now_stored(email)
+            self.assertEqual(
+                (found.given_up_at, found.link, found.trouble),
+                (now, "", "It was no use by the time it could be sent."),
+            )
+        for email in (of_use, no_limit, being_sent):
+            found = now_stored(email)
+            self.assertEqual((found.given_up_at, found.link), (None, SECRET))
 
     def test_holding_gives_up_everything_that_waits_and_nothing_else(self):
         when = timezone.now()
@@ -225,6 +270,12 @@ class RefusedEditTests(BunnyTestCase):
         done = self.refuse_an_edit(ada)
         settle(done.awaiting[0], by=Actor(ada.pk))
         self.assertEqual(Email.objects.count(), 1)
+
+    def test_a_site_name_with_the_links_place_in_it_breaks_nothing(self):
+        ops.change("site-name", "The {link} Game", by=SYSTEM)
+        self.refuse_an_edit(make_person(ADA))
+        (email,) = Email.objects.all()
+        self.assertNotIn(queue.LINK, email.body)
 
     def test_an_owner_with_no_email_gets_none_and_the_edit_is_still_kept(self):
         self.refuse_an_edit(make_person("", name="No address"))

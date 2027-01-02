@@ -4,6 +4,7 @@ import datetime
 import os
 import tempfile
 import threading
+from email.header import decode_header, make_header
 from io import StringIO
 from pathlib import Path
 from unittest import mock
@@ -34,6 +35,8 @@ from operations.tests.test_removals import Elsewhere
 
 MINUTE = datetime.timedelta(minutes=1)
 SECOND = datetime.timedelta(seconds=1)
+DAYS_3 = datetime.timedelta(days=3)
+WAITED = "It waited more than 3 days, so it was not sent."
 RESTORED = (
     "The site was restored from a backup, so this was not sent. It may have been sent before."
 )
@@ -96,6 +99,82 @@ class SendTests(SendingCase):
                 put()
                 sending.send_due()
                 self.assertEqual(self.ses.sent[-1]["FromEmailAddress"], shown)
+
+    def test_a_long_name_that_isnt_plain_letters_is_encoded_in_short_words(self):
+        self.from_address()
+        accented = "\u00c9t\u00e9 \u00e0 l'\u00c9tang, soci\u00e9t\u00e9 des archivistes " * 2
+        # "Very long name", in Cyrillic
+        cyrillic = "\u041e\u0447\u0435\u043d\u044c \u0434\u043b\u0438\u043d\u043d\u043e\u0435 " * 5
+        for name in (accented[:60].strip(), cyrillic[:60].strip()):
+            with self.subTest(name):
+                ops.change("email-name", name, by=SYSTEM)
+                put()
+                sending.send_due()
+                given = self.ses.sent[-1]["FromEmailAddress"]
+                self.assertTrue(given.endswith(f" <{SENDER}>"), given)
+                self.assertNotRegex(given, r"[\r\n]|  ")
+                words = given.removesuffix(f" <{SENDER}>").split(" ")
+                self.assertGreater(len(words), 1)
+                for word in words:
+                    self.assertRegex(word, r"^=\?utf-8\?[bq]\?\S+\?=$")
+                    self.assertLessEqual(len(word), 75)  # RFC 2047
+                self.assertEqual(str(make_header(decode_header(" ".join(words)))), name)
+
+    def test_a_domain_that_isnt_plain_letters_is_sent_in_punycode(self):
+        self.from_address()
+        email = put("ada@ex\u00e4mple.org")
+        self.assertEqual(sending.send_due(), (1, 0))
+        self.assertEqual(
+            self.ses.sent[0]["Destination"], {"ToAddresses": ["ada@xn--exmple-cua.org"]}
+        )
+        self.assertEqual(now_stored(email).to, "ada@ex\u00e4mple.org")  # as it was given
+
+    def test_a_domain_that_cant_be_written_in_punycode_is_given_up_at_once(self):
+        self.from_address()
+        for domain in (
+            "\u00fc" * 60 + ".org",  # too long once encoded
+            # These would be turned into other letters, which is another domain.
+            "fa\u00df.example.org",
+            "\u03bf\u03b4\u03cc\u03c2.example.org",
+        ):
+            with self.subTest(domain):
+                email = secret_email(f"ada@{domain}")
+                with self.assertLogs("mail", "WARNING") as logged:
+                    self.assertEqual(sending.send_due(), (0, 0))
+                found = now_stored(email)
+                self.assertEqual((found.tries, found.link, found.sent_at), (1, "", None))
+                self.assertIsNotNone(found.given_up_at)
+                self.assertEqual(
+                    found.trouble, "The address's domain name can't be used to send to."
+                )
+                self.assertNotIn(domain, "\n".join(logged.output))
+        self.assertEqual(self.ses.tries, 0)
+
+    def test_one_never_tried_that_has_waited_more_than_3_days_is_not_sent(self):
+        self.from_address()
+        email = secret_email()
+        late = email.made_at + DAYS_3 + SECOND
+        self.assertEqual(sending.send_due(late), (0, 0))
+        found = now_stored(email)
+        self.assertEqual(
+            (found.given_up_at, found.sent_at, found.tries, found.link, found.trouble),
+            (late, None, 0, "", WAITED),
+        )
+        self.assertEqual(self.ses.tries, 0)
+
+    def test_one_never_tried_that_has_waited_not_quite_3_days_is_sent(self):
+        self.from_address()
+        just_under, on_the_day = put(), put(BEA)
+        Email.objects.filter(pk=on_the_day.pk).update(made_at=just_under.made_at - SECOND)
+        self.assertEqual(sending.send_due(just_under.made_at + DAYS_3 - SECOND), (2, 0))
+
+    def test_one_already_tried_is_not_given_up_just_for_its_age(self):
+        self.from_address()
+        tried, cut_off = put(), put(BEA)  # the second was taken, and nothing came of it
+        now = tried.made_at + 2 * DAYS_3
+        Email.objects.filter(pk=tried.pk).update(tries=1)
+        Email.objects.filter(pk=cut_off.pk).update(being_sent_since=tried.made_at)
+        self.assertEqual(sending.send_due(now), (2, 0))
 
     def test_the_link_is_forgotten_once_sent_or_given_up(self):
         self.from_address()
@@ -203,7 +282,8 @@ class SendTests(SendingCase):
         self.assertEqual(sending.send_due(now), (0, 0))
         found = now_stored(email)
         self.assertEqual((found.given_up_at, found.tries), (now, 1))
-        self.assertEqual(found.trouble, "The address was refused.")
+        # SES says this of the sender's details too, so nobody is blamed.
+        self.assertEqual(found.trouble, "The sending service refused it as it was written.")
 
     def test_other_refusals_are_tried_again(self):
         # Such as while the account may only send to addresses it has checked, or before the

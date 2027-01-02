@@ -296,7 +296,8 @@ Emails wait in a queue, and are sent a few at a time. So far the only one is to 
 wasn't saved because another person had changed the same thing first.
 
 Nothing is sent until the program is told how (`BUNNY_MAIL`, under **Settings**) and there is an
-address on **Server settings** for emails to come from. Until then they wait. Staff see the queue
+address on **Server settings** for emails to come from. Until then they wait, and one that has
+waited more than 3 days is not sent once it can be: it is given up. Staff see the queue
 under **Email** in the **Site** menu: who each is for, what kind it is and how long it has waited.
 Reading one takes the `EmailReader` tag, and a link that lets someone in is never shown, to them
 or to root.
@@ -326,7 +327,8 @@ This clears what is past its time, and says how many of each:
   tags, Roles and policies, accounts deleted or restored, and one person (or a command or the setup
   wizard) setting another's password;
 - sign-ins that have run out, and old counts of wrong tries and used codes;
-- emails sent or given up on 30 days ago;
+- emails sent or given up on 30 days ago, and those still waiting that are past their use, such as
+  one whose link has run out: they are given up, and the link forgotten;
 - on a server, the copies of the database from before updates, 30 days after each was made, and
   what a copy that was cut off had copied that long ago;
 - on a server, the databases that restores have set aside, 30 days after that was done, and what

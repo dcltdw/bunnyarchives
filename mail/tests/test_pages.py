@@ -46,7 +46,7 @@ class ListTests(PageCase):
         waiting = secret_email("dan@example.org", subject="Private subject three")
         Email.objects.filter(pk=sent.pk).update(sent_at=now)
         Email.objects.filter(pk=given_up.pk).update(
-            given_up_at=now, trouble="The address was refused."
+            given_up_at=now, trouble="The sending service refused it as it was written."
         )
         Email.objects.filter(pk=waiting.pk).update(made_at=now - hours(3))
         return ada
@@ -61,7 +61,7 @@ class ListTests(PageCase):
             self.assertIn(who, html)
         self.assertIn("A test email", html)
         self.assertIn("3 hours", html)
-        self.assertIn("The address was refused.", html)
+        self.assertIn("The sending service refused it as it was written.", html)
         # Waiting first, then given up, then sent.
         self.assertLess(html.index("dan@example.org"), html.index(BEA))
         self.assertLess(html.index(BEA), html.index(ADA))

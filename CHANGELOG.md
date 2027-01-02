@@ -21,7 +21,7 @@ starts a fresh one.
   **Roles** screen says the tag is new and suggested for the Director Role: an update never
   changes your Roles. Nothing is sent until there is an address on **Server settings** and the
   server is set to send, which also needs a permission it doesn't have yet (issue #141), so for
-  now everything waits. An email is deleted 30 days after it is sent or given up on, and a removed
+  now everything waits. What has waited more than 3 days by then is not sent. An email is deleted 30 days after it is sent or given up on, and a removed
   person's emails go with them. A restored backup doesn't send what was waiting in it. Run
   `sudo bunny update` as usual; on your own computer, run `python manage.py migrate`.
 - A logo of your own. **Logo** on **Server settings** uploads a PNG, JPEG or WebP picture smaller

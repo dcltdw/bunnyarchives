@@ -7,7 +7,10 @@ and the server settings have an address for email to come from.
 An email is taken in one transaction, sent outside any, and the result written in another:
 nobody's saving waits for SES, and two senders at once don't both send one. A sender that is
 stopped part way leaves it taken, and after 10 minutes it is sent again. So an email can
-arrive twice, and is never lost.
+arrive twice, and is not lost that way.
+
+One that has waited more than 3 days before it was ever tried, as while sending is off, is
+given up instead: what was news then shouldn't arrive when email is switched on.
 
 No log line or `trouble` holds an address, a subject, a body or a link, and no error's text is
 put in either, as AWS's can quote what it was given: its kind is enough.
@@ -22,8 +25,8 @@ from email.header import Header
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
+from django.utils.encoding import punycode
 from django.views.decorators.debug import sensitive_variables
 
 from core import ops
@@ -31,15 +34,18 @@ from mail import queue
 from mail.models import Email
 
 RUN_SECONDS = 30  # one run stops after this: it holds up an update while it runs
-STUCK_AFTER = timedelta(minutes=10)  # then an email that was taken is taken again
 # How long after each failed try the next is. The last one stands for all that follow.
 LATER = tuple(timedelta(minutes=minutes) for minutes in (1, 5, 15, 60, 360))
-GIVE_UP_AFTER = timedelta(days=3)  # from when it was made
+GIVE_UP_AFTER = timedelta(days=3)  # from when it was made, whether it was tried or not
 SECONDS_TO_CONNECT = 5
 SECONDS_TO_ANSWER = 15
 
-_USELESS = "It was no use by the time it could be sent."
-_REFUSED = "The address was refused."
+_WAITED = "It waited more than 3 days, so it was not sent."
+# SES says the same of the sender's details as of the recipient's, so neither is blamed.
+_REFUSED = "The sending service refused it as it was written."
+_BAD_DOMAIN = "The address's domain name can't be used to send to."
+# Punycode, as Python makes it, turns these into other letters or drops them: another domain.
+_ALTERED = frozenset("\u00df\u1e9e\u03c2\u200c\u200d")
 
 log = logging.getLogger(__name__)
 
@@ -48,7 +54,11 @@ _may_send: Callable[[], bool] = lambda: True
 
 
 class Undeliverable(Exception):
-    """This email can never be delivered as it is, such as to an address that SES refuses."""
+    """This email can never be delivered as it is, such as one that SES refuses.
+
+    Any words it is given are shown to staff in place of the usual ones, so they hold nothing
+    private.
+    """
 
 
 def set_send_check(check: Callable[[], bool]) -> None:
@@ -92,17 +102,19 @@ def send_due(now=None) -> tuple[int, int]:
 
 
 def _take(now) -> Email | None:
-    """The next email to send, marked as taken. Those that are no use any more are given up.
+    """The next email to send, marked as taken. Those that are no use any more, or have waited
+    too long, are given up.
 
     The transaction takes the write lock as it starts (settings), so a second sender reads
     this one's mark, never the email as it was before.
     """
     with transaction.atomic():
         # Not one that another sender is sending, even to give it up.
-        free = queue.waiting().filter(
-            Q(being_sent_since=None) | Q(being_sent_since__lte=now - STUCK_AFTER)
-        )
-        queue.give_up(free.filter(useless_after__lte=now), _USELESS, now)
+        free = queue.not_being_sent(now)
+        queue.give_up_useless(now)
+        # Never tried, and not even taken: one that was may have gone.
+        stale = free.filter(tries=0, being_sent_since=None, made_at__lt=now - GIVE_UP_AFTER)
+        queue.give_up(stale, _WAITED, now)
         email = free.filter(next_try_at__lte=now).order_by("next_try_at", "made_at").first()
         if email:
             email.being_sent_since = now
@@ -113,11 +125,12 @@ def _take(now) -> Email | None:
 @sensitive_variables()
 def _try(email, transport, clock) -> bool:
     """Send this one, and write what came of it. True if it was sent."""
+    never = False
     try:
         transport()(email)
         failed = ""
-    except Undeliverable:
-        failed = _REFUSED
+    except Undeliverable as error:
+        failed, never = str(error) or _REFUSED, True
     except Exception as error:
         failed = f"It wasn't sent ({_kind_of(error)})."
     now = clock()
@@ -129,7 +142,7 @@ def _try(email, transport, clock) -> bool:
         return True
     log.warning("Email %s: %s", email.pk, failed)
     end = email.made_at + GIVE_UP_AFTER
-    if failed == _REFUSED or now >= end:
+    if never or now >= end:
         queue.give_up(mine, failed, now, tries=tries)
     else:
         later = now + LATER[min(tries, len(LATER)) - 1]
@@ -184,16 +197,33 @@ def _from() -> str:
         quoted = name.replace("\\", "\\\\").replace('"', '\\"')
         shown = f'"{quoted}"'
     else:
-        shown = Header(name, "utf-8").encode(maxlinelen=0)  # 0: never broken over lines
+        # In words of at most 75 characters (RFC 2047), with a space between them and no line
+        # break: an empty linesep leaves the space that would have begun each further line.
+        shown = Header(name, "utf-8").encode(maxlinelen=75, linesep="")
     return f"{shown} <{ops.get('email-address')}>"
 
 
 @sensitive_variables()
+def _as_sent(to: str) -> str:
+    """The address as SES takes it: a domain that isn't plain ASCII in Punycode."""
+    local, _, domain = to.rpartition("@")
+    if domain.isascii():
+        return to
+    if _ALTERED.isdisjoint(domain):
+        try:
+            return f"{local}@{punycode(domain)}"
+        except UnicodeError:
+            pass  # such as a part that is too long once encoded
+    raise Undeliverable(_BAD_DOMAIN)
+
+
+@sensitive_variables()
 def _send_by_ses(client, email) -> None:
+    to = _as_sent(email.to)
     try:
         client.send_email(
             FromEmailAddress=_from(),
-            Destination={"ToAddresses": [email.to]},
+            Destination={"ToAddresses": [to]},
             Content={
                 "Simple": {
                     "Subject": {"Data": email.subject, "Charset": "UTF-8"},
@@ -202,8 +232,9 @@ def _send_by_ses(client, email) -> None:
             },
         )
     except Exception as error:
-        # What SES says to a request it can't read, such as one with a malformed address.
-        # Its other refusals are about the account, and pass once that is put right.
+        # What SES says to a request it can't read, such as one with a malformed address,
+        # the sender's or the recipient's. Its other refusals are about the account, and pass
+        # once that is put right.
         if _kind_of(error) == "BadRequestException":
             raise Undeliverable from None
         raise

@@ -5,13 +5,16 @@ not at all. What goes into a subject or a body is read by whoever holds EmailRea
 secret, such as a link that signs someone in, is given as `link`, never written into either:
 it is kept apart, shown to nobody, and forgotten once the email is sent or given up.
 
-An email is deleted 30 days after it was sent or given up. One still waiting is kept. What is
-held about someone goes with them when they are deleted or their details are erased.
+An email is deleted 30 days after it was sent or given up. One still waiting is kept, until it
+is past its use, if it has such a time. What is held about someone goes with them when they are
+deleted or their details are erased.
 """
 
 from datetime import datetime, timedelta
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
@@ -21,6 +24,9 @@ from mail.models import Email
 
 LINK = "{link}"  # where the secret goes in a body; a body without one has no secret
 KEEP = timedelta(days=30)
+STUCK_AFTER = timedelta(minutes=10)  # then an email that a sender took is free again
+
+_USELESS = "It was no use by the time it could be sent."
 
 _kinds: dict[str, str] = {}
 
@@ -34,6 +40,17 @@ def add_kind(key: str, label: str) -> None:
 
 def kind_label(key: str) -> str:
     return _kinds.get(key, key)  # a kind that an update dropped still has its emails
+
+
+def _is_address(text) -> bool:
+    """One address and nothing else. Django's complaint quotes what it was given, so it is not
+    let out, not even as the cause of another.
+    """
+    try:
+        validate_email(text)
+    except ValidationError:
+        return False
+    return True
 
 
 @sensitive_variables()
@@ -54,10 +71,10 @@ def put(
     # No message here quotes what was given.
     if kind not in _kinds:
         raise ValueError(f"There is no kind of email called {kind}.")
-    if link and LINK not in body:
-        raise ValueError("A secret was given, and the body has no place for it.")
-    person_id = None
-    if not isinstance(to, str):
+    if bool(link) != (LINK in body):
+        raise ValueError("A secret and the body's place for it go together: one is missing.")
+    person_id, as_text = None, isinstance(to, str)
+    if not as_text:
         # As stored: the object in hand may be from before a change, or not yet up to date.
         stored = get_user_model().objects.filter(pk=to.pk).values_list("email", flat=True)
         person_id, to = to.pk, stored.first() or ""
@@ -67,6 +84,8 @@ def put(
         # A line break would start another header, such as one naming more people.
         if text.splitlines() not in ([], [text]):
             raise ValueError("An email's address and subject can't have line breaks in them.")
+    if as_text and not _is_address(to):
+        raise ValueError("That isn't one email address.")
     now = timezone.now()
     return Email.objects.create(
         person_id=person_id,
@@ -91,6 +110,19 @@ def give_up(emails: QuerySet, why: str, at: datetime, **also) -> int:
     return emails.update(
         given_up_at=at, trouble=why, link="", being_sent_since=None, **also
     )
+
+
+def not_being_sent(now: datetime) -> QuerySet:
+    """Those waiting that no sender has in hand. One taken long ago has been let go."""
+    stuck = Q(being_sent_since__lte=now - STUCK_AFTER)
+    return waiting().filter(Q(being_sent_since=None) | stuck)
+
+
+def give_up_useless(now: datetime) -> int:
+    """Give up those past their use, and so forget their secrets. The daily tidy does this too,
+    as sending may be off for a long time.
+    """
+    return give_up(not_being_sent(now).filter(useless_after__lte=now), _USELESS, now)
 
 
 def hold_all(why: str) -> int:

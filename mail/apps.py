@@ -14,4 +14,5 @@ class MailConfig(AppConfig):
         from mail import queue, refused
 
         on_saved(refused.email_owners)
+        tidy.add_job("Emails past their use", queue.give_up_useless)
         tidy.add_job("Old emails", queue.forget_old)
