@@ -23,6 +23,7 @@ from django.utils import timezone
 
 from characters import sheets
 from characters.models import Character, HeldSkill, Skill, StaffNotes
+from characters.tests.helpers import approved, person
 from core import tidy
 from core.grants import give, take_away
 from core.models import (
@@ -392,10 +393,13 @@ class RepeatingTests(Elsewhere, BunnyTestCase):
         ]
 
     def test_a_deleted_character_stays_deleted_whatever_the_backup_has_of_it(self):
+        approver = person("abe@example.org", "CharacterApprover")
         for standing in ("speculative", "active"):
             with self.subTest(standing):
                 Removal.objects.all().delete()
                 made = self.a_character_with_a_skill(standing)
+                if standing == "active":
+                    approved(made, approver)  # only an approved one is ever active
                 sheets.delete(made, by=SYSTEM)
                 entry = self.entry("deleted")
                 save(Restore(made), by=SYSTEM)  # as a backup from before the removal has it
