@@ -730,7 +730,8 @@ def replace_document(request, document_id):
             return _done(request, new)
     shown = documents.shown_with(old, new)  # which brings both up to date
     says = [
-        f"Everyone who has “{old.title}” gets “{new.title}” instead, at once. No email is sent.",
+        f"Everyone who has “{old.title}” gets “{new.title}” instead, at once.",
+        "No email is sent.",
         f"“{new.title}” is then issued, and never changed.",
     ]
     return _confirm(
