@@ -66,6 +66,9 @@ WHOSE = {
     "site_logo": None,  # never deleted
     "event": None,
     "skill": None,  # the campaign's list, whoever wrote it
+    "character": "owner_id",
+    "staff_notes": "character__owner_id",  # about their character, whoever wrote them
+    "held_skill": "character__owner_id",
 }
 
 # What the row of an entry says when a person has had a restore leave it undone.

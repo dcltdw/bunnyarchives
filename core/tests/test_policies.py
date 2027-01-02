@@ -29,6 +29,11 @@ DEFAULTS = {
     "root-holders": {"min": 2, "max": 4},
     "rulebook-edition": None,
     "new-registration": False,
+    # Added by the characters app.
+    "skill-cap": 2,
+    "speculative-cap": 3,
+    "players-change-skills": False,
+    "custom-skills-count": True,
 }
 
 
@@ -78,6 +83,10 @@ class RegistryTests(PolicyTestCase):
                 "root-holders": "P14",
                 "rulebook-edition": "P19",
                 "new-registration": "P30",
+                "skill-cap": "P6",
+                "speculative-cap": "P8",
+                "players-change-skills": "P33",
+                "custom-skills-count": "P34",
             },
         )
         for key, policy in POLICIES.items():
@@ -170,6 +179,19 @@ class ValueTests(PolicyTestCase):
                 change(key, value, by=ada)
                 self.assertEqual(get(key), value)
         self.assertEqual(PolicyValue.all_objects.count(), 6)
+
+    def test_the_ranges_of_the_character_caps(self):
+        for key, values, message in (
+            ("skill-cap", [-1, 101], "Give a whole number from 0 to 100."),
+            ("speculative-cap", [0, 101], "Give a whole number from 1 to 100."),
+        ):
+            for value in values:
+                self.assert_refused(key, value, message)
+        for key, value in (
+            ("skill-cap", 0), ("skill-cap", 100), ("speculative-cap", 1), ("speculative-cap", 100)
+        ):
+            change(key, value, by=ada)
+            self.assertEqual(get(key), value)
 
     def test_a_row_is_made_only_once_a_value_is_changed(self):
         for key, default in DEFAULTS.items():

@@ -21,7 +21,8 @@ from django.db import transaction
 from django.test import SimpleTestCase
 from django.utils import timezone
 
-from characters.models import Skill
+from characters import sheets
+from characters.models import Character, HeldSkill, Skill, StaffNotes
 from core import tidy
 from core.grants import give, take_away
 from core.models import (
@@ -269,6 +270,16 @@ class NotingTests(Elsewhere, BunnyTestCase):
             tidy.run(now)
         self.assertEqual([row.pk for row in rows()], [row.pk for row in before])
 
+    def a_character(self, name="Made Up Miller", **values):
+        made = Character(owner=self.person, name=name, **values)
+        sheets.create(made, by=SYSTEM)
+        return made
+
+    def a_held_skill(self):
+        skill = Skill(name=f"Made Up Skill {uuid.uuid4().hex[:6]}", status="committed")
+        save(Create(skill), by=SYSTEM)
+        return HeldSkill(character=self.a_character(), skill=skill)
+
     def test_every_record_type_that_can_be_deleted_is_covered(self):
         now = timezone.now()
         makers = {
@@ -289,6 +300,9 @@ class NotingTests(Elsewhere, BunnyTestCase):
             "site_logo": lambda: SiteLogo(picture="bWFkZSB1cA=="),
             "event": lambda: Event(name="Made Up Night", starts_at=STARTS, ends_at=ENDS),
             "skill": lambda: Skill(name="Made Up Art"),
+            "character": self.a_character,
+            "staff_notes": lambda: StaffNotes.objects.get(character=self.a_character()),
+            "held_skill": self.a_held_skill,
             "person": lambda: self.person,  # last: the others belong to them
         }
         whose = {
@@ -296,6 +310,9 @@ class NotingTests(Elsewhere, BunnyTestCase):
             "authenticator": self.person.pk,
             "grant": self.person.pk,
             "awaiting_merge": self.person.pk,
+            "character": self.person.pk,
+            "staff_notes": self.person.pk,
+            "held_skill": self.person.pk,
         }
         ours = {
             kind
@@ -352,6 +369,58 @@ class RepeatingTests(Elsewhere, BunnyTestCase):
         save(Restore(role), by=SYSTEM)
         self.repeated(entry)
         self.assertTrue(Role.all_objects.get(pk=role.pk).deleted)
+
+    def a_character_with_a_skill(self, name="Made Up Miller"):
+        """As its player made it, with a skill picked and a note from staff."""
+        skill = Skill(name=f"Art of {name}", status="committed")
+        save(Create(skill), by=SYSTEM)
+        made = Character(owner=self.person, name=name)
+        sheets.create(made, by=SYSTEM)
+        sheets.pick(made, skill, by=SYSTEM)
+        notes = StaffNotes.objects.get(character=made)
+        save(Update(notes, {"text": "Made up note."}, versions(notes)), by=SYSTEM)
+        return made
+
+    def deleted_marks(self, made):
+        return [
+            kind.all_objects.get(**{field: made.pk}).deleted
+            for kind, field in ((Character, "pk"), (HeldSkill, "character"), (StaffNotes, "character"))
+        ]
+
+    def test_a_deleted_character_stays_deleted_whatever_the_backup_has_of_it(self):
+        for standing in ("speculative", "active"):
+            with self.subTest(standing):
+                Removal.objects.all().delete()
+                made = self.a_character_with_a_skill(standing)
+                sheets.delete(made, by=SYSTEM)
+                entry = self.entry("deleted")
+                save(Restore(made), by=SYSTEM)  # as a backup from before the removal has it
+                # Even one that was not speculative then, which a person couldn't delete.
+                save(Update(made, {"standing": standing}), by=SYSTEM)
+                self.repeated(entry)
+                self.assertIs(Character.all_objects.get(pk=made.pk).deleted, True)
+
+    def test_a_dropped_skill_stays_dropped(self):
+        made = self.a_character_with_a_skill()
+        held = HeldSkill.objects.get(character=made)
+        sheets.drop(held, by=SYSTEM)
+        entry = self.entry("deleted")
+        self.assertEqual((entry.record_kind, entry.person_id), ("held_skill", self.person.pk))
+        save(Restore(held), by=SYSTEM)
+        self.repeated(entry)
+        self.assertIs(HeldSkill.all_objects.get(pk=held.pk).deleted, True)
+
+    def test_a_deleted_persons_characters_are_deleted_again_with_them(self):
+        made = self.a_character_with_a_skill()
+        save(Delete(self.person), by=SYSTEM)
+        self.assertEqual(noted(), [("deleted", "person", [])])  # what goes along isn't listed
+        entry = self.entry("deleted")
+        save(Restore(self.person), by=SYSTEM)
+        self.assertEqual(self.deleted_marks(made), [False, False, False])
+        self.repeated(entry)
+        self.assertEqual(self.deleted_marks(made), [True, True, True])
+        # §5: what they wrote is kept, not erased.
+        self.assertEqual(Character.all_objects.get(pk=made.pk).name, "Made Up Miller")
 
     def test_deleted_in_its_own_right_though_its_parent_took_it_along(self):
         app = Authenticator(person=self.person, secret="made-up-secret")
