@@ -25,6 +25,7 @@ NEEDS_CHANGES = "Say what should be changed."
 NEEDS_NOTES = "A character is made with its staff notes."
 KIND_KEPT = "A PC can't become an NPC, nor an NPC a PC. Make a new character instead."
 STAYS_APPROVED = "An approved character stays approved."
+APPROVAL_LOCKS = "Approval locks the skills a character has then, and only those."
 ONLY_SPECULATIVE = "Only a speculative character can be deleted."
 NOT_ON_LIST = "That skill isn't on the list, so it wasn't added."
 HELD_ALREADY = "That skill is on this sheet already."
@@ -40,6 +41,14 @@ def held(character) -> list[HeldSkill]:
 def counted(character) -> int:
     """How many of the sheet's skills count toward the cap."""
     return _counted(character.pk)
+
+
+def approval_locks(character_id) -> list[str]:
+    """What approving this character would lock: the IDs of its HeldSkills, in order. That
+    includes one whose skill is deleted from the list, which may be put back.
+    """
+    found = HeldSkill.objects.filter(character=character_id).values_list("pk", flat=True)
+    return sorted(str(pk) for pk in found)
 
 
 def _live(character_id):
@@ -71,7 +80,7 @@ def _check_approval(character, was):
         if character.approval != Character.NOT_SUBMITTED:
             raise Refusal("A new character hasn't been submitted yet.")
     elif was.approval == Character.APPROVED:
-        if (character.approval, character.approved_at) != (was.approval, was.approved_at):
+        if _approved_as(character) != _approved_as(was):
             raise Refusal(STAYS_APPROVED)
     elif character.approval != was.approval:
         if character.approval not in APPROVAL_STEPS[was.approval]:
@@ -85,6 +94,14 @@ def _check_approval(character, was):
         if sent_back:
             raise Refusal(NEEDS_CHANGES)
         raise Refusal("Only a character that has been sent back says what should be changed.")
+    if was is None or was.approval != Character.APPROVED:
+        approved = character.approval == Character.APPROVED
+        if character.approved_skills != (approval_locks(character.pk) if approved else []):
+            raise Refusal(APPROVAL_LOCKS)
+
+
+def _approved_as(character):
+    return character.approval, character.approved_at, character.approved_skills
 
 
 def _check_speculative(owner_id):

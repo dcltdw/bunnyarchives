@@ -15,7 +15,13 @@ from django.db import transaction
 from django.urls import reverse
 
 from characters.models import Character, HeldSkill, StaffNotes
-from characters.sheet_rules import HELD_ALREADY, NOT_ON_LIST, counted, held  # noqa: F401
+from characters.sheet_rules import (
+    HELD_ALREADY,
+    NOT_ON_LIST,
+    approval_locks,
+    counted,
+    held,  # noqa: F401  (part of this module's interface)
+)
 from core import ops, policies
 from core.access import Viewer, may
 from core.editing import asked_about, same_as_asked
@@ -62,9 +68,8 @@ def is_locked(held_skill: HeldSkill, now=None) -> bool:
     """Whether this skill is locked for its character's player. Staff can change it anyway.
 
     A custom one always is. Otherwise, with P33 off, approval locks the skills a character
-    has, and one picked later locks once its player is checked in to play. Nothing is stored,
-    so a check-in that is undone unlocks what it locked. `now` is not used: no time of day
-    locks anything.
+    has, which it writes down, and one picked later locks once its player is checked in to
+    play. That is worked out each time, so a check-in that is undone unlocks what it locked.
     """
     character = held_skill.character
     if character.npc:
@@ -73,8 +78,9 @@ def is_locked(held_skill: HeldSkill, now=None) -> bool:
         return True
     if character.approval != Character.APPROVED or policies.get("players-change-skills"):
         return False
-    picked_at = held_skill.created_at
-    return picked_at <= character.approved_at or checked_in_since(character.owner_id, picked_at)
+    return str(held_skill.pk) in character.approved_skills or checked_in_since(
+        character.owner_id, held_skill.created_at
+    )
 
 
 def pick(character: Character, skill, by) -> Saved:
@@ -183,6 +189,8 @@ def _answer(character, seen, values, by, *, kind, subject, says) -> Saved:
             raise Refusal(NOT_WAITING)
         if not same_as_read(stored, seen):
             raise Changed
+        if values["approval"] == Character.APPROVED:
+            values = values | {"approved_skills": approval_locks(stored.pk)}
         done = save(Update(character, values), by=by)
         _tell(character, kind, subject, says)
         return done

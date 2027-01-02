@@ -32,6 +32,7 @@ class Migration(migrations.Migration):
                 ('notes', models.TextField(blank=True, max_length=20000, verbose_name='open notes')),
                 ('approval', models.CharField(choices=[('not_submitted', 'Not submitted'), ('awaiting', 'Awaiting approval'), ('changes_requested', 'Changes requested'), ('approved', 'Approved')], default='not_submitted', max_length=20)),
                 ('approved_at', models.DateTimeField(blank=True, null=True)),
+                ('approved_skills', models.JSONField(blank=True, default=list, verbose_name='skills held at approval')),
                 ('changes_wanted', models.TextField(blank=True, max_length=2000, verbose_name='changes wanted')),
                 ('standing', models.CharField(choices=[('speculative', 'Speculative'), ('active', 'Active'), ('retired', 'Retired')], default='speculative', max_length=11)),
                 ('retired_by_staff', models.BooleanField(default=False)),

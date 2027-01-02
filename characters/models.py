@@ -75,6 +75,9 @@ class Character(Record):
     notes = models.TextField("open notes", max_length=20_000, blank=True)
     approval = models.CharField(max_length=20, choices=APPROVALS, default=NOT_SUBMITTED)
     approved_at = models.DateTimeField(null=True, blank=True)
+    # The IDs of the HeldSkills it had when it was approved, which approval locked. They are
+    # written down because times can't say it: a clock that was wrong would get it wrong.
+    approved_skills = models.JSONField("skills held at approval", default=list, blank=True)
     changes_wanted = models.TextField("changes wanted", max_length=2000, blank=True)
     standing = models.CharField(max_length=11, choices=STANDINGS, default=SPECULATIVE)
     retired_by_staff = models.BooleanField(default=False)
@@ -92,6 +95,7 @@ class Character(Record):
         "notes": Part(PartKind.CONTENT),
         "approval": Part(PartKind.STATE),
         "approved_at": Part(PartKind.STATE),
+        "approved_skills": Part(PartKind.STATE),
         "changes_wanted": Part(PartKind.STATE),
         "standing": Part(PartKind.STATE),
         "retired_by_staff": Part(PartKind.STATE),

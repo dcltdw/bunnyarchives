@@ -23,7 +23,17 @@ from characters.tests.helpers import (
     submitted,
 )
 from core.policies import change
-from core.save import SYSTEM, Create, Delete, Refusal, Restore, Update, save, versions
+from core.save import (
+    SYSTEM,
+    WHEN_MADE,
+    Create,
+    Delete,
+    Refusal,
+    Restore,
+    Update,
+    save,
+    versions,
+)
 from core.status import DRAFT, WORKING
 from core.testing import BunnyTestCase, BunnyTransactionTestCase
 from events.tests.helpers import HOUR, published_event
@@ -176,6 +186,36 @@ class LockTests(Sheet, BunnyTestCase):
         npc = character(self.staff, "The Miller", npc=True)
         sheets.pick(npc, self.firewalking, by=acting(self.giver))
         self.assertIs(self.locked(self.firewalking, on=npc), False)
+
+    def fast_clock(self):
+        """As a clock 10 minutes fast would be, until the block ends."""
+        real = timezone.now
+        ahead = datetime.timedelta(minutes=10)
+        return mock.patch("django.utils.timezone.now", lambda: real() + ahead)
+
+    def test_a_skill_picked_while_the_clock_was_fast_is_locked_by_approval(self):
+        with self.fast_clock():
+            self.pick(self.swimming)
+        approved(self.mine, self.approver)  # by a clock that has been put right
+        self.assertIs(self.locked(self.swimming), True)
+
+    def test_a_skill_picked_after_an_approval_made_by_a_fast_clock_is_free(self):
+        with self.fast_clock():
+            approved(self.mine, self.approver)
+        self.pick(self.swimming)
+        self.assertIs(self.locked(self.swimming), False)
+
+    def test_approval_keeps_which_skills_it_locked(self):
+        self.pick(self.swimming, self.climbing)
+        save(Delete(self.climbing), by=SYSTEM)  # gone from the list, but still on the sheet
+        approved(self.mine, self.approver)
+        save(Restore(self.climbing), by=SYSTEM)
+        self.assertIs(self.locked(self.swimming), True)
+        self.assertIs(self.locked(self.climbing), True)
+        # One that staff take off and put back is a later pick.
+        sheets.drop(holding(self.mine, self.swimming), by=acting(self.staff))
+        self.pick(self.swimming)
+        self.assertIs(self.locked(self.swimming), False)
 
     def test_someone_who_joins_after_event_3(self):
         for month in (1, 4, 7):
@@ -545,6 +585,31 @@ class ApprovalTests(Sheet, BunnyTestCase):
                 self.assert_refused(
                     stays, save, update(self.stored(), **values), by=SYSTEM
                 )
+
+    def test_what_approval_locked_is_what_was_held(self):
+        """However it is saved: all of it, at approval and never after."""
+        self.pick(self.swimming)
+        held = [str(holding(self.mine, self.swimming).pk)]
+        wrong = "Approval locks the skills a character has then, and only those."
+        self.assert_refused(
+            wrong, save, update(self.stored(), approved_skills=held), by=SYSTEM
+        )
+        submitted(self.mine)
+        for claimed in ([], held + [str(uuid.uuid4())]):
+            with self.subTest(claimed):
+                values = {"approval": "approved", "approved_at": WHEN_MADE}
+                self.assert_refused(
+                    wrong,
+                    save,
+                    update(self.stored(), approved_skills=claimed, **values),
+                    by=SYSTEM,
+                )
+        self.as_approver(sheets.approve)
+        self.assertEqual(self.stored().approved_skills, held)
+        self.assert_refused(
+            "An approved character stays approved.",
+            save, update(self.stored(), approved_skills=[]), by=SYSTEM,
+        )
 
     def test_nothing_else_makes_a_character_approved(self):
         """However it is saved: submitted first, with the time, and never an NPC."""
