@@ -201,6 +201,7 @@ class LogTests(BunnyTestCase):
             f"/new-password/{self.SECRET}/",
             f"/sign-up/{self.SECRET}",  # before a slash is added
             f"/SIGN-UP/{self.SECRET}/",
+            f"//confirm//{self.SECRET}/",  # as a mail program might mangle it
             f"/code/?next=/confirm/{self.SECRET}/",
             f"/sign-in/?next=%2Fconfirm%2F{self.SECRET}%2F",
             f"/confirm/{self.SECRET[:10]}%0A{self.SECRET[10:]}/",

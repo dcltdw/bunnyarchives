@@ -12,7 +12,7 @@ import logging
 import re
 
 # The secret follows one of these, also where the address is part of another, as in "?next=".
-_SECRET = re.compile(r"((?:confirm|sign-up|new-password)(?:/|%2f))[^/?&\s\"']+", re.IGNORECASE)
+_SECRET = re.compile(r"((?:confirm|sign-up|new-password)(?:/|%2f)+)[^/?&\s\"']+", re.IGNORECASE)
 # Django's own, and uvicorn's line for each request. A logger's filter sees only what is
 # logged on that logger itself.
 _LOGGERS = ("django.request", "django.security.csrf", "uvicorn.access")
