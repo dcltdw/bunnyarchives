@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{% block title %}Confirm your email address – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Confirm your email address</h1>
+  {% if confirmed %}
+    <p class="saved" role="status">Your email address is confirmed.</p>
+    <p><a href="{% url 'sign_in' %}">Sign in</a></p>
+  {% else %}
+    <p>An account was made with this email address: <bdi>{{ email }}</bdi></p>
+    <p>If it is yours, press the button. If you weren't expecting this, don't: close this page, or tell the staff.</p>
+    <form method="post">
+      {% csrf_token %}
+      <p><button type="submit">Confirm my email address</button></p>
+    </form>
+  {% endif %}
+{% endblock %}

@@ -510,12 +510,13 @@ class LookTests(RootModeTestCase):
             "skill_id": Skill.objects.get().pk,
             "character_id": Character.objects.get().pk,
             "document_id": Document.objects.get().pk,
+            "secret": "made-up",  # the page for a link that doesn't work is a page too
         }
         shown = {}
         for route in self.routes(get_resolver("bunnyarchives.urls").url_patterns):
             path = "/" + str(route.pattern)
             for name in route.pattern.converters:
-                for kind in ("uuid", "slug"):
+                for kind in ("uuid", "slug", "str"):
                     path = path.replace(f"<{kind}:{name}>", str(ids[name]))
             html = client.get(path).content.decode()
             if "<html" in html:
@@ -523,7 +524,7 @@ class LookTests(RootModeTestCase):
         return shown
 
     def test_every_page_looks_different_in_root_mode(self):
-        open_sign_up()
+        open_sign_up(self)
         role = Role(name="A", tags=[])
         save(Create(role), by=SYSTEM)
         old = versions(role)
@@ -545,6 +546,8 @@ class LookTests(RootModeTestCase):
             "home",
             "sign_in",
             "sign_up",
+            "sign_up_link",
+            "confirm_email",
             "change_password",
             "awaiting_list",
             "awaiting_item",
@@ -558,6 +561,7 @@ class LookTests(RootModeTestCase):
             "add_account",
             "temporary_password",
             "reset_sign_in",
+            "correct_email",
             "policy_list",
             "edit_policy",
             "server_settings",

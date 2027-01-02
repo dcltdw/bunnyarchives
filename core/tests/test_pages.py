@@ -80,7 +80,8 @@ class SiteRoutesTests(SimpleTestCase):
             "setup_done",
             "setup_close",
         }
-        self.assertEqual(names, {"home", "sign_in", "sign_up", "sign_out", "up"} | wizard)
+        links = {"sign_up_link", "confirm_email"}  # opened from an email, by anyone who has one
+        self.assertEqual(names, {"home", "sign_in", "sign_up", "sign_out", "up"} | links | wizard)
 
 
 class MarkingTests(SimpleTestCase):

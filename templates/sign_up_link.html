@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+
+{% block title %}Finish signing up – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Finish signing up</h1>
+  {% if outcome == "MADE" %}
+    <p class="saved" role="status">Your account has been made.</p>
+    <p><a href="{% url 'sign_in' %}">Sign in</a></p>
+  {% elif outcome == "KNOWN" %}
+    <p role="status">There is already an account with this email address, so no new one was made.</p>
+    <p><a href="{% url 'sign_in' %}">Sign in</a></p>
+  {% elif outcome == "CLOSED" %}
+    <p role="status">Sign-up is closed just now, so no account was made.</p>
+  {% elif outcome == "BAD_NAME" %}
+    <p class="error" role="alert">That name can't be used any more. No account was made: please sign up again.</p>
+    <p><a href="{% url 'sign_up' %}">Sign up</a></p>
+  {% else %}
+    {% for error in form.non_field_errors %}<p class="error" role="alert">{{ error }}</p>{% endfor %}
+    <form method="post">
+      {% csrf_token %}
+      <p>
+        <label for="email">Email</label>
+        <input id="email" type="email" value="{{ email }}" autocomplete="username" readonly>
+      </p>
+      <div class="field">{{ form.password.as_field_group }}</div>
+      <p><button type="submit">Make my account</button></p>
+    </form>
+    <p>If you didn't ask to sign up, do nothing: no account is made unless the button is pressed.</p>
+  {% endif %}
+{% endblock %}

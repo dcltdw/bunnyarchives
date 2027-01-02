@@ -4,7 +4,7 @@
 
 {% block content %}
   <h1>Add an account</h1>
-  <p>Makes an account for someone else, with a temporary password that is shown to you once. They choose their own when they first sign in.</p>
+  <p>Makes an account for someone else, with a temporary password that is shown to you once. They choose their own when they first sign in.{% if confirms %} Before that, they must open a link that is emailed to them, to confirm the address.{% endif %}</p>
   {% for error in form.non_field_errors %}<p class="error" role="alert">{{ error }}</p>{% endfor %}
   <form method="post" action="{% url 'add_account' %}">
     {% csrf_token %}

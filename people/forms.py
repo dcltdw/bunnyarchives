@@ -1,4 +1,5 @@
-"""The forms for signing up, for changing a password, and for adding someone else's account.
+"""The forms for signing up, for changing a password, and for adding someone else's account or
+correcting its address.
 
 `sensitive_variables` on the views also keeps what these work with out of error reports.
 """
@@ -85,24 +86,17 @@ class _Form(forms.Form):
             self.add_error(again, MISMATCH)
 
 
-class _NameAndEmail(_Form):
-    """An account's name and email address, checked the same however the account is made."""
+class EmailForm(_Form):
+    """An account's email address, checked the same however it is typed in.
 
-    name = forms.CharField(
-        label="Name",
-        max_length=Person._meta.get_field("name").max_length,
-        strip=False,  # or a tab or line break at an end would be dropped, not refused
-        validators=[check_name],
-        widget=forms.TextInput(attrs={"autocomplete": "name", "autofocus": True}),
-    )
+    By itself, for people.temporary.correct_email.
+    """
+
     email = forms.EmailField(
         label="Email",
         max_length=Person._meta.get_field("email").max_length,
-        widget=forms.EmailInput(attrs={"autocomplete": "username"}),
+        widget=forms.EmailInput(attrs={"autocomplete": "off"}),
     )
-
-    def clean_name(self):
-        return self.cleaned_data["name"].strip()  # only spaces can be left to take off
 
     def clean_email(self):
         email = tidy_email(self.cleaned_data["email"])
@@ -110,6 +104,26 @@ class _NameAndEmail(_Form):
         # is allowed, and save must never be the one to find out.
         Person._meta.get_field("email").run_validators(email)
         return email
+
+
+class _NameAndEmail(EmailForm):
+    """An account's name and email address, checked the same however the account is made."""
+
+    field_order = ["name", "email"]
+    name = forms.CharField(
+        label="Name",
+        max_length=Person._meta.get_field("name").max_length,
+        strip=False,  # or a tab or line break at an end would be dropped, not refused
+        validators=[check_name],
+        widget=forms.TextInput(attrs={"autocomplete": "name", "autofocus": True}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["email"].widget.attrs["autocomplete"] = "username"
+
+    def clean_name(self):
+        return self.cleaned_data["name"].strip()  # only spaces can be left to take off
 
 
 class SignUpForm(_NameAndEmail):
@@ -134,6 +148,17 @@ class AccountForm(_NameAndEmail):
         super().__init__(*args, **kwargs)
         for field in self.fields.values():
             field.widget.attrs["autocomplete"] = "off"  # or a browser offers your own
+
+
+class LinkPasswordForm(_Form):
+    """The password chosen at sign-up, typed again on the page of the link that was sent."""
+
+    password = PasswordField(
+        label="Password",
+        autocomplete="current-password",
+        autofocus=True,
+        help_text="The one you chose when you signed up.",
+    )
 
 
 class ChangePasswordForm(_Form):

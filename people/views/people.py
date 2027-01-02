@@ -1,11 +1,14 @@
-"""Accounts set up by staff: the list of people, adding one, temporary passwords, and
-resetting someone's sign-in (§15).
+"""Accounts set up by staff: the list of people, adding one, temporary passwords, correcting
+an address, and resetting someone's sign-in (§15).
 
-The rules about who may get a temporary password, and whose sign-in may be reset, are in
+The rules about who may get a temporary password or have their address corrected, and whose
+sign-in may be reset, are in
 people.temporary, and hold here as anywhere. A temporary password is sent only in the answer
 to the form that made it: never in an address, a cookie or the session, and no page shows it
 again.
 """
+
+import uuid
 
 from django.http import Http404
 from django.shortcuts import render
@@ -13,17 +16,21 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 
 from core.access import NeedsTags, declare, may, refused_reading
+from core.merge import Refused
 from core.names import folded
 from core.pages import page
-from core.save import Refusal
-from people.forms import AccountForm
+from core.save import Refusal, versions
+from mail import sending
+from people.forms import AccountForm, EmailForm
 from people.hashing import Busy
 from people.models import Person
 from people.temporary import (
+    correct_email,
     create_account,
     password_seen,
     reset_sign_in,
     set_temporary_password,
+    why_not_correct,
     why_not_reset,
     why_not_temporary,
 )
@@ -33,8 +40,8 @@ declare("person.read", NeedsTags("Staff"), "see who someone is")
 # Contact details are how to reach someone, and any staff may read them. Emergency contacts
 # must also be marked medical=True (core.records.Part), or all staff would see them.
 declare("person.read_contact", NeedsTags("Staff"), "see how to reach someone")
-# Adding an account, setting a temporary password and resetting a sign-in are declared in
-# people.temporary.
+# Adding an account, setting a temporary password, correcting an address and resetting a
+# sign-in are declared in people.temporary.
 
 
 @page("person.list", during_setup=True)
@@ -46,6 +53,7 @@ def people_list(request):
         "people": [_who(request.viewer, person) for person in ordered],
         "may_set": may(request.viewer, "person.set_temporary_password").allowed,
         "may_reset": may(request.viewer, "person.reset_sign_in").allowed,
+        "may_correct": may(request.viewer, "person.correct_email").allowed,
     }
     return render(request, "people_list.html", context)
 
@@ -69,7 +77,8 @@ def add_account(request):
             # Whoever typed the name and email may be shown them back.
             who = _shown(person, person.name, person.email)
             return _password_page(request, who, password, made=True)
-    return render(request, "add_account.html", {"form": form}, status=status)
+    context = {"form": form, "confirms": sending.is_set_up()}
+    return render(request, "add_account.html", context, status=status)
 
 
 @sensitive_variables()
@@ -109,6 +118,53 @@ def temporary_password(request, person_id):
         "may_list": may(request.viewer, "person.list").allowed,
     }
     return render(request, "temporary_password.html", context, status=status)
+
+
+@sensitive_variables()
+@sensitive_post_parameters("email")
+@never_cache
+@page("person.correct_email", during_setup=True)
+def correct_email_page(request, person_id):
+    person = Person.all_objects.filter(pk=person_id).first()
+    if person is None:
+        raise Http404
+    by = request.viewer.actor()
+    # Nothing is said of who a deleted account was.
+    who = None if person.deleted else _who(request.viewer, person)
+    context = {
+        "who": who,
+        "person_id": person.pk,
+        "may_list": may(request.viewer, "person.list").allowed,
+    }
+    # A link changes nothing. Someone who had to sign in first arrives this way.
+    form = EmailForm(
+        request.POST if request.method == "POST" else None,
+        initial={"email": who.get("email", "") if who else ""},
+    )
+    if form.is_valid():
+        try:
+            seen = uuid.UUID(request.POST.get("seen", ""))
+        except ValueError:
+            seen = None  # which matches no version
+        try:
+            done = correct_email(person, form.cleaned_data["email"], by, seen=seen)
+        except Refusal as refusal:
+            context["error"] = str(refusal)
+        else:
+            if isinstance(done, Refused):
+                kept = {
+                    "items": done.awaiting,
+                    "name": "Email address",
+                    "shown": _who(request.viewer, Person.objects.get(pk=person.pk)).get("email"),
+                    "back": request.path,
+                }
+                return render(request, "setting_kept.html", kept)
+            context |= {"changed": True, "sent": done}
+            return render(request, "correct_email.html", context)
+    context["why_not"] = why_not_correct(person, by)
+    if not context["why_not"]:
+        context |= {"form": form, "seen": versions(person)["email"]}
+    return render(request, "correct_email.html", context)
 
 
 @sensitive_variables()
@@ -158,6 +214,7 @@ def _password_page(request, who, password, *, made):
         "password": password,
         "made": made,
         "may_list": may(request.viewer, "person.list").allowed,
+        "may_correct": may(request.viewer, "person.correct_email").allowed,
     }
     return render(request, "temporary_password_shown.html", context)
 
@@ -172,6 +229,8 @@ def _shown(person, name: str, email: str) -> dict:
         "name": name or "No name",
         "email": email,
         "no_email": not person.email,
+        # Said only to whoever is shown the address.
+        "unconfirmed": bool(email) and person.email_unconfirmed,
     }
 
 

@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+
+{% block title %}Correct their email address – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Correct their email address</h1>
+  {% if who %}<p>For {% include "_who.html" %}</p>{% endif %}
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if changed %}
+    <p class="saved" role="status">The address has been changed.</p>
+    {% if sent %}
+      <p>A link has been sent to the new one. They must open it before they can sign in, and they sign in with the new address.</p>
+    {% else %}
+      <p>This site can't send email just now, so no link was sent. Once it can, signing in offers to send one.</p>
+    {% endif %}
+  {% elif why_not %}
+    {% if why_not != error %}<p class="error" role="alert">{{ why_not }}</p>{% endif %}
+  {% else %}
+    <p>Use this if the address was typed wrongly. The link sent to the old address stops working, a new one goes to the new address, and their password stays as it is.</p>
+    <form method="post" action="{% url 'correct_email' person_id %}">
+      {% csrf_token %}
+      <input type="hidden" name="seen" value="{{ seen }}">
+      <div class="field">{{ form.email.as_field_group }}</div>
+      <p><button type="submit">Change the address</button></p>
+    </form>
+  {% endif %}
+  {% if may_list %}<p><a href="{% url 'people_list' %}">Back to the list of people</a></p>{% endif %}
+{% endblock %}

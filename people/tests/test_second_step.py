@@ -263,7 +263,7 @@ class NothingElseTests(SecondStepTestCase):
         save_or_keep(Update(self.bea, {"name": "Bee"}, old), by=Actor(self.ada.pk))
 
     def test_nothing_else_can_be_reached_or_changed(self):
-        open_sign_up()
+        open_sign_up(self)
         self.kept_edit()
         self.holder()
         client = self.device()

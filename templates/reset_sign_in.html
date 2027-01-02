@@ -10,6 +10,7 @@
     <p class="temporary" translate="no" data-shown-once>{{ password }}</p>
     <p><strong>It is shown only now.</strong> Give it to them, and only to them, before you leave this page.</p>
     <p>Signing in takes their email address and this password, hyphens included.</p>
+    {% if who.unconfirmed %}<p>Their email address is still to be confirmed: they can't sign in until they have opened the link sent to it. Signing in offers to send another.</p>{% endif %}
     <p>They sign in with this password and choose their own. If their access needs an authenticator app, they are then asked to set one up. If you are about to give them more access, wait until they have chosen their own password. They are asked for the app once they have the access.</p>
   {% else %}
     {% if who %}<p>For {% include "_who.html" %}</p>{% endif %}

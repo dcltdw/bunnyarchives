@@ -5,13 +5,13 @@ from django.urls import get_resolver
 
 from core.grants import give
 from core.pages import mark_of, page, public_page
-from core.policies import change
 from core.save import SYSTEM
 from core.tests import pages
 from core.tests.test_pages import every_route
 from first_run.tests.helpers import ADA, BEA, PASSWORD, NewSiteTestCase
 from people.models import Person
 from people.sign_up import Closed, sign_up
+from people.tests.helpers import open_sign_up
 
 BANNER = "This site isn't open yet."
 CLOSED = "<h1>Not open yet</h1>"
@@ -33,6 +33,8 @@ OPEN_DURING_SETUP = {
     "up",
     "sign_in",
     "sign_out",
+    "confirm_email",  # of an account that a root holder added while setting up
+    "correct_email",
     "change_password",
     "enter_code",
     "set_up_code",
@@ -176,7 +178,7 @@ class ClosedTests(NewSiteTestCase):
         self.assertNotContains(response, 'href="/root-log/"')
 
     def test_sign_up_is_closed_even_if_p30_is_on(self):
-        change("new-registration", True, by=SYSTEM)
+        open_sign_up(self)
         data = {
             "name": "Cat",
             "email": "cat@example.org",
@@ -185,6 +187,7 @@ class ClosedTests(NewSiteTestCase):
         }
         self.assert_not_open(self.client.get("/sign-up/"))
         self.assert_not_open(self.client.post("/sign-up/", data))
+        self.assert_not_open(self.client.get("/sign-up/made-up-secret/"))
         self.assertNotContains(self.client.get("/sign-in/"), "/sign-up/")
         with self.assertRaises(Closed):
             sign_up("Cat", "cat@example.org", PASSWORD)

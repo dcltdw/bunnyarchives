@@ -37,3 +37,8 @@ class Command(BaseCommand):
         )
         self.stdout.write(f"Temporary password (shown only now): {password}")
         self.stdout.write("They sign in with it, hyphens included, and then choose their own.")
+        if person.email_unconfirmed:
+            self.stdout.write(
+                "Their email address is still to be confirmed: they can't sign in until they "
+                "have opened the link sent to it. Signing in offers to send another."
+            )
