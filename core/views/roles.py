@@ -23,7 +23,7 @@ from core.merge import save_or_keep
 from core.models import Role
 from core.names import folded
 from core.pages import page
-from core.roles import DEFAULT_ROLES, put_back_default
+from core.roles import DEFAULT_ROLES, SUGGESTED, put_back_default
 from core.save import Create, Delete, Update, save, versions
 from core.tags import TAGS
 from core.views.warning import (
@@ -77,7 +77,9 @@ def role_list(request):
     gone = Role.all_objects.filter(deleted=True, default_key__in=DEFAULT_ROLES).exclude(
         default_key__in=live_defaults
     )
+    held = {tag for role in roles for tag in role.tags}
     context = {
+        "suggested": [(TAGS[tag], role) for tag, role in SUGGESTED.items() if tag not in held],
         "roles": [(role, listed(role.tags)) for role in roles],
         "deleted_defaults": gone.order_by("default_key", "pk"),
         "saved": saved_just_now(request),

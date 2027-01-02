@@ -71,6 +71,7 @@ _DIRECTOR = (
     "AccountRestorer",
     "DeletedContentReader",
     "DocumentDeleter",
+    "EmailReader",
 }
 
 _STAFF = frozenset({"Staff"})
@@ -87,6 +88,10 @@ DEFAULT_ROLES: dict[str, frozenset[str]] = {
     "Community": _STAFF | _COMMUNITY,
     "Director": _STAFF | _DIRECTOR,
 }
+
+# Tags added by an update, after sites had installed their Roles, each with the default Role it
+# is suggested for. An update never changes a campaign's Roles, so the Roles screen says so.
+SUGGESTED: dict[str, str] = {"EmailReader": "Director"}
 
 
 def _keys_named(ops):
