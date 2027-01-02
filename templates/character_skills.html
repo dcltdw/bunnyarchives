@@ -12,8 +12,13 @@
     </ul>
   {% endif %}
   {% if not character.npc %}
-    <p>{{ counted }} of {{ cap }} skills.{% if not custom_counts %} Custom skills don't count toward the cap.{% endif %}</p>
+    {% if counted <= cap %}
+      <p>{{ counted }} of {{ cap }} skill{{ cap|pluralize }}.</p>
+    {% elif not over %}
+      <p>The cap is {{ cap }}, and this character has more: {{ counted }}.</p>
+    {% endif %}
     {% if over %}<p><strong>{{ over }}</strong></p>{% endif %}
+    {% if not custom_counts %}<p>Custom skills don't count toward the cap.</p>{% endif %}
     {% if full %}<p>This character can't have another skill: the cap is {{ cap }}.</p>{% endif %}
   {% endif %}
   <ul>

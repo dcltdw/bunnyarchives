@@ -703,6 +703,17 @@ class SkillPageTests(SheetPageTestCase):
             self.assertIn(flag, words(self.staff.get(url)), url)
             self.assertNotIn("Over the skill cap", words(self.player.get(url)), url)
         self.assertEqual(names(self.mine), ["Climbing", "Swimming"])
+        # Never "2 of 1": the player is told the two numbers, and no flag.
+        shown = words(self.player.get(address(self.mine, "skills/")))
+        self.assertIn("The cap is 1, and this character has more: 2.", shown)
+        self.assertNotIn("2 of 1", shown)
+        # One, and no more, is one skill.
+        skill_cap(0)
+        sheets.drop(holding(self.mine, self.climbing), by=acting(self.staff.person))
+        self.assertIn(
+            "Over the skill cap: 1 skill counts, and the cap is 0.",
+            words(self.staff.get(address(self.mine))),
+        )
 
 
 class ListAndDeleteTests(SheetPageTestCase):

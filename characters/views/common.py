@@ -47,7 +47,8 @@ def over_cap(request, character) -> str:
     cap, counted = policies.get("skill-cap"), sheets.counted(character)
     if counted <= cap:
         return ""
-    return f"Over the skill cap: {counted} skills count, and the cap is {cap}."
+    have = "skill counts" if counted == 1 else "skills count"
+    return f"Over the skill cap: {counted} {have}, and the cap is {cap}."
 
 
 def skill_rows(request, character) -> list[dict]:
