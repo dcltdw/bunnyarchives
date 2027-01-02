@@ -9,6 +9,7 @@ from core.models import Role
 from core.roles import DEFAULT_ROLES, SUGGESTED, install_default_roles
 from core.save import SYSTEM, Create, Delete, Update, save, versions
 from core.testing import BunnyTestCase
+from mail import queue
 from mail.models import Email
 from mail.tests.helpers import ADA, BEA, SECRET, Sending, put, secret_email
 from people.tests.helpers import RIGHT, make_person
@@ -65,7 +66,7 @@ class ListTests(PageCase):
         # Waiting first, then given up, then sent.
         self.assertLess(html.index("dan@example.org"), html.index(BEA))
         self.assertLess(html.index(BEA), html.index(ADA))
-        for private in ("Private subject", "Private body", "go on", SECRET, "{link}"):
+        for private in ("Private subject", "Private body", "go on", SECRET, queue.LINK):
             self.assertNotIn(private, html)
         self.assertNotIn(reading(Email.objects.first()), html)  # Cat can't read them
 

@@ -26,9 +26,7 @@ def email_owners(changes) -> None:
     if not kept:
         return
     owners = AwaitingMerge.objects.filter(pk__in=kept).values_list("owner_id", flat=True)
-    # Without the place for a secret, should the site's name have it: put would refuse, and
-    # the edit would not be kept.
-    site = ops.get("site-name").replace(queue.LINK, "")
+    site = ops.get("site-name")
     # Nothing of the record or of what was typed: who may see those is for the site to ask.
     for owner in get_user_model().objects.filter(pk__in=set(owners)):
         queue.put(

@@ -22,7 +22,9 @@ from django.views.decorators.debug import sensitive_variables
 from core.save import Delete, Purge, after_save
 from mail.models import Email
 
-LINK = "{link}"  # where the secret goes in a body; a body without one has no secret
+# Where the secret goes in a body; a body without one has no secret. Nobody's name, nor the
+# site's, can have these control characters in it (core.names), so none can be taken for it.
+LINK = "\x1flink\x1f"
 KEEP = timedelta(days=30)
 STUCK_AFTER = timedelta(minutes=10)  # then an email that a sender took is free again
 

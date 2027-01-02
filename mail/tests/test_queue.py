@@ -2,12 +2,14 @@
 
 import datetime
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
 from core import ops, tidy
 from core.merge import Refused, save_or_keep, settle
 from core.models import Role
+from core.names import check_name
 from core.save import SYSTEM, Actor, Create, Delete, Purge, Update, save, versions
 from core.testing import BunnyTestCase
 from mail import queue, sending
@@ -45,7 +47,7 @@ class PutTests(BunnyTestCase):
         email = now_stored(secret_email(ada, useless_after=later))
         self.assertEqual(
             (email.person_id, email.to, email.kind, email.subject, email.body, email.link),
-            (ada.pk, ADA, KIND, "A subject", "Open {link} to go on.", SECRET),
+            (ada.pk, ADA, KIND, "A subject", f"Open {queue.LINK} to go on.", SECRET),
         )
         self.assertTrue(before <= email.made_at <= timezone.now())
         self.assertEqual(
@@ -86,7 +88,7 @@ class PutTests(BunnyTestCase):
 
     def test_a_place_for_a_secret_needs_the_secret(self):
         with self.assertRaises(ValueError):
-            put(body="Open {link} to go on.")  # it would be sent just like that
+            put(body=f"Open {queue.LINK} to go on.")  # it would be sent just like that
         self.assertEqual(Email.objects.count(), 0)
 
     def test_text_that_isnt_one_address_is_refused(self):
@@ -271,11 +273,10 @@ class RefusedEditTests(BunnyTestCase):
         settle(done.awaiting[0], by=Actor(ada.pk))
         self.assertEqual(Email.objects.count(), 1)
 
-    def test_a_site_name_with_the_links_place_in_it_breaks_nothing(self):
-        ops.change("site-name", "The {link} Game", by=SYSTEM)
-        self.refuse_an_edit(make_person(ADA))
-        (email,) = Email.objects.all()
-        self.assertNotIn(queue.LINK, email.body)
+    def test_no_name_can_be_taken_for_the_links_place(self):
+        # Else a site or a player named for it would make queueing their emails fail.
+        with self.assertRaises(ValidationError):
+            check_name(f"The {queue.LINK} Game")
 
     def test_an_owner_with_no_email_gets_none_and_the_edit_is_still_kept(self):
         self.refuse_an_edit(make_person("", name="No address"))
