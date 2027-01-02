@@ -144,10 +144,38 @@ it has been seen unused for a day.
 
 | What is missing | What you see | What to do |
 |---|---|---|
-| The database of uploaded files | The site still answers, but no file can be opened or added. `sudo bunny status` says *The database of uploaded files is missing*, no backup is made (*There is no database at ...bunnyarchives-files.sqlite3*), and after 90 minutes you are emailed that [backups are too old](#backups-are-too-old). An update says that the backup before it failed; if any file is in use, it then goes back to the version from before. | **Tell whoever writes the program first.** [A restore](restore.md), with `--replace`, puts both back as they were at the last good backup, so what has been saved since then is lost. |
+| The database of uploaded files | The site still answers, but no file can be opened or added. `sudo bunny status` says *The database of uploaded files is missing*, no backup is made (*There is no database at ...bunnyarchives-files.sqlite3*), and after 90 minutes you are emailed that [backups are too old](#backups-are-too-old). An update says that the backup before it failed; once the site is set up, it then goes back to the version from before rather than make an empty one, unless the site can tell that no file was in use. | **Tell whoever writes the program first.** [A restore](restore.md), with `--replace`, puts both back as they were at the last good backup, so what has been saved since then is lost. |
 | The main database | The site doesn't answer: the log (`sudo journalctl -u bunnyarchives -n 50`) says *There is no database at ...bunnyarchives.sqlite3*. | [Restore](restore.md). No `--replace` is needed. The files that are there are moved aside with everything else that a restore replaces, not deleted. |
 
-Neither is ever made again, empty, in place of one that is lost.
+The server never makes a lost main database again, empty. The database of uploaded files is made
+again, empty, only by an update, and only when that can't lose a file: when the site can tell
+that none was in use, or when it was never set up.
+
+### A damaged or missing file
+
+A backup that finds an uploaded file damaged, or finds that one the site uses isn't there, is
+stored, with the main database whole, and doesn't count as good. Its message names each such file
+by its id, a long line of letters and numbers. So does every backup after it, until this is put
+right, and after 90 minutes you are emailed that [backups are too old](#backups-are-too-old).
+
+1. **Tell whoever writes the program the same day**, with the whole line. Delete nothing.
+2. **If the file matters**, an older backup may still have it. Don't restore the real site for one
+   file: that loses everything saved since. Restore the older backup on a practice server instead
+   ([The practice restore](restore.md#the-practice-restore), from a copy as in
+   [Going back to an earlier time](restore.md#going-back-to-an-earlier-time)). There is no way yet
+   to take one file from there back to the site: that is for whoever writes the program.
+3. **When nobody can get it back, give it up**, one file at a time:
+
+   ```sh
+   sudo bunny manage accept_lost_file <ID>
+   ```
+
+   It says which file it is, and does nothing unless you type `yes`. It refuses a file that is
+   sound. **It can't be undone.** The site keeps a note that the file was lost, and once every file
+   named has been given up, backups count as good again.
+
+**If it names many files**, the database of uploaded files is probably an older one, or not this
+site's. Give none of them up, and tell whoever writes the program.
 
 ## Backups
 
@@ -250,7 +278,8 @@ is copied. Instead, it may say:
 | *Backups aren't set up here* | This shouldn't happen on the site's server: tell whoever writes the program. |
 | *nothing was written to the backups storage. It already holds backups that this server neither made nor restored from* | As [above](#backups). Nothing was stored. `sudo bunny status` says the same until it is put right. |
 | *There is no database at ...bunnyarchives-files.sqlite3* | No backup is made while either of [the two databases](#the-two-databases) is missing: see there. |
-| *uploaded file is damaged*, or *uploaded files are damaged* | A file isn't as it was uploaded. The backup was stored, with the main database whole, but doesn't count as good. Tell whoever writes the program the same day, with the whole line. |
+| *uploaded file is damaged or missing*, or *uploaded files are damaged or missing* | The backup was stored, but doesn't count as good: see [A damaged or missing file](#a-damaged-or-missing-file). |
+| *Which uploaded files are in use couldn't be found out* | The backup was stored, but doesn't count as good. Tell whoever writes the program the same day, with the whole line. |
 | *CommandError:* and then why | This backup was not made, or doesn't count. The earlier ones are still there. |
 
 ### If backups are failing
@@ -274,7 +303,8 @@ the version in use, then `sudo bunny update <ID>` with that ID: it switches the 
 | *Gave up waiting for restic*, or restic failed because it couldn't reach the storage | AWS or the network may be in trouble. Try `sudo bunny backup` later. |
 | *The newest backup of ... couldn't be fetched and opened* | Today's backups are being stored, but don't count until this works. Tell whoever writes the program the same day. |
 | *There is no database at* | See [The two databases](#the-two-databases). |
-| *uploaded file is damaged*, or *uploaded files are damaged* | Tell whoever writes the program the same day, with the line. Backups go on being stored, and none counts as good until it is put right. |
+| *uploaded file is damaged or missing*, or *uploaded files are damaged or missing* | Backups go on being stored, and none counts as good until it is put right: see [A damaged or missing file](#a-damaged-or-missing-file). |
+| *Which uploaded files are in use couldn't be found out* | Tell whoever writes the program the same day, with the line. Backups go on being stored, and none counts as good until it is put right. |
 | *No space left on device* | See [If the disk is full](#if-the-disk-is-full). |
 | Anything else | Tell whoever writes the program, with the lines from the log. |
 
@@ -600,7 +630,8 @@ however old, because they may be needed:
   and removes what a copy that was cut off had left. To keep them through an update,
   [set them aside](restore.md#set-the-database-copies-aside) first.
 - **If either database in use is damaged, missing or can't be checked**, or an uploaded file is
-  not as it was kept: the old copies may be the only good data left.
+  not as it was kept: the old copies may be the only good data left. (A file
+  [given up](#a-damaged-or-missing-file) no longer counts.)
 
 The tidy emails nobody. A damaged database also stops the hourly backups, so the alert
 [Backups are too old](#backups-are-too-old) will most likely arrive if your alerts are on. You see

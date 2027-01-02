@@ -60,6 +60,10 @@ uploaded files, so that the main one stays small. `python manage.py migrate` mak
 both. **Without the key file nobody can open them**, so keep a second copy of the key file
 somewhere safe, such as a password manager.
 
+If an uploaded file is damaged or missing, backups don't count as good until it is put right.
+`python manage.py accept_lost_file <id>` gives it up for good: see "A damaged or missing file" in
+[Looking after the server](docs/running/server.md#a-damaged-or-missing-file).
+
 **Check `BUNNY_DATA_DIR`** if you set it (see **Settings**). If it names the wrong folder, the
 program doesn't complain: `python manage.py migrate` makes a new, empty database there, which is a
 new site, closed and with none of your people in it. `start_setup` prints the folder it is using.

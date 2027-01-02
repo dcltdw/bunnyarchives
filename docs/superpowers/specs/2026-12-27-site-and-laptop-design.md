@@ -121,7 +121,8 @@ Other parts use Core. Core uses none of them.
   never written to disk, even for a moment: an upload is held in memory. The site's logo isn't kept
   in that second file: it is in the main encrypted database, with the server settings (#94).
   - A file is its bytes, their size and their hash, and is never changed. It isn't a record: what
-    names it is one, in the main database. Reading a file checks it against its size and hash.
+    names it is one, in the main database. Reading a file checks it against its size and hash. The
+    bytes are in a table of their own, so that the daily job never reads them.
   - The two databases can't be written in one transaction, so **the file is kept first, and then the
     record that names it**. A failure between the two leaves a file that nothing uses.
   - A daily job forgets a file once it **has been seen unused for over a day**, so that a copy of the
@@ -129,7 +130,13 @@ Other parts use Core. Core uses none of them.
   - Backups copy the main database first and then the file one, and hold both. A restore puts both
     back. An update copies the main one only: **changes to the file database may only ever add**, so
     an older version can go on using it.
-  - A lost file database is never replaced by an empty one while any file is in use.
+  - A lost file database is never replaced by an empty one while any file is in use, or, on a site
+    that is set up, while nothing can tell whether one is.
+  - A backup that lacks a file in use, or holds a damaged one, doesn't count as good. Someone at the
+    server can give that one file up for good (`accept_lost_file`); it is noted as lost, and no
+    longer counts against a backup.
+  - A request with a large body takes one of two places, and is refused if neither is free. It is
+    large if it says it is over 2 MB, or, saying no size, once more than that has arrived.
 - Times are stored in UTC and shown in the campaign's time zone, chosen at install **(call)**.
 - Money is stored in whole cents.
 
