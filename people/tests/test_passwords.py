@@ -468,6 +468,11 @@ class NewPasswordTests(BunnyTestCase):
                 message = f"The password is too similar to the {like}."
                 self.assertIn(message, reasons(password, them()))
 
+    def test_a_long_name_does_not_rule_out_ordinary_words(self):
+        # Django's check counts only which letters two texts share, and a long name has most.
+        person = Person(name="Christopher Alexander Montgomery", email=ADA)
+        self.assertEqual(reasons("thimble orchard pelican saffron mirror", person), [])
+
     def test_a_name_with_accents_typed_another_way_is_still_found(self):
         person = Person(name="Zoe\u0308 Quillfeather", email=ADA)
         self.assertIn(WITHOUT_YOU, reasons("Zo\u00eb-2027-Zo\u00eb!", person))

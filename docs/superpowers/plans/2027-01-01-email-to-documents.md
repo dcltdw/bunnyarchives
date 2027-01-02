@@ -617,6 +617,8 @@ who may give a custom skill and who may approve are checked as anything is saved
   the name and email address out first, look-alike spellings included, and judges what is left.
 - It also gives zxcvbn the name and address itself: the package reads `user.__dict__`, which holds
   neither for `request.user`.
+- The similarity validator's `max_similarity` is 0.85: at Django's 0.7 it refused good passphrases
+  for people with long names.
 - zxcvbn's own messages aren't shown, as some quote `"aaa"` or `"abc"`.
 - zxcvbn took about two seconds over 72 look-alike characters, so it is held to 16 ways of reading
   them. It keeps the words it is given in a global, so one check runs at a time.

@@ -132,7 +132,9 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {
         "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
-        "OPTIONS": {"user_attributes": ("name", "email")},
+        # It counts only which letters the two share. At Django's 0.7 it refused about one good
+        # passphrase in five for someone with a long name.
+        "OPTIONS": {"user_attributes": ("name", "email"), "max_similarity": 0.85},
     },
     {"NAME": "people.strength.GuessingStrength"},
 ]
