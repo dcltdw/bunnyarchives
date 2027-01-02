@@ -15,7 +15,7 @@ import warnings
 from django.db import DatabaseError, transaction
 from django.http import HttpResponse
 from django.templatetags.static import static
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import ExifTags, Image, UnidentifiedImageError
 
 from bunnyarchives.keys import BadKey, MissingKey
 from core.models import PartVersion, SiteLogo
@@ -31,7 +31,6 @@ from core.save import (
     value_and_version,
 )
 
-MOST_BYTES = 2_000_000  # of the file that is uploaded
 MOST_DOTS = 40_000_000  # a small file can unpack into a huge picture
 FITS = (512, 256)  # dots across and down: twice what is shown, for sharp screens
 _KINDS = ["PNG", "JPEG", "WEBP"]  # not SVG, which can hold scripts
@@ -59,11 +58,41 @@ def _opened(data: bytes) -> Image.Image:
         raise Refusal(_DAMAGED) from None
 
 
+# The turn that stands a picture upright, for each orientation a camera may note.
+_TURNS = {
+    2: Image.Transpose.FLIP_LEFT_RIGHT,
+    3: Image.Transpose.ROTATE_180,
+    4: Image.Transpose.FLIP_TOP_BOTTOM,
+    5: Image.Transpose.TRANSPOSE,
+    6: Image.Transpose.ROTATE_270,
+    7: Image.Transpose.TRANSVERSE,
+    8: Image.Transpose.ROTATE_90,
+}
+# The turns that swap width and height.
+_SIDEWAYS = {_TURNS[5], _TURNS[6], _TURNS[7], _TURNS[8]}
+
+
+def _turn(picture: Image.Image) -> Image.Transpose | None:
+    """How to turn a photo that is stored sideways; not at all if that can't be read."""
+    try:
+        return _TURNS.get(picture.getexif().get(ExifTags.Base.Orientation))
+    except Exception:  # the note is broken, which says nothing about the picture
+        return None
+
+
 def _copy_of(picture: Image.Image) -> bytes:
-    """A new WebP that holds what the picture looks like, and nothing else."""
-    upright = ImageOps.exif_transpose(picture)  # a phone's photo may be stored sideways
-    copy = upright.convert("RGBA" if upright.has_transparency_data else "RGB")
-    copy.thumbnail(FITS)  # keeps the shape, and never enlarges
+    # Shrunk before it is turned and converted, as each of those makes a whole copy.
+    if picture.format == "PNG":
+        picture.load()  # its note on orientation may come after the picture itself
+    turn = _turn(picture)
+    # Numbered colours, and one colour named as see-through, don't survive shrinking as they are.
+    if picture.mode in ("1", "P") or "transparency" in picture.info:
+        picture = picture.convert("RGBA" if picture.has_transparency_data else "RGB")
+    # Keeps the shape and never enlarges. A JPEG not yet unpacked is unpacked small.
+    picture.thumbnail(FITS[::-1] if turn in _SIDEWAYS else FITS)
+    if turn is not None:
+        picture = picture.transpose(turn)
+    copy = picture.convert("RGBA" if picture.has_transparency_data else "RGB")
     copy.info.clear()  # where and with what it was taken, notes and colour profile
     out = io.BytesIO()
     copy.save(out, "WEBP", quality=_QUALITY)

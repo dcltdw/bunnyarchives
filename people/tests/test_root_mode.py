@@ -15,9 +15,8 @@ import core.views.home
 import people.root_mode
 import people.views.password
 import people.views.root_mode
-from core import access
+from core import access, logo
 from core.access import HoldsRoot
-from core import logo
 from core.grants import give, take_away
 from core.merge import save_or_keep
 from core.models import AwaitingMerge, Change, Role, RootLogEntry

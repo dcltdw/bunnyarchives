@@ -19,7 +19,8 @@ starts a fresh one.
   where a photo was taken dropped. It needs a new package, Pillow, which `sudo bunny update`
   installs; on your own computer, install the packages again and run `python manage.py migrate`.
 - A form over 2 MB, such as a photo straight from a phone, is now refused with the reason in
-  plain words instead of an empty page.
+  plain words instead of an empty page, with or without a web server in front. Nothing sent to the
+  site is written to an unencrypted file on the way.
 - Ready-made colours. **Colours** on **Server settings** picks the set that every page is drawn
   with: **Plain**, black and white, or **Library**, dark wood, parchment and amber, each in light
   or dark as the visitor's device asks. Plain is used until you choose.

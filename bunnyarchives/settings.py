@@ -25,6 +25,7 @@ from django.utils.log import DEFAULT_LOGGING
 
 from bunnyarchives.hosts import has_port, is_local
 from bunnyarchives.keys import get_key
+from bunnyarchives.limits import LARGEST
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -129,10 +130,10 @@ TEMPLATES = [
     }
 ]
 
-# An uploaded file is only held in memory: Django's temporary files aren't encrypted. One
-# over FILE_UPLOAD_MAX_MEMORY_SIZE (2.5 MB) is dropped, as if none had been chosen. Before
-# that, Django's ASGI handler writes a whole request over that size to a temporary file: on a
-# server none arrives, as Caddy refuses one over 2 MB (deploy/Caddyfile).
+# Nothing sent to the program is written to a file, as Django's temporary files aren't
+# encrypted. asgi.py refuses a request over the size in limits.py, and Django holds anything
+# up to that, and the files in it, in memory.
+FILE_UPLOAD_MAX_MEMORY_SIZE = LARGEST
 FILE_UPLOAD_HANDLERS = ["django.core.files.uploadhandler.MemoryFileUploadHandler"]
 
 STATIC_URL = "/static/"

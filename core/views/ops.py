@@ -10,7 +10,6 @@ import uuid
 from django.core import signing
 from django.shortcuts import redirect, render
 from django.urls import reverse
-from django.views.decorators.http import require_POST
 
 from core import logo, ops
 from core.access import NeedsTags, declare
@@ -28,7 +27,7 @@ _LOADED = "core.ops-form"  # the salt of what a form was loaded with
 # What the template calls each setting's form. Not "site_name" or "colours": every page has
 # those already.
 _BOXES = {"site-name": "site", "time-zone": "zone", "colours": "colour_box"}
-# For no file too: one too big to hold in memory is dropped, and looks the same (see settings).
+# One too big never gets this far: see bunnyarchives/asgi.py.
 _NO_PICTURE = "Choose a picture smaller than 2 MB."
 
 
@@ -70,13 +69,14 @@ def server_settings(request):
 
 
 @page("ops.edit", during_setup=True)
-@require_POST
 def change_logo(request):
     """Use an uploaded picture for the logo, or, if the form has "default", the default one."""
+    if request.method != "POST":  # as after signing in again part way through sending
+        return redirect("server_settings")
     picture = None
     if "default" not in request.POST:
         upload = request.FILES.get("picture")
-        if upload is None or upload.size > logo.MOST_BYTES:
+        if upload is None:
             return _page(request, logo_errors=[_NO_PICTURE])
         try:
             picture = logo.prepare(upload.read())

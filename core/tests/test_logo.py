@@ -11,7 +11,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import DatabaseError, connection
 from django.test import SimpleTestCase
 from django.test.utils import CaptureQueriesContext
-from PIL import Image, ImageFile, PngImagePlugin
+from PIL import Image, ImageFile, ImageOps, PngImagePlugin
 
 from bunnyarchives.keys import BadKey, MissingKey
 from core import logo
@@ -92,6 +92,29 @@ class PrepareTests(SimpleTestCase):
         made = opened(logo.prepare(picture((800, 400), "JPEG", exif=exif)))
         self.assertEqual(made.size, (128, 256))
 
+    def test_each_orientation_is_honoured(self):
+        corners = Image.new("RGB", (64, 32), RED)
+        corners.paste(BLUE, (0, 0, 16, 8))  # one corner only, so every turn looks different
+        for orientation in range(1, 9):
+            with self.subTest(orientation):
+                exif = Image.Exif()
+                exif[0x0112] = orientation
+                out = io.BytesIO()
+                corners.save(out, "PNG", exif=exif)
+                upright = ImageOps.exif_transpose(opened(out.getvalue()))
+                made = opened(logo.prepare(out.getvalue()))
+                self.assertEqual(made.size, upright.size)
+                for x, y in ((4, 2), (-5, 2), (4, -3), (-5, -3)):
+                    at = (x % made.width, y % made.height)
+                    seen, meant = made.getpixel(at), upright.getpixel(at)
+                    self.assertEqual(seen[0] > seen[2], meant[0] > meant[2], at)
+
+    def test_an_orientation_that_cannot_be_read_turns_nothing(self):
+        for kind in ("PNG", "JPEG", "WEBP"):
+            with self.subTest(kind):
+                data = picture((800, 400), kind, exif=b"Exif\x00\x00" + b"rubbish!" * 4)
+                self.assertEqual(opened(logo.prepare(data)).size, (512, 256))
+
     def test_hidden_details_are_dropped(self):
         maker = "Madeup Camera Works"
         exif = Image.Exif()
@@ -130,6 +153,26 @@ class PrepareTests(SimpleTestCase):
                 self.assertEqual(
                     (made.getpixel((2, 10))[3], made.getpixel((17, 10))[3]), (0, 255)
                 )
+
+    def test_see_through_parts_of_a_picture_that_is_shrunk_stay_see_through(self):
+        # Fine stripes on the left, half of them see-through: shrunk, the left is half see-through.
+        paletted = Image.new("P", (2000, 1000), 1)
+        paletted.putpalette([*BLUE, *RED])
+        keyed = Image.new("RGB", (2000, 1000), RED)
+        for x in range(0, 1000, 2):
+            paletted.paste(0, (x, 0, x + 1, 1000))
+            keyed.paste(BLUE, (x, 0, x + 1, 1000))
+        for name, source, transparency in (
+            ("a palette", paletted, 0),
+            ("one colour named as see-through", keyed, BLUE),
+        ):
+            with self.subTest(name):
+                out = io.BytesIO()
+                source.save(out, "PNG", transparency=transparency)
+                made = opened(logo.prepare(out.getvalue()))
+                self.assertEqual((made.mode, made.size), ("RGBA", (512, 256)))
+                self.assertAlmostEqual(made.getpixel((128, 128))[3], 128, delta=32)
+                self.assertEqual(made.getpixel((400, 128))[3], 255)
 
     def test_only_the_first_picture_of_a_moving_one_is_kept(self):
         for kind in ("PNG", "WEBP"):
@@ -364,8 +407,15 @@ class UploadTests(ScreenTestCase):
         )
         self.assertEqual(SiteLogo.all_objects.count(), 0)
 
-    def test_it_takes_only_a_form_that_is_sent(self):
-        self.assertEqual(self.client.get(UPLOAD).status_code, 405)
+    def test_asking_for_its_address_goes_to_the_settings_and_changes_nothing(self):
+        # Someone who has to sign in again part way through an upload is sent back here.
+        self.upload(picture())
+        address = logo.address()
+        for method in ("get", "head"):
+            with self.subTest(method):
+                response = getattr(self.client, method)(UPLOAD)
+                self.assertRedirects(response, PAGE, fetch_redirect_response=False)
+        self.assertEqual(logo.address(), address)
 
     def test_two_people_may_change_it_one_after_the_other(self):
         other = self.client_class()
@@ -394,29 +444,15 @@ class UploadTests(ScreenTestCase):
         self.upload(picture())
         self.assert_kept(logo.address(), self.client.post(UPLOAD, {}), NO_PICTURE)
 
-    def test_a_file_that_is_too_big(self):
-        self.upload(picture())
-        address = logo.address()
-        for size in (2_000_001, 3_000_000):  # the second is over what Django holds in memory
-            with self.subTest(size):
-                data = picture().ljust(size, b"\0")  # a picture still, but for its size
-                self.assert_kept(address, self.upload(data), NO_PICTURE)
-        self.assertRedirects(
-            self.upload(picture(colour=BLUE).ljust(2_000_000, b"\0")),
-            PAGE,
-            fetch_redirect_response=False,
-        )
-
-    def test_an_upload_is_never_written_to_a_file(self):
-        # Django's own name for it, which tempfile's is not looked up through again.
+    def test_no_upload_handler_writes_a_file(self):
+        # The test client doesn't pass through asgi.py, which refuses a form this big, so this
+        # is what would happen under another server. Django has its own name for the function.
         writes = mock.patch(
             "django.core.files.temp.NamedTemporaryFile",
             side_effect=AssertionError("it was written to a file"),
         )
         with writes:
-            for size in (1_900_000, 3_000_000):
-                with self.subTest(size):
-                    self.assertLess(self.upload(b"\0" * size).status_code, 400)
+            self.assertContains(self.upload(b"\0" * 3_000_000), NO_PICTURE)
 
     def test_use_the_default_logo(self):
         button = '<button type="submit">Use the default logo</button>'
