@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+
+{# It is also the name a browser gives a PDF of the page, so it holds no site or address. #}
+{% block title %}{{ character.name }} – character sheet{% endblock %}
+
+{% block content %}
+  <div class="screen-only">
+    <p><a href="{% url 'show_character' character.pk %}">Back to the sheet</a></p>
+    {% if events %}
+      <form method="get" action="{% url 'print_character' character.pk %}">
+        <div class="field">
+          <label for="event">Event whose date is printed</label>
+          <select id="event" name="event">
+            {% if not event %}<option value="">No date</option>{% endif %}
+            {% for each in events %}<option value="{{ each.pk }}"{% if each.pk == event.pk %} selected{% endif %}>{{ each.name }}, {{ each.starts_at|date:"j F Y" }}</option>{% endfor %}
+          </select>
+        </div>
+        <p><button type="submit">Show</button></p>
+      </form>
+    {% endif %}
+    <p>Print this page with your browser's Print. Only what is below the line goes on the paper. If the date or this page's address shows at the edges, turn off “headers and footers” in the print window.</p>
+    <hr>
+  </div>
+  <article class="printed">
+    <h1><bdi>{{ character.name }}</bdi></h1>
+    <p>{% if character.npc %}Owner{% else %}Player{% endif %}: <bdi>{{ character.owner.name|default:"No name given" }}</bdi></p>
+    {% if pronouns %}<p>Pronouns: <bdi>{{ pronouns }}</bdi></p>{% endif %}
+    {% if event %}
+      {% with first=event.starts_at|date:"j F Y" last=event.ends_at|date:"j F Y" %}
+        <p>Event date: {{ first }}{% if last != first %} to {{ last }}{% endif %}</p>
+      {% endwith %}
+    {% endif %}
+    <h2>Skills</h2>
+    <ul>
+      {% for held in skills %}<li>{{ held.skill.name }}</li>{% empty %}<li>No skills yet.</li>{% endfor %}
+    </ul>
+    {% for heading, text in texts %}
+      <h2>{{ heading|capfirst }}</h2>
+      <p class="message">{{ text }}</p>
+    {% endfor %}
+  </article>
+{% endblock %}

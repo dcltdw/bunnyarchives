@@ -457,3 +457,43 @@ footer {
   display: inline-block;
   margin-right: 0.5em;
 }
+
+/* The printed sheet (§6): character_print.html. Its pages have no margin, which leaves a
+   browser nowhere to put a header or footer of its own, with the date and the web address.
+   The space round the words is the body's, repeated on every page. */
+@page sheet {
+  margin: 0;
+}
+
+@media print {
+  /* Black on white, whatever the screen's colours. */
+  :root:has(.printed) {
+    color-scheme: light;
+    --bg: #ffffff;
+    --text: #000000;
+    --line: #000000;
+  }
+
+  body:has(.printed) {
+    page: sheet;
+    width: auto;
+    margin: 0;
+    padding: 15mm;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+
+  body:has(.printed) > :not(main),
+  .screen-only {
+    display: none;
+  }
+
+  .printed h1,
+  .printed h2 {
+    break-after: avoid;
+  }
+
+  .printed li {
+    break-inside: avoid;
+  }
+}

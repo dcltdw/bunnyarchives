@@ -87,6 +87,7 @@ class RegistryTests(PolicyTestCase):
                 "speculative-cap": "P8",
                 "players-change-skills": "P33",
                 "custom-skills-count": "P34",
+                "character-print-fields": "P7",
             },
         )
         for key, policy in POLICIES.items():
