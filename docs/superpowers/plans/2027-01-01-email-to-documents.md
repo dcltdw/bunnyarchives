@@ -325,6 +325,7 @@ Categories (P20) wait with the complex prerequisites, which alone use them.
   - `Character(Record)`, kind `character`: `owner` (a person), `npc` (never changes), `name` (200), `pronouns`
     (100), `background` (20,000), `long_term_goals` and `short_term_goals` (5,000), `notes` (20,000), all but the
     name optional; `approval` (`not_submitted`, `awaiting`, `changes_requested`, `approved`); `approved_at`;
+    `approved_skills` (the held skills it had when approved);
     `changes_wanted` (2,000); `standing` (`speculative`, `active`, `retired`); `retired_by_staff`.
   - `StaffNotes(Record)`, kind `staff_notes`, `character` as its parent, `text` (20,000).
   - `HeldSkill(Record)`, kind `held_skill`, `character` as its parent, `skill`. Changing a skill is a Delete and
@@ -334,11 +335,12 @@ Categories (P20) wait with the complex prerequisites, which alone use them.
   ```python
   def held(character) -> list[HeldSkill]: ...          # leaves out skills deleted from the list
   def counted(character) -> int: ...                   # custom ones only if P34 is on
-  def is_locked(held_skill, now=None) -> bool: ...
+  def is_locked(held_skill, players_change=None) -> bool: ...
   def pick(character, skill, by) -> Saved: ...
   def drop(held_skill, by) -> Saved: ...
   def swap(held_skill, skill, by) -> Saved: ...
-  def submit(character, by) -> Saved: ...
+  def create_once(character, by) -> Character | None: ...   # for a form sent twice
+  def submit(character, seen: str, by) -> Saved: ...       # seen: submission(character)
   def approve(character, seen: str, by) -> Saved: ...
   def ask_for_changes(character, wanted: str, seen: str, by) -> Saved: ...
   def fingerprint(character) -> str: ...               # every part of the sheet and its skills
@@ -349,11 +351,13 @@ Categories (P20) wait with the complex prerequisites, which alone use them.
   adds its own to `core.policies.POLICIES` through `core.policies.add`, as `core` can't name them.
 
 **The lock, exactly.** A held skill of a PC is locked for its player if P33 is off, the character is
-approved, and either it was picked no later than `approved_at`, or its player has been checked in,
-to play, since it was picked (`checked_in_since(owner, picked_at)`, where `picked_at` is the
-`created_at` of the `HeldSkill`). A custom skill is always locked for the player. Nothing is
-stored: it is worked out each time, so a check-in that is undone unlocks what it locked. Check-in
-is a later piece, so until then `checked_in_since` answers no.
+approved, and either the character had it when it was approved (its ID is in `approved_skills`), or
+its player has been checked in, to play, since it was picked (`checked_in_since(owner,
+picked_at)`, where `picked_at` is the `created_at` of the `HeldSkill`). A custom skill is always
+locked for the player. What approval locked is written down because comparing times gets it wrong
+after a wrong clock; the check-in half is worked out each time, so a check-in that is undone unlocks
+what it locked. Check-in is a later piece, so until then `checked_in_since` answers no. The lock,
+who may give a custom skill and who may approve are checked as anything is saved.
 
 - [ ] **Step 1: Write the failing lock and cap tests** in `characters/tests/test_sheets.py`.
 
