@@ -4,7 +4,8 @@ python -m uvicorn --no-proxy-headers bunnyarchives.asgi:application
 
 A request is only ever held in memory. Django writes one over FILE_UPLOAD_MAX_MEMORY_SIZE to
 a temporary file, unencrypted, so one over the limit is turned away before Django has that
-much of it. Caddy turns it away too, but the program can run without Caddy.
+much of it. Caddy turns it away too, but the program can run without Caddy. The server has
+little memory, so only limits.LARGE_AT_ONCE large ones are dealt with at a time.
 """
 
 import os
@@ -17,19 +18,29 @@ from bunnyarchives import limits
 
 
 class LimitedRequests:
-    """Refuses a request that is too big, without collecting all of it first."""
+    """Refuses a request that is too big, without collecting all of it first, and holds the
+    large ones to a few at a time.
+    """
 
     def __init__(self, application):
         self.application = application
+        self.large = 0  # requests over the usual size that are being dealt with now
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.application(scope, receive, send)
+        path = scope["path"]
+        said = limits.too_big(limits.most_file_bytes(path))
         # Never more than Django holds in memory, whatever an address is said to take.
-        most = min(limits.most_bytes(scope["path"]), settings.FILE_UPLOAD_MAX_MEMORY_SIZE)
+        most = min(limits.most_bytes(path), settings.FILE_UPLOAD_MAX_MEMORY_SIZE)
         announced = dict(scope["headers"]).get(b"content-length", b"")
-        if announced.isdigit() and int(announced) > most:
-            return await _refuse(send, most)
+        size = int(announced) if announced.isdigit() else None
+        if size is not None and size > most:
+            return await _refuse(send, 413, said)
+        # One that doesn't say its size may turn out large.
+        large = most > limits.USUAL and (size is None or size > limits.USUAL)
+        if large and self.large >= limits.LARGE_AT_ONCE:
+            return await _refuse(send, 503, limits.BUSY, [(b"retry-after", b"60")])
         taken = 0
 
         async def counted():
@@ -40,21 +51,26 @@ class LimitedRequests:
                 return {"type": "http.disconnect"}
             return message
 
-        await self.application(scope, counted, send)
+        self.large += large
+        try:
+            await self.application(scope, counted, send)
+        finally:
+            self.large -= large
         if taken > most:
-            await _refuse(send, most)
+            await _refuse(send, 413, said)
 
 
-async def _refuse(send, most):
-    body = limits.too_big(most).encode()
+async def _refuse(send, status, words, more=()):
+    body = words.encode()
     # No "Connection: close": uvicorn reads what is still being sent and drops it, so that
     # the browser gets as far as reading this.
     headers = [
         (b"content-type", b"text/plain; charset=utf-8"),
         (b"content-length", str(len(body)).encode()),
         (b"x-content-type-options", b"nosniff"),
+        *more,
     ]
-    await send({"type": "http.response.start", "status": 413, "headers": headers})
+    await send({"type": "http.response.start", "status": status, "headers": headers})
     await send({"type": "http.response.body", "body": body})
 
 

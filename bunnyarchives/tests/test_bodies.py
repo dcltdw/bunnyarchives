@@ -34,6 +34,8 @@ def _notice(event, args):
     """Python says when it opens a file, by whatever route: tempfile's, Django's or any other."""
     if _written is not None and event == "open":
         path, _, flags = args
+        if isinstance(path, int):  # already open: whatever opened it told of it, by its name
+            return
         writing = flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT)
         if writing and "__pycache__" not in str(path) and path != _database:
             _written.append(path)
@@ -141,7 +143,10 @@ class RefusingTests(SimpleTestCase):
 
     def test_django_is_never_given_more_than_it_holds_in_memory(self):
         # Even if an address were said to take more.
-        with mock.patch.object(limits, "most_bytes", return_value=20_000_000):
+        with (
+            mock.patch.object(limits, "most_bytes", return_value=30_000_000),
+            mock.patch.object(settings, "FILE_UPLOAD_MAX_MEMORY_SIZE", MOST),
+        ):
             self.assert_refused(b"a" * 3_000_000, announced=False)
             self.assert_refused(b"a" * 3_000_000)
         self.assertLessEqual(limits.LARGEST, settings.FILE_UPLOAD_MAX_MEMORY_SIZE)
@@ -149,9 +154,22 @@ class RefusingTests(SimpleTestCase):
     def test_caddy_takes_as_much_and_says_the_same(self):
         caddyfile = (settings.BASE_DIR / "deploy" / "Caddyfile").read_text()
         self.assertEqual(limits.most_bytes(UPLOAD), MOST)
-        self.assertIn(f"max_size {MOST // 1_000_000}MB\n", caddyfile)
+        self.assertIn(f"import program {MOST // 1_000_000}MB\n", caddyfile)
         self.assertIn(f'respond "{limits.too_big(MOST)}" 413\n', caddyfile)
         self.assertEqual(limits.too_big(MOST).encode(), TOO_BIG)
+        # The size given is both what may be sent and what is collected first.
+        self.assertEqual(caddyfile.count("max_size {args[0]}\n"), 1)
+        self.assertEqual(caddyfile.count("request_buffers {args[0]}\n"), 1)
+
+    def test_caddy_takes_more_at_the_same_address_and_says_so(self):
+        caddyfile = (settings.BASE_DIR / "deploy" / "Caddyfile").read_text()
+        (most_file,) = limits.LIMITS.values()
+        matcher = f"@upload path_regexp ^{limits.UPLOAD_ADDRESS}$\n"
+        self.assertIn(matcher, caddyfile)
+        self.assertIn(f"import program {limits.LARGEST // 1_000_000}MB\n", caddyfile)
+        self.assertIn(f'respond @upload "{limits.too_big(most_file)}" 413\n', caddyfile)
+        # And Caddy takes no other size anywhere.
+        self.assertEqual(sorted(re.findall(r"\b\d+[kMG]B\b(?=\n)", caddyfile)), ["21MB", "2MB"])
 
     def test_a_browser_that_goes_away_part_way_gets_no_answer(self):
         self.assertEqual(ask(b"a" * 1_000_000, gone_after=3), (None, 3))

@@ -1,18 +1,45 @@
 """How much may be sent to the program in one request. It is only ever held in memory."""
 
-# Caddy's max_size says the same (deploy/Caddyfile), and a test holds the two together.
-_USUAL = 2_000_000
+import re
+
+# Caddy's max_size and request_buffers say the same (deploy/Caddyfile), and tests hold the two
+# together.
+USUAL = 2_000_000
+# The addresses that take a bigger file, and the most it may be. There is one: where a
+# document's file is sent.
+UPLOAD_ADDRESS = r"/documents/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/file/"
+LIMITS = {UPLOAD_ADDRESS: 20_000_000}
+# What a form holds besides such a file: its other fields, and what marks off its parts.
+_AROUND = 1_000_000
 # The most that any address takes. Django is told to hold this much in memory (settings).
-LARGEST = _USUAL
+LARGEST = max(LIMITS.values()) + _AROUND
+# How many requests over USUAL are dealt with at once: each is held in memory, and the server
+# has little. More are told BUSY (asgi.py).
+LARGE_AT_ONCE = 2
+BUSY = (
+    "Other large files are being sent just now. Wait a minute, then go back and send yours "
+    "again."
+)
+
+
+def most_file_bytes(path: str) -> int:
+    """The largest file taken at this address."""
+    for address, most in LIMITS.items():
+        if re.fullmatch(address, path):
+            return most
+    return USUAL
 
 
 def most_bytes(path: str) -> int:
     """The largest request taken at this address. Never more than LARGEST."""
-    return _USUAL
+    most = most_file_bytes(path)
+    return most if most == USUAL else most + _AROUND
 
 
 def too_big(most: int) -> str:
-    """What whoever sent more than that is told, as Caddy words it."""
+    """What whoever sent more than that is told, as Caddy words it. `most` is the largest file
+    taken there.
+    """
     return (
         f"That was too big to send. The most is {most // 1_000_000} MB. "
         "Go back and choose a smaller file."

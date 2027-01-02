@@ -156,7 +156,7 @@ TEMPLATES = [
 # encrypted. asgi.py refuses a request over the size in limits.py, and Django holds anything
 # up to that, and the files in it, in memory.
 FILE_UPLOAD_MAX_MEMORY_SIZE = LARGEST
-FILE_UPLOAD_HANDLERS = ["django.core.files.uploadhandler.MemoryFileUploadHandler"]
+FILE_UPLOAD_HANDLERS = ["files.uploads.InMemory"]
 
 STATIC_URL = "/static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
