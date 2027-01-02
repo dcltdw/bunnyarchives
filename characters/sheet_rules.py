@@ -1,11 +1,11 @@
 """What a character sheet may be, checked after every save, however it was saved.
 
-Who may change a sheet at all is for the page to ask. Four things turn on who is saving and
+Who may change a sheet at all is for the page to ask. Five things turn on who is saving and
 are held here all the same, so that no other way of saving gets round them: who may take off a
-locked skill, who may give a custom one, who may approve a character or ask for changes, and
-who may change its standing. None of the four holds the program itself, which repeats removals
-after a restore. The steps that change a sheet are in characters.sheets, and those that change
-whether a character is in play in characters.standing.
+locked skill, who may give a custom one, who may approve a character or ask for changes, who
+may change its standing, and who may make an NPC or hand one over. None of the five holds the
+program itself, which repeats removals after a restore. The steps that change a sheet are in
+characters.sheets, and those that change whether a character is in play in characters.standing.
 """
 
 from django.contrib.auth import get_user_model
@@ -64,6 +64,8 @@ WHO_RETIRED = "Who retired a character is written down when it is retired, and n
 ONLY_STAFF_STANDING = "Only staff can change an NPC's standing."
 PC_KEPT = "A PC stays with its player. Only an NPC can be handed over."
 OWNER_NOT_STAFF = "Only someone who holds the Staff tag can own an NPC."
+ONLY_STAFF_MAKE = "Only staff can make an NPC."
+ONLY_STAFF_HAND = "Only staff can hand over an NPC."
 
 
 def held(character) -> list[HeldSkill]:
@@ -284,12 +286,21 @@ def _check_one_active(character, by):
         raise Refusal(active_already(other, yours=by.person_id == character.owner_id))
 
 
-def _check_owner(character, was):
-    """A PC keeps its player. An NPC's new owner must be staff (§6)."""
-    if was is None or character.owner_id == was.owner_id:
+def _check_owner(character, was, by):
+    """A PC keeps its player. An NPC is made and handed over by staff, to staff (§6).
+
+    `was` is None for a new one.
+    """
+    if was is not None and character.owner_id == was.owner_id:
         return
     if not character.npc:
+        if was is None:
+            return
         raise Refusal(PC_KEPT)
+    if was is None and _may_not(by, "character.create_npc"):
+        raise Refusal(ONLY_STAFF_MAKE)
+    if was is not None and _may_not(by, "character.hand_over", character):
+        raise Refusal(ONLY_STAFF_HAND)
     if not may_own_npcs(character.owner_id):
         raise Refusal(OWNER_NOT_STAFF)
 
@@ -323,7 +334,7 @@ def _check_characters(ops, by, stood):
         was = stood.get(character.pk)
         if was is not None and character.npc != was.npc:
             raise Refusal(KIND_KEPT)
-        _check_owner(character, was)
+        _check_owner(character, was, by)
         if character.deleted:
             # By a person. The program, repeating a removal after a restore, is not held to
             # it: what was removed has to stay removed, however the backup has it.

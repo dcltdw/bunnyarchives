@@ -53,6 +53,8 @@ WHO_RETIRED = "Who retired a character is written down when it is retired, and n
 ONLY_STAFF = "Only staff can change an NPC's standing."
 PC_KEPT = "A PC stays with its player. Only an NPC can be handed over."
 OWNER_NOT_STAFF = "Only someone who holds the Staff tag can own an NPC."
+ONLY_STAFF_MAKE = "Only staff can make an NPC."
+ONLY_STAFF_HAND = "Only staff can hand over an NPC."
 DELETED = "This character has been deleted."
 CHANGED = "This character has changed since you were shown it, so nothing was done."
 
@@ -375,6 +377,27 @@ class NpcTests(Play, BunnyTestCase):
             standing.hand_over, stored(mill), self.approver, by=acting(self.staff), seen=seen,
         )
         standing.hand_over(stored(mill), self.staff, by=acting(self.staff), seen=seen)  # twice
+
+    def test_only_staff_make_or_hand_over_an_npc_however_it_is_saved(self):
+        mill = self.npc()
+        for by in (self.player, person("eve@example.org", "CharacterApprover")):
+            with self.subTest(by.name):
+                self.assert_refused(
+                    ONLY_STAFF_HAND,
+                    standing.hand_over, stored(mill), self.giver, by=acting(by),
+                )
+                self.assert_refused(
+                    ONLY_STAFF_HAND,
+                    save, update(stored(mill), owner=self.giver.pk), by=acting(by),
+                )
+                made = Character(owner=self.staff, name="The Reeve", npc=True)
+                self.assert_refused(ONLY_STAFF_MAKE, sheets.create, made, by=acting(by))
+        # Nor is one made for someone who isn't staff, whoever saves it.
+        for by in (acting(self.staff), SYSTEM):
+            made = Character(owner=self.player, name="The Reeve", npc=True)
+            self.assert_refused(OWNER_NOT_STAFF, sheets.create, made, by=by)
+        made = Character(owner=self.giver, name="The Reeve", npc=True)
+        sheets.create(made, by=acting(self.staff))
 
     def test_a_pc_cannot_be_handed_over(self):
         self.assert_refused(

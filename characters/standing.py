@@ -1,7 +1,7 @@
 """Characters in play (§6, §13): active and retired, NPCs, and handing an NPC over.
 
-Who may move or hand over a character is for the page to ask. Who may move it, and where to,
-is also in characters.sheet_rules, so it holds however it is saved. A PC goes from
+Who may move or hand over a character is for the page to ask. characters.sheet_rules asks
+too, and holds where one may move, so both hold however it is saved. A PC goes from
 Speculative to Active and then between Active and Retired. An NPC is moved by staff as they
 like. None of it touches approval, or what approval locked.
 

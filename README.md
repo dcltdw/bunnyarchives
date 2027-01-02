@@ -382,8 +382,9 @@ and can make one. Staff (the `Staff` tag) see everyone's too, those awaiting app
 
 Staff have **NPCs** in the **Campaign** menu.
 
-- Only staff see an NPC, or learn that there is one. Whoever makes it owns it, and stops seeing it
-  if they stop being staff.
+- Only staff see an NPC: no list or count has it, and to anyone else its addresses are answered
+  like ones with nothing at them. Only staff can make one or hand one over. Whoever makes it owns
+  it, and stops seeing it if they stop being staff.
 - An NPC needs no approval, nothing on it locks, and the skill cap doesn't apply to it. Staff move
   it to any standing, and any number can be active.
 - **Hand over** gives it to another member of staff. A PC never becomes an NPC, or the other way

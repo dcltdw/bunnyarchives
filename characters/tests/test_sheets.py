@@ -28,6 +28,7 @@ from characters.tests.helpers import (
     skill_cap,
     submitted,
 )
+from core.grants import give
 from core.policies import change
 from core.save import (
     SYSTEM,
@@ -757,7 +758,10 @@ class CharacterTests(Sheet, BunnyTestCase):
         standing.retire(third, by=acting(self.player))
         make("Sixth")
         self.assert_refused(message, make, "Seventh")
-        make("An NPC", npc=True)  # NPCs neither count nor are counted against
+        # NPCs neither count nor are counted against, as they would be for a player who is
+        # also staff.
+        give(self.player.pk, tag="Staff", by=SYSTEM)
+        make("An NPC", npc=True)
         # It is checked only as one is made: lowering it touches nobody.
         change("speculative-cap", 1, by=SYSTEM)
         save(update(Character.objects.get(name="Sixth"), pronouns="they/them"), by=SYSTEM)
