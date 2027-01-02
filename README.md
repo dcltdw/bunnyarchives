@@ -10,8 +10,8 @@ Repo created at: 2026-08-20T20:04:31Z
 So far there is only the setup wizard, a front page, signing in (with a code from an authenticator
 app for those who need one), changing your password, screens for Roles and for who holds which Roles
 and tags, a list of people and accounts set up by staff, root mode and its log, policies and server
-settings, events, the skill list, character sheets and their approval, and a list of your edits
-awaiting merge. You need a Mac or Linux computer with Python 3.15, and these commands typed in a
+settings, events, the skill list, character sheets and their approval, documents for characters, and
+a list of your edits awaiting merge. You need a Mac or Linux computer with Python 3.15, and these commands typed in a
 terminal, in this folder.
 
 1. Install the packages it needs, kept apart from the rest of your computer:
@@ -414,6 +414,36 @@ unless you choose another published event, and there is none if no event is publ
 goals or open notes. Staff notes are never printed. The printed pages are black on white, without
 the site's header. If your browser still puts the date or the page's address at the edges, turn
 off headers and footers in its print window.
+
+### Documents
+
+**Documents**, in the **Campaign** menu, is open to everyone signed in. A player sees there what
+each of their characters holds, retired ones too: its title, its text and its PDF, and nothing
+about who else has it or who wrote it. Staff also see every document, by status.
+
+- A document has a title, and text, a PDF or both. A PDF is 20 MB at most, and is sent as it is:
+  anything hidden inside it goes to the players too.
+- Any staff write one. It starts as a **Draft**, which only its writer sees. **Share it with staff**
+  makes it **Working**, which any staff change.
+- **Commit** (`Committer`) fixes the words and the PDF, and shows you what you are committing.
+  `Committer` can move it back to Working until it is issued.
+- **Issue it to characters** (`DocumentIssuer`) gives a committed document to the characters you
+  tick, Active ones first, NPCs too. Their players can read it at once. No email is sent. It is then
+  **Issued**, and is never changed again.
+- **Take back** (`DocumentIssuer`) takes it from one character.
+- **Replace it with another** (`DocumentIssuer`): write and commit the new one, then choose it.
+  Everyone who had the old one gets the new one in its place, and can't read the old one. Staff
+  reach the old one past a warning, marked **SUPERSEDED**. If the new one is deleted, the old one
+  counts again.
+- **Delete** (`DocumentDeleter`) takes it from everyone. There is no button to bring it back.
+
+Each of those tags is for staff: without `Staff` a document isn't seen at all. Issuing, committing,
+replacing, taking back and deleting show you what you are acting on, and do nothing if it has
+changed since.
+
+Only staff see that an NPC holds a document. The PDF asks the same permission as the page, every
+time, and a document you don't hold is answered like an address with nothing at it. No more than
+200 MB of different PDFs are being sent out at once; past that a reader is told to wait a minute.
 
 ### Email
 

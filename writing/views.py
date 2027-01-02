@@ -71,7 +71,7 @@ NOT_A_PDF = "That isn't a PDF, so it wasn't saved."
 NO_FILE = "Choose a PDF to send."
 NOT_SAVED = "The PDF couldn't be saved just now. Nothing was changed. Try again in a minute."
 BUSY = "Too many files are being sent just now. Wait a minute, then try again."
-LOST = "This document's PDF has been lost. Ask whoever wrote it for another copy."
+LOST = "This document's PDF has been lost. Ask staff for another copy."
 UNREADABLE_FILE = "This document's PDF couldn't be read. Tell whoever looks after the site."
 _NEW = "writing.new"  # the salt of what the form for a new document carries
 
@@ -421,17 +421,22 @@ def _send(request, file_id, title, back):
     try:
         answer.content = held.hold(file_id, answer)  # the bytes themselves, not a copy
     except held.Busy:
-        answer = nothing_changed(request, BUSY, back, status=503)
+        answer = _no_file(request, BUSY, back, status=503)
         answer["Retry-After"] = "60"
         return answer
     except store.Lost:
-        return nothing_changed(request, LOST, back)
+        return _no_file(request, LOST, back)
     except (store.Missing, store.NoDatabase):
-        return nothing_changed(request, UNREADABLE_FILE, back)
+        return _no_file(request, UNREADABLE_FILE, back)
     answer["Content-Disposition"] = content_disposition_header(False, file_name(title))
     answer["Content-Length"] = str(len(answer.content))
     add_never_cache_headers(answer)  # who may read it can change at any time
     return answer
+
+
+def _no_file(request, message, back, *, status=200):
+    context = {"message": message, "back": back}
+    return render(request, "document_no_file.html", context, status=status)
 
 
 def _upload(request, document):

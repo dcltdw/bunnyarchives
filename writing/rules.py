@@ -201,13 +201,12 @@ def _stored_issuances(ops):
     return {each.pk: each for each in Issuance.all_objects.filter(pk__in=ids)}
 
 
-def _check_given(issuance, by):
+def _check_given(issuance, by, versions):
     """A new issuance: of an issued document that counts, to a character who hasn't it."""
     document = Document.all_objects.get(pk=issuance.document_id)
     if document.status != ISSUED:
         raise Refusal(NOT_COMMITTED)
     _require(by, "document.issue", "issue a document")
-    versions = Versions()
     if versions.current(document.pk):
         raise Refusal(REPLACED)
     if Character.all_objects.get(pk=issuance.character_id).deleted:
@@ -222,6 +221,7 @@ def _check_given(issuance, by):
 @after_save("issuance", before=_stored_issuances)
 def _check_issuances(ops, by, stood):
     """Every issuance saved, however it was saved, is one there may be."""
+    versions = Versions()  # once: a save may issue to hundreds
     for op in ops:
         if op.record.kind != "issuance":
             continue
@@ -240,7 +240,7 @@ def _check_issuances(ops, by, stood):
                 raise Refusal("An issuance isn't altered: take it back and issue again.")
             continue
         if was is None:
-            _check_given(issuance, by)
+            _check_given(issuance, by, versions)
         elif isinstance(op, Restore):
             _require(by, "document.issue", "issue a document")
         if not issuance.deleted:

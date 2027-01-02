@@ -13,8 +13,16 @@ starts a fresh one.
 
 ### Added
 
+- **Documents**, in the **Campaign** menu: in-game letters and rumours, as text, a PDF of up to
+  20 MB, or both. Staff write them, a `Committer` commits them, and a `DocumentIssuer` issues them
+  to characters, whose players can read them from then on, without any email. One can be taken back
+  from a character, or replaced: everyone who had the old one has the new one in its place. An
+  issued document is never changed, and a `DocumentDeleter` can delete it. A file sent to a
+  document is read only from signed-in staff, and everyone opening the same PDF at once shares one
+  copy of it in the server's memory. Run `sudo bunny update` as usual; on your own computer, run
+  `python manage.py migrate`.
 - A second encrypted database, for uploaded files, so that the main one stays small:
-  `bunnyarchives-files.sqlite3`, beside it. Nothing on the site uploads a file yet. Backups hold
+  `bunnyarchives-files.sqlite3`, beside it. Backups hold
   both and a restore puts both back; a backup from before still restores. A file that isn't as it
   was uploaded, or that the site uses and hasn't got, keeps a backup from counting as good; once
   nobody can get it back, `sudo bunny manage accept_lost_file <id>` gives it up. A file is deleted

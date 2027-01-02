@@ -115,7 +115,8 @@ For dcltdw to check while reviewing.
 | `events/` | 5 | `models.py`, `rules.py`, `views.py` |
 | `characters/` | 6, 7, 8 | `models.py`, `catalog.py`, `sheets.py`, `standing.py`, `views/` |
 | `files/` | 9 | `models.py`, `store.py`, `router.py`, `uploads.py` |
-| `writing/` | 10 | `models.py`, `documents.py`, `views.py` |
+| `writing/` | 10 | `models.py`, `documents.py`, `rules.py`, `access.py`, `versions.py`, `uploading.py`, `views.py` |
+| `files/held.py` | 10 | A file being sent is held once |
 | `people/links.py`, `people/asking.py` | 12, 13 | Single-use links; limits on asking for email |
 | `deploy/` | 4, 9 | A timer for sending; the 20 MB limit for one address |
 
@@ -555,6 +556,25 @@ who may give a custom skill and who may approve are checked as anything is saved
   `replace/`, and POST-only `share/`, `commit/`, `reopen/`, `take-back/` and `delete/`. Issue picks characters
   from a list, those who are Active first.
 - [ ] **Step 4:** Run everything. Open a PDF on a page 375 pixels wide. Finish the task.
+
+**Decided while building:**
+
+- Every step on a document takes `Staff` as well as its own tag, and a Draft is its owner's only while
+  they are staff.
+- `writing/rules.py` checks who makes each change, however it is saved, as well as what a document and an
+  issuance may be.
+- Only an Issued document that hasn't been replaced is replaced, by a Committed one, and only if someone
+  holds it. A replaced document is not issued again while its replacement stands.
+- Taking a document back takes every earlier version the character was given too, so that none comes back
+  if the later one is deleted.
+- If a deleted replacement is restored, whoever was issued the old one meanwhile is issued the new one by
+  the program. It can't be restored once another document has replaced the same one.
+- A file is read only from signed-in staff: `bunnyarchives/asgi.py` asks before the body is read.
+- `files/held.py` holds a PDF that is being sent once for all who are being sent it, and no more than
+  200 MB of different ones, past which a reader is told to wait.
+- Caddy's limit on how long a request may take to arrive is for the whole server, so the upload address has
+  no longer one. The page says that a slow connection may fail.
+- An edit awaiting merge that holds a PDF offers it as a download (`core.merge.add_file_part`).
 
 ---
 

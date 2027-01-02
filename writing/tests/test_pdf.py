@@ -215,6 +215,7 @@ class PdfTests(DocumentTestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response["Retry-After"], "60")
         self.assertIn("Wait a minute", words(response))
+        self.assertNotIn("Nothing was changed", words(response))
 
     def test_a_deleted_one_is_gone(self):
         made = document(file_id=store.keep(PDF))
