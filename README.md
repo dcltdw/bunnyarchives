@@ -122,6 +122,14 @@ export BUNNY_SETUP_FILE=~/bunnyarchives-setup.toml
 The wizard fills its boxes from the file, and nothing is saved until you press each button. A file
 with a mistake in it is refused, with the reason. Once the site is set up, the file is not read.
 
+### Passwords
+
+A password someone chooses has 12 to 72 characters, and one that is easy to guess is refused:
+common words and patterns, one too like the person's own name or email address, and one that is too
+weak once the words of those are taken out of it. This goes for sign-up and for **Change password**,
+which is also where a temporary password is replaced. Passwords chosen before keep working, longer
+ones included. The temporary ones the program makes aren't affected.
+
 ### An account to try it with
 
 The sign-up page is closed unless the **New player registration enabled** policy is on (below).
