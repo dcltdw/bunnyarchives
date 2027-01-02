@@ -8,7 +8,9 @@ class CharactersConfig(AppConfig):
 
     def ready(self):
         # Importing the rules registers the after_save checks of what a skill and a sheet
-        # may be, however they are saved. Importing sheets names the kinds of its emails.
-        from characters import policies, rules, sheet_rules, sheets  # noqa: F401
+        # may be, however they are saved, and access declares who may what, which the checks
+        # of a sheet ask where no page is ever loaded. Importing sheets names the kinds of
+        # its emails.
+        from characters import access, policies, rules, sheet_rules, sheets  # noqa: F401
 
         policies.add()

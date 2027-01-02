@@ -1,10 +1,15 @@
 """What a character sheet may be, which of its skills are locked, and the cap (§6)."""
 
 import datetime
+import os
+import subprocess
+import sys
+import tempfile
 import threading
 import uuid
 from unittest import mock
 
+from django.conf import settings
 from django.db import connection
 from django.utils import timezone
 
@@ -512,6 +517,47 @@ class HoweverSavedTests(Sheet, BunnyTestCase):
         entry = Removal(what="deleted", record_kind="held_skill", record_id=held.pk)
         self.assertIs(removals.repeat(entry), True)
         self.assertEqual(names(self.mine), [])
+
+
+# Run on its own, in a new Python, so that nothing but start-up can have declared who may what.
+NO_PAGE_LOADED = """
+import django
+django.setup()
+from django.core.management import call_command
+from characters import sheets
+from characters.models import Character
+from core.grants import give
+from core.save import SYSTEM, Actor, Create, save
+from people.models import Person
+
+call_command("migrate", verbosity=0)
+player, approver = Person(email="cat@example.org"), Person(email="abe@example.org")
+save(Create(player), Create(approver), by=SYSTEM)
+give(approver.pk, tag="CharacterApprover", by=SYSTEM)
+mine = Character(owner=player, name="Robin")
+sheets.create(mine, by=SYSTEM)
+sheets.submit(mine, sheets.submission(mine), by=Actor(player.pk))
+sheets.approve(mine, sheets.fingerprint(mine), by=Actor(approver.pk))
+print(Character.objects.get(pk=mine.pk).approval)
+"""
+
+
+class NoPageLoadedTests(BunnyTestCase):
+    def test_an_approver_may_approve_where_no_page_has_been_loaded(self):
+        """As in a shell or a command: the rules ask who may, so start-up has to say."""
+        with tempfile.TemporaryDirectory() as folder:
+            done = subprocess.run(
+                [sys.executable, "-c", NO_PAGE_LOADED],
+                cwd=settings.BASE_DIR,
+                env={
+                    **os.environ,
+                    "DJANGO_SETTINGS_MODULE": "bunnyarchives.settings",
+                    "BUNNY_DATA_DIR": folder,
+                },
+                capture_output=True,
+                text=True,
+            )
+        self.assertEqual((done.stdout, done.stderr[-200:]), ("approved\n", ""))
 
 
 class TwoAtOnceTests(Sheet, BunnyTransactionTestCase):
