@@ -458,6 +458,30 @@ or backslashes, and no space before the name, after the `=` or at the end. A lin
 `#` is a note, and empty lines are fine. `bunny` refuses to go on with any other line, and says
 which.
 
+## Email
+
+**The server can't send email yet.** It needs a permission from AWS that the stack doesn't give it:
+that is issue #141. Until then leave `BUNNY_MAIL` out. The site works as it is: emails wait under
+**Email** in the **Site** menu, and nothing is lost.
+
+Once the server has that permission, and SES has approved the address to send from:
+
+1. Put that address on **Server settings**, and a name for it if the site's name won't do.
+2. Add a line to [the settings file](#the-settings-file), with the region SES is used in:
+
+   ```
+   BUNNY_MAIL=ses:us-east-2
+   ```
+
+3. Nothing needs restarting. A timer runs `sudo bunny send-mail` every minute, which reads the
+   file each time. **Whatever was waiting is then sent**, however old.
+
+To see what happens: `sudo journalctl -u bunnyarchives-mail -n 30`. It says how many were sent and
+how many still wait, and why one couldn't be sent, without saying whom it was for. Why one was
+given up on is on the **Email** page.
+
+A practice server and a site that is closed after a restore send nothing.
+
 ## Run a command
 
 The site's own commands, those that the README starts with `python manage.py`, are run like this.
