@@ -515,7 +515,7 @@ class NewPasswordTests(BunnyTestCase):
         person = Person(name="Somebody Else", email="ada@example.com.au")
         self.assertEqual(reasons("comcomcomcom", person), [TOO_EASY])
         # But a short name before a single ending is a word like any other.
-        person = Person(name="Somebody Else", email="ada@vex.org")
+        person = Person(name="Somebody Else", email="ada@vex.example")
         self.assertEqual(reasons("vexvexvexvex", person), [WITHOUT_YOU])
 
     def test_letters_that_grow_when_made_plain_do_not_break_the_check(self):
