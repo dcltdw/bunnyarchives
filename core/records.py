@@ -119,6 +119,13 @@ class Part:
     # How to reach someone, which all staff may read of a person. Emergency contacts must
     # also be medical=True, or all staff would see them.
     contact: bool = False
+    # Read by fewer than may read the root log, whose lines are never deleted: it names such a
+    # part without its values. Who may read one is still for the record's rules to say.
+    confidential: bool = False
+
+    @property
+    def named_only_in_root_log(self) -> bool:
+        return self.medical or self.contact or self.confidential or self.kind is PartKind.CREDENTIAL
 
 
 class LiveManager(GuardedManager):

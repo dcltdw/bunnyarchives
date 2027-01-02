@@ -14,6 +14,7 @@ from core.editing import (
     changed_since_asked,
     loaded,
     reloaded,
+    same_as_asked,
 )
 from core.merge import Refused, save_or_keep
 from core.models import AwaitingMerge
@@ -297,3 +298,50 @@ class AskedTests(BunnyTestCase):
                 changed_since_asked(sent, self.shown())
         with self.assertRaises(Unreadable):  # nor is it a form's state
             changed(state, self.note, {"title": "Dinner"})
+
+    def test_a_question_about_a_whole_set_is_met_only_by_that_set(self):
+        """Approval, say: one record added or taken out since is a change, not only an edit."""
+        state = asked_about(self.shown())
+        self.assertIs(same_as_asked(state, self.shown()), True)
+        self.assertIs(same_as_asked(state, self.shown()[::-1]), True)  # the order is nothing
+        third = Note(title="Breakfast", body="Eggs")
+        save(Create(third), by=SYSTEM)
+        added = [*self.shown(), (third, ("title", "body"))]
+        for given in (self.shown()[:1], self.shown()[1:], added, [added[2], added[1]], []):
+            with self.subTest(len(given)):
+                self.assertIs(same_as_asked(state, given), False)
+
+    def test_a_whole_set_with_one_value_or_part_different_is_not_the_same(self):
+        state = asked_about(self.shown())
+        self.change(self.note, status="old")  # which the question didn't show
+        self.assertIs(same_as_asked(state, self.shown()), True)
+        more = [(self.note, ("title", "body", "status")), self.shown()[1]]
+        self.assertIs(same_as_asked(state, more), False)
+        self.assertIs(same_as_asked(state, [(self.note, ("title",)), self.shown()[1]]), False)
+        self.change(self.sample, count=4)
+        self.assertIs(same_as_asked(state, self.shown()), False)
+
+    def test_a_whole_set_is_read_only_from_a_question(self):
+        state = asked_about(self.shown())
+        for sent in ("", state + "x", loaded(self.note, ("title", "body"))):
+            with self.subTest(sent[:10]), self.assertRaises(Unreadable):
+                same_as_asked(sent, self.shown())
+
+    def test_the_whole_set_check_brings_the_records_up_to_date(self):
+        stale = [(self.note, ("title",))]
+        state = asked_about(stale)
+        self.change(Note.all_objects.get(pk=self.note.pk), title="Dinner")
+        self.assertIs(same_as_asked(state, stale), False)
+        self.assertEqual(self.note.title, "Dinner")
+
+    def test_a_record_given_twice_is_a_mistake(self):
+        """It would be kept once, with whichever parts came last."""
+        twice = [(self.note, ("title",)), (Note.all_objects.get(pk=self.note.pk), ("body",))]
+        state = asked_about(self.shown())
+        for asking in (
+            lambda: asked_about(twice),
+            lambda: changed_since_asked(state, twice),
+            lambda: same_as_asked(state, iter(twice)),
+        ):
+            with self.assertRaisesMessage(ValueError, "given twice"):
+                asking()

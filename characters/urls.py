@@ -1,5 +1,14 @@
 from django.urls import path
 
+from characters.views.approval import character_approval, submit_character
+from characters.views.characters import (
+    character_list,
+    delete_character,
+    edit_character,
+    new_character,
+    show_character,
+)
+from characters.views.picks import character_skills
 from characters.views.skills import (
     add_list,
     commit_skill,
@@ -13,8 +22,18 @@ from characters.views.skills import (
     show_skill,
     skill_list,
 )
+from characters.views.staff_notes import staff_notes
 
 urlpatterns = [
+    path("characters/", character_list, name="character_list"),
+    path("characters/new/", new_character, name="new_character"),
+    path("characters/<uuid:character_id>/", show_character, name="show_character"),
+    path("characters/<uuid:character_id>/edit/", edit_character, name="edit_character"),
+    path("characters/<uuid:character_id>/skills/", character_skills, name="character_skills"),
+    path("characters/<uuid:character_id>/staff-notes/", staff_notes, name="staff_notes"),
+    path("characters/<uuid:character_id>/approval/", character_approval, name="character_approval"),
+    path("characters/<uuid:character_id>/submit/", submit_character, name="submit_character"),
+    path("characters/<uuid:character_id>/delete/", delete_character, name="delete_character"),
     path("skills/", skill_list, name="skill_list"),
     path("skills/new/", new_skill, name="new_skill"),
     path("skills/add-list/", add_list, name="add_skill_list"),

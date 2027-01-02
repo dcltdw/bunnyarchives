@@ -1,0 +1,8 @@
+<h2>Background</h2>
+{% if character.background %}<p class="message">{{ character.background }}</p>{% else %}<p>Nothing written.</p>{% endif %}
+<h2>Long-term goals</h2>
+{% if character.long_term_goals %}<p class="message">{{ character.long_term_goals }}</p>{% else %}<p>Nothing written.</p>{% endif %}
+<h2>Short-term goals</h2>
+{% if character.short_term_goals %}<p class="message">{{ character.short_term_goals }}</p>{% else %}<p>Nothing written.</p>{% endif %}
+<h2>Open notes</h2>
+{% if character.notes %}<p class="message">{{ character.notes }}</p>{% else %}<p>Nothing written.</p>{% endif %}

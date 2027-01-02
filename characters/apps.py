@@ -2,10 +2,15 @@ from django.apps import AppConfig
 
 
 class CharactersConfig(AppConfig):
-    """Characters, and so far only the skills they pick from. It may import events and mail."""
+    """Characters and the skills they pick from. It may import events and mail."""
 
     name = "characters"
 
     def ready(self):
-        # Registers the after_save check of what a skill may be, however it is saved.
-        from characters import rules  # noqa: F401
+        # Importing the rules registers the after_save checks of what a skill and a sheet
+        # may be, however they are saved, and access declares who may what, which the checks
+        # of a sheet ask where no page is ever loaded. Importing sheets names the kinds of
+        # its emails.
+        from characters import access, policies, rules, sheet_rules, sheets  # noqa: F401
+
+        policies.add()

@@ -1,0 +1,5 @@
+<strong>{% if row.link %}<a href="{% url 'show_skill' row.skill.pk %}">{{ row.skill.name }}</a>{% else %}{{ row.skill.name }}{% endif %}</strong>
+{% if row.skill.custom %}<br>Custom skill.{% endif %}
+{% if row.skill.needs_prep %}<br>Needs preparation before an event.{% endif %}
+{% if row.skill.description %}<br><span class="message">{{ row.skill.description }}</span>{% endif %}
+{% if row.lock %}<br>{{ row.lock }}{% endif %}

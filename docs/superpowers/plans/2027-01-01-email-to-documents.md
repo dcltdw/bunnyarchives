@@ -85,8 +85,8 @@ Likely problems that the design doesn't spell out. Each has a test in the task n
    holds, and the second is told why (Task 7).
 3. **An approver opens a character, and the player changes it before they press Approve.** What is
    approved must be what the approver read (Task 7).
-4. **An event's date is corrected after players have picked skills.** Locking follows the corrected
-   date, and doesn't remember the old one (Task 7).
+4. **A check-in made by mistake is undone.** What it locked unlocks again: nothing about the lock
+   is stored (Task 7, and check-in when it is built).
 5. **An email scanner opens every link in a message.** That alone must not use up a link, confirm an
    address or change a password (Tasks 12 and 13).
 
@@ -98,7 +98,7 @@ For dcltdw to check while reviewing.
 |---|---|---|
 | 1 | Staff notes are a record of their own, not a field of the sheet | No code that shows, prints or compares a sheet can then leak them |
 | 2 | Staff notes are one box for now. Headings (P11) wait for the working notes, piece 45 | That is what was asked for |
-| 3 | "The next event starts" means the start time of any published event, whether or not the player goes | Attendance doesn't exist yet, and it keeps the rule easy to explain |
+| 3 | A skill picked after approval locks at its player's check-in, to play, not when an event starts | Decided by dcltdw: a no-show's pick doesn't lock. Staff-only check-in locks nothing |
 | 4 | Staff who own a PC can read its staff notes | §15 lets all staff read them. Hiding them from one person would need a rule of its own |
 | 5 | If the cap is lowered, characters over it keep their skills and staff see a flag | §6: violations are flagged, never resolved automatically |
 | 6 | Planned issuances come with check-in, piece 25 | Nothing uses them before that |
@@ -320,11 +320,12 @@ Categories (P20) wait with the complex prerequisites, which alone use them.
 ### Task 7: Character sheets
 
 **Interfaces:**
-- Consumes: `catalog.pickable`, `catalog.grantable_custom`, `events.rules.started_between`, `mail.queue.put`.
+- Consumes: `catalog.pickable`, `catalog.grantable_custom`, `events.rules.checked_in_since`, `mail.queue.put`.
 - Produces, in `characters/models.py`:
   - `Character(Record)`, kind `character`: `owner` (a person), `npc` (never changes), `name` (200), `pronouns`
     (100), `background` (20,000), `long_term_goals` and `short_term_goals` (5,000), `notes` (20,000), all but the
     name optional; `approval` (`not_submitted`, `awaiting`, `changes_requested`, `approved`); `approved_at`;
+    `approved_skills` (the held skills it had when approved);
     `changes_wanted` (2,000); `standing` (`speculative`, `active`, `retired`); `retired_by_staff`.
   - `StaffNotes(Record)`, kind `staff_notes`, `character` as its parent, `text` (20,000).
   - `HeldSkill(Record)`, kind `held_skill`, `character` as its parent, `skill`. Changing a skill is a Delete and
@@ -334,11 +335,12 @@ Categories (P20) wait with the complex prerequisites, which alone use them.
   ```python
   def held(character) -> list[HeldSkill]: ...          # leaves out skills deleted from the list
   def counted(character) -> int: ...                   # custom ones only if P34 is on
-  def is_locked(held_skill, now=None) -> bool: ...
+  def is_locked(held_skill, players_change=None) -> bool: ...
   def pick(character, skill, by) -> Saved: ...
   def drop(held_skill, by) -> Saved: ...
   def swap(held_skill, skill, by) -> Saved: ...
-  def submit(character, by) -> Saved: ...
+  def create_once(character, by) -> Character | None: ...   # for a form sent twice
+  def submit(character, seen: str, by) -> Saved: ...       # seen: submission(character)
   def approve(character, seen: str, by) -> Saved: ...
   def ask_for_changes(character, wanted: str, seen: str, by) -> Saved: ...
   def fingerprint(character) -> str: ...               # every part of the sheet and its skills
@@ -349,20 +351,23 @@ Categories (P20) wait with the complex prerequisites, which alone use them.
   adds its own to `core.policies.POLICIES` through `core.policies.add`, as `core` can't name them.
 
 **The lock, exactly.** A held skill of a PC is locked for its player if P33 is off, the character is
-approved, and either it was picked no later than `approved_at` or
-`started_between(picked_at, now)`, where `picked_at` is the `created_at` of the `HeldSkill`. A custom skill is always locked for the player. Nothing is stored: it is
-worked out each time, so a corrected event date counts at once.
+approved, and either the character had it when it was approved (its ID is in `approved_skills`), or
+its player has been checked in, to play, since it was picked (`checked_in_since(owner,
+picked_at)`, where `picked_at` is the `created_at` of the `HeldSkill`). A custom skill is always
+locked for the player. What approval locked is written down because comparing times gets it wrong
+after a wrong clock; the check-in half is worked out each time, so a check-in that is undone unlocks
+what it locked. Check-in is a later piece, so until then `checked_in_since` answers no. The lock,
+who may give a custom skill and who may approve are checked as anything is saved.
 
 - [ ] **Step 1: Write the failing lock and cap tests** in `characters/tests/test_sheets.py`.
 
   ```python
   def test_the_lock(self): ...
       # not approved, whatever the approval says: free. Approved: those skills are locked. Picked after
-      # approval: free until the next published event's start, locked from that moment. Cap raised after
-      # event 1, a skill picked, swapped twice, then event 2 starts: locked. With P33 on: free
+      # approval: free, also after an event has started and ended. Free until a check-in, and locked
+      # from it; one from before the pick doesn't lock it, and an undone one unlocks. P33 on: free
   def test_someone_who_joins_after_event_3(self): ...
-      # cap 4: picks four, is approved, and those four are locked though no event has started since
-  def test_correcting_an_events_date_moves_the_lock(self): ...
+      # cap 4: picks four, is approved, and those four are locked though nobody has been checked in
   def test_staff_can_change_a_locked_skill(self): ...
   def test_the_cap(self): ...
       # refused at the cap, for the player and for staff, with the cap in the message. Raising it lets
@@ -403,7 +408,7 @@ worked out each time, so a corrected event date counts at once.
 - [ ] **Step 4: Pages:** `/characters/` (your own; staff get a second list of everyone's, with those awaiting
   approval first), `/characters/new/`, `/characters/<id>/`, `edit/`, `skills/`, `staff-notes/`, `approval/`, and
   POST-only `submit/` and `delete/` (speculative ones only). Each skill says in words whether it is locked, or
-  "You can change this until ⟨event⟩ starts".
+  "You can change this until you are checked in at an event."
 - [ ] **Step 5:** Run everything. Expected: PASS. Finish the task.
 
 ---

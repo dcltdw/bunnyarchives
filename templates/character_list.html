@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+
+{% block title %}Characters – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Characters</h1>
+  {% if saved %}<p class="saved" role="status">The change was saved.</p>{% endif %}
+  <p><a href="{% url 'new_character' %}">Make a character</a></p>
+  <h2>Your characters</h2>
+  <ul>
+    {% for item in mine %}
+      {% include "_character_item.html" with with_player=False %}
+    {% empty %}
+      <li>You have no characters yet.</li>
+    {% endfor %}
+  </ul>
+  {% if everyones is not None %}
+    <h2>Everyone's characters</h2>
+    <p>Those awaiting approval come first.</p>
+    <ul>
+      {% for item in everyones %}
+        {% include "_character_item.html" with with_player=True %}
+      {% empty %}
+        <li>There are no characters yet.</li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+{% endblock %}

@@ -1,0 +1,13 @@
+<p>Player: <bdi>{{ character.owner.name|default:"No name given" }}</bdi></p>
+{% if character.pronouns %}<p>Pronouns: <bdi>{{ character.pronouns }}</bdi></p>{% endif %}
+<p>Standing: {{ standing }}</p>
+{% if approval %}<p>Approval: {{ approval }}</p>{% endif %}
+{% if character.changes_wanted %}
+  <p>Changes asked for:</p>
+  <p class="message">{{ character.changes_wanted }}</p>
+{% endif %}
+<h2>Skills</h2>
+{% if over %}<p><strong>{{ over }}</strong></p>{% endif %}
+{% include "_held_skills.html" %}
+<p><a href="{% url 'character_skills' character.pk %}">Change skills</a></p>
+{% include "_sheet_text.html" %}

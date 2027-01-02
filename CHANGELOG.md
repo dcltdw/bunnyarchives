@@ -13,6 +13,18 @@ starts a fresh one.
 
 ### Added
 
+- Character sheets. **Characters** in the **Campaign** menu lists your characters, and for staff
+  everyone's. A sheet holds the character's name and pronouns, skills, background, goals and open
+  notes, beside the player's name from the account, and staff notes on a page that only staff
+  have. The root log holds neither their text nor a value naming the character. You pick its
+  skills from the list, up to the **Skill cap**; staff with `CustomSkillCreator` give custom
+  ones. The player submits the character, and a
+  `CharacterApprover` approves it or says what to change, with an email to the player either way.
+  Once approved, its skills are locked for the player, and one picked later locks when they are
+  checked in to play at an event, which is a later piece. Four new policies: **Skill cap**,
+  **Speculative PC cap**, **Players can change skills once picked** and **Custom skills count
+  toward the skill cap**. Run `sudo bunny update` as usual; on your own computer, run
+  `python manage.py migrate`.
 - Skills. **Skills** in the **Campaign** menu is the campaign's skill list. Anyone signed in sees
   the skills a player may pick, with what each is and whether it needs preparation. With
   `CatalogEditor` you add them, one at a time or a list of up to 200 names at once; custom

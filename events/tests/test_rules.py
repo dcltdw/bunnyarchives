@@ -6,7 +6,7 @@ from core.save import SYSTEM, Create, Delete, Refusal, Restore, Update, save, ve
 from core.status import COMMITTED, DRAFT, ISSUED, WORKING, move
 from core.testing import BunnyTestCase
 from events.models import Event
-from events.rules import STEPS, next_event, published, started_between
+from events.rules import STEPS, next_event, published
 from events.tests.helpers import HOUR, STARTS, event, published_event, stored
 
 MINUTE = datetime.timedelta(minutes=1)
@@ -118,7 +118,7 @@ class RuleTests(BunnyTestCase):
 
 
 class NextEventTests(BunnyTestCase):
-    def test_next_event_and_started_between(self):
+    def test_next_event(self):
         first = published_event("First", starts=STARTS)
         second = published_event("Second", starts=STARTS + 100 * HOUR)
         event("Draft", starts=STARTS - 100 * HOUR, lasts=1000 * HOUR)
@@ -130,16 +130,8 @@ class NextEventTests(BunnyTestCase):
         self.assertEqual(next_event(first.ends_at - MINUTE), first)
         self.assertEqual(next_event(first.ends_at), second)
         self.assertIsNone(next_event(second.ends_at))
-        # After the first moment, up to and including the last.
-        self.assertTrue(started_between(STARTS - MINUTE, STARTS))
-        self.assertFalse(started_between(STARTS, STARTS + MINUTE))
-        self.assertFalse(started_between(STARTS - HOUR, STARTS - MINUTE))
-        self.assertTrue(started_between(STARTS - HOUR, STARTS + HOUR))
-        # The Drafts began in here.
-        self.assertFalse(started_between(STARTS - 200 * HOUR, STARTS - MINUTE))
 
     def test_a_closed_event_is_still_published(self):
         made = published_event()
         save(Update(made, {"status": COMMITTED}), by=SYSTEM)
         self.assertEqual(list(published()), [made])
-        self.assertTrue(started_between(STARTS - MINUTE, STARTS))

@@ -44,8 +44,9 @@ class RootLogEntry(Guarded):
     """One line of the root log: what someone did in root mode, or their going in or out of it.
 
     The database refuses to change or delete a line (migration 0004), and nothing clears old
-    ones. So it holds no value of a medical or contact part: see core.root_log. A migration that
-    remakes this table would drop the triggers that refuse, and has to make them again.
+    ones. So it holds no value of a medical, contact or confidential part: see core.root_log. A
+    migration that remakes this table would drop the triggers that refuse, and has to make them
+    again.
     """
 
     seq = models.BigAutoField(primary_key=True)  # the order they were written in

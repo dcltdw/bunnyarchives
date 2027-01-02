@@ -15,7 +15,8 @@ import core.views.home
 import people.root_mode
 import people.views.password
 import people.views.root_mode
-from characters.models import Skill
+from characters import sheets
+from characters.models import Character, Skill
 from core import access, logo
 from core.access import HoldsRoot
 from core.grants import give, take_away
@@ -505,6 +506,7 @@ class LookTests(RootModeTestCase):
             "email_id": Email.objects.get().pk,  # the one about the edit that wasn't saved
             "event_id": Event.objects.get().pk,
             "skill_id": Skill.objects.get().pk,
+            "character_id": Character.objects.get().pk,
         }
         shown = {}
         for route in self.routes(get_resolver("bunnyarchives.urls").url_patterns):
@@ -528,6 +530,10 @@ class LookTests(RootModeTestCase):
         ends = starts + datetime.timedelta(hours=8)
         save(Create(Event(name="Made Up Night", starts_at=starts, ends_at=ends)), by=SYSTEM)
         save(Create(Skill(name="Made Up Art")), by=SYSTEM)
+        made = Character(owner=self.ada, name="Made Up Person")
+        sheets.create(made, by=SYSTEM)
+        # Submitted, so that the page to answer it is there.
+        sheets.submit(made, sheets.submission(made), by=SYSTEM)
         every = {
             "home",
             "sign_in",
@@ -561,6 +567,14 @@ class LookTests(RootModeTestCase):
             "new_skill",
             "edit_skill",
             "add_skill_list",
+            # submit_character and delete_character take only a button's press.
+            "character_list",
+            "show_character",
+            "new_character",
+            "edit_character",
+            "character_skills",
+            "staff_notes",
+            "character_approval",
             # The setup wizard's: on a site that is set up, each is the "not found" page.
             "setup",
             "setup_site",

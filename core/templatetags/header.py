@@ -17,6 +17,7 @@ MENUS = (
         "Campaign",
         (
             ("event_list", "Events", None, False),
+            ("character_list", "Characters", None, False),
             ("skill_list", "Skills", None, False),
         ),
     ),

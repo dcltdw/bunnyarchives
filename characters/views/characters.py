@@ -1,0 +1,283 @@
+"""Characters: the list, one sheet, making and changing one, and deleting (§6).
+
+Deleting asks first. The form for a new character carries, signed, the ID it will have, so that
+sending it twice makes one. The edit form carries, signed, what it was loaded with, so that an edit
+to a box that someone else has changed since is kept as Awaiting Merge (§12). It holds the
+parts of the sheet alone, which are the same for the player and for staff.
+"""
+
+import uuid
+
+from django import forms
+from django.core import signing
+from django.db.models.functions import Lower
+from django.shortcuts import redirect, render
+from django.urls import reverse
+
+from characters import sheets
+from characters.models import Character
+from characters.sheet_rules import NEEDS_NAME, ONLY_SPECULATIVE
+from characters.views.common import (
+    UNCHANGED,
+    UNREADABLE,
+    over_cap,
+    over_caps,
+    seen,
+    skill_rows,
+)
+from core.access import may
+from core.editing import Unreadable, changed, loaded, reloaded
+from core.forms import text_box, told
+from core.merge import Refused, save_or_keep
+from core.pages import page, require
+from core.save import Refusal
+from core.views.warning import note_saved, nothing_changed, saved_just_now
+
+MOVED = (
+    "This sheet has changed since you opened this form, so the boxes you didn't change now "
+    "show what is stored."
+)
+NEW_UNREADABLE = "This form couldn't be read, so no character was made. Here is what you typed."
+MADE_ALREADY = (
+    "A character has been made from this form already, so what is here wasn't saved. Send it "
+    "again to make another."
+)
+DELETED_SINCE = (
+    "The character made from this form has been deleted, so what is here wasn't saved. Send it "
+    "again to make another."
+)
+_NEW = "characters.new"  # the salt of what the form for a new character carries
+
+
+def _box(part, label, **options):
+    return text_box(label, Character._meta.get_field(part).max_length, **options)
+
+
+class SheetForm(forms.Form):
+    """What the boxes may hold. What a sheet may be is characters.sheet_rules's to say."""
+
+    # A name can't be saved with a space at either end, so trimming one alters nothing stored.
+    name = _box("name", "Name", strip=True, needed=NEEDS_NAME)
+    pronouns = _box("pronouns", "Pronouns", strip=True)
+    background = _box("background", "Background")
+    long_term_goals = _box("long_term_goals", "Long-term goals")
+    short_term_goals = _box("short_term_goals", "Short-term goals")
+    notes = _box("notes", "Open notes")
+
+    def messages(self):
+        return told(self, NEEDS_NAME)
+
+
+PARTS = sheets.SHEET
+
+
+@page("character.list")
+def character_list(request):
+    viewer = request.viewer
+    # NPCs have pages of their own.
+    pcs = Character.objects.filter(npc=False).select_related("owner")
+    everyones = None
+    if may(viewer, "character.list_all").allowed:
+        everyones = sorted(
+            pcs.order_by(Lower("name"), "pk"),
+            key=lambda each: each.approval != Character.AWAITING,  # which keeps the order
+        )
+    mine = list(pcs.filter(owner=viewer.person_id).order_by(Lower("name"), "pk"))
+    over = over_caps(request, [*mine, *(everyones or [])])
+    context = {
+        "mine": [_item(each, over) for each in mine],
+        "everyones": None if everyones is None else [_item(each, over) for each in everyones],
+        "saved": saved_just_now(request),
+    }
+    return render(request, "character_list.html", context)
+
+
+def _item(character, over) -> dict:
+    return {"character": character, "over": over.get(character.pk, ""), **_words(character)}
+
+
+def _words(character) -> dict:
+    return {
+        "standing": Character.STANDINGS[character.standing],
+        "approval": "" if character.npc else Character.APPROVALS[character.approval],
+    }
+
+
+@page("character.list")
+def show_character(request, character_id):
+    character = seen(request, character_id)
+    viewer = request.viewer
+    mine = character.owner_id == viewer.person_id
+    # Signed first, which brings the character up to date: what is shown of it is no older than
+    # what the Submit button carries.
+    offered = sheets.submission(character) if mine else ""
+    waiting = character.approval == Character.AWAITING
+    unsent = character.approval in (Character.NOT_SUBMITTED, Character.CHANGES_REQUESTED)
+    context = _sheet(request, character) | {
+        "saved": saved_just_now(request),
+        "may_edit": may(viewer, "character.edit", character).allowed,
+        "may_submit": mine and unsent and not character.npc,
+        "again": character.approval == Character.CHANGES_REQUESTED,
+        "seen": offered,
+        "may_approve": waiting and may(viewer, "character.approve").allowed,
+        # The link is there whatever the notes hold.
+        "may_read_notes": may(viewer, "staff_notes.read").allowed,
+        "may_delete": character.standing == Character.SPECULATIVE
+        and may(viewer, "character.delete", character).allowed,
+    }
+    return render(request, "character.html", context)
+
+
+def _sheet(request, character) -> dict:
+    """What _sheet.html shows of a character to whoever is asking."""
+    return {
+        "character": character,
+        "skills": skill_rows(request, character),
+        "over": over_cap(request, character),
+        **_words(character),
+    }
+
+
+@page("character.create")
+def new_character(request):
+    viewer = request.viewer
+    if request.method != "POST":
+        return _form(request, None, {}, state=_new_state(viewer))
+    state = request.POST.get("state", "")
+
+    def again(errors, state=state):
+        return _form(request, None, _typed(request), state=state, errors=errors)
+
+    new = _new_id(viewer, state)
+    if new is None:
+        return again([NEW_UNREADABLE], _new_state(viewer))
+    form = SheetForm(request.POST)
+    if not form.is_valid():
+        return again(form.messages())
+    character = Character(pk=new, owner_id=viewer.person_id, **form.cleaned_data)
+    try:
+        made = sheets.create_once(character, by=viewer.actor())
+    except Refusal as refusal:
+        return again([str(refusal)])
+    if made:  # this form has been sent before
+        # With something else in the boxes, as after the Back button, it mustn't be lost.
+        if any(getattr(made, name) != value for name, value in form.cleaned_data.items()):
+            return again([DELETED_SINCE if made.deleted else MADE_ALREADY], _new_state(viewer))
+        if made.deleted:
+            return nothing_changed(request, sheets.DELETED, reverse("character_list"))
+    note_saved(request)
+    return redirect("show_character", new)
+
+
+def _new_state(viewer) -> str:
+    """What the form for a new character carries: its ID, and for whom it was chosen."""
+    return signing.dumps([str(viewer.person_id), str(uuid.uuid4())], salt=_NEW)
+
+
+def _new_id(viewer, state) -> uuid.UUID | None:
+    """The ID the form was given, or None if this person wasn't given it."""
+    try:
+        person, new = signing.loads(state, salt=_NEW)
+    except signing.BadSignature:
+        return None
+    return uuid.UUID(new) if person == str(viewer.person_id) else None
+
+
+@page("character.list")
+def edit_character(request, character_id):
+    posted = request.method == "POST"
+    # A deleted one's form is never shown, but an edit of it that was sent is still kept.
+    character = seen(request, character_id, deleted_too=posted)
+    require(request, "character.edit", character)
+    if not posted:
+        return _loaded_form(request, character)
+    return _edit_posted(request, character)
+
+
+def _edit_posted(request, character):
+    def gone():
+        return nothing_changed(request, sheets.DELETED, reverse("character_list"))
+
+    def afresh(message):
+        return gone() if character.deleted else _loaded_form(request, character, [message])
+
+    state = request.POST.get("state", "")
+    form = SheetForm(request.POST)
+    if not form.is_valid():
+        if character.deleted:
+            return gone()
+        return _form(request, character, _typed(request), state=state, errors=form.messages())
+    try:
+        update = changed(state, character, form.cleaned_data)
+    except Unreadable:
+        return afresh(UNREADABLE)
+    if update is None:
+        return afresh(UNCHANGED)
+    try:
+        done = save_or_keep(update, by=request.viewer.actor())
+    except Refusal as refusal:
+        if character.deleted:
+            return gone()
+        # What it says may be about a box that now shows something other than is stored.
+        new_state, moved = reloaded(state, character, PARTS, update.values)
+        boxes, errors = _typed(request), [str(refusal)]
+        if moved:
+            boxes = _stored(character) | {name: boxes[name] for name in update.values}
+            state, errors = new_state, [*errors, MOVED]
+        return _form(request, character, boxes, state=state, errors=errors)
+    if isinstance(done, Refused):
+        return _kept(request, character.pk, done)
+    note_saved(request)
+    return redirect("show_character", character.pk)
+
+
+def _kept(request, character_id, refused):
+    character = Character.objects.select_related("owner").filter(pk=character_id).first()
+    parts = [Character._meta.get_field(item.part).verbose_name for item in refused.awaiting]
+    context = {"items": list(zip(refused.awaiting, parts))}
+    if character:  # not if it was deleted meanwhile
+        context["character"] = character
+    return render(request, "character_kept.html", context)
+
+
+@page("character.list")
+def delete_character(request, character_id):
+    character = seen(request, character_id, deleted_too=request.method == "POST")
+    require(request, "character.delete", character)
+    # A link changes nothing. Someone who had to sign in first arrives this way.
+    if request.method != "POST":
+        return redirect("show_character", character.pk)
+    back = reverse("show_character", args=[character.pk])
+    if character.deleted:
+        return nothing_changed(request, sheets.DELETED, reverse("character_list"))
+    if character.standing != Character.SPECULATIVE:
+        return nothing_changed(request, ONLY_SPECULATIVE, back)
+    if "confirm" not in request.POST:
+        return render(request, "character_delete.html", {"character": character})
+    try:
+        sheets.delete(character, by=request.viewer.actor())
+    except Refusal as refusal:
+        return nothing_changed(request, str(refusal), back)
+    note_saved(request)
+    return redirect("character_list")
+
+
+def _loaded_form(request, character, errors=()):
+    """The edit form, with what is stored now."""
+    state = loaded(character, PARTS)  # which brings it up to date, so fill in the boxes after
+    return _form(request, character, _stored(character), state=state, errors=errors)
+
+
+def _stored(character) -> dict:
+    return {name: getattr(character, name) for name in PARTS}
+
+
+def _typed(request) -> dict:
+    """What was in the boxes, to show them again."""
+    return {name: request.POST.get(name, "") for name in PARTS}
+
+
+def _form(request, character, boxes, *, state="", errors=()):
+    """The form to make a character, or, given one, to change it."""
+    context = {"character": character, "boxes": boxes, "state": state, "errors": errors}
+    return render(request, "character_form.html", context)

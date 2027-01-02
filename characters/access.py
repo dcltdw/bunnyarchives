@@ -1,4 +1,7 @@
-"""Who may do what with skills (§6).
+"""Who may do what with skills and with characters (§6).
+
+A character is its player's and staff's to see and change: to anyone else its pages are
+answered as addresses with nothing at them are. Staff notes are for staff alone.
 
 Players see the committed skills that aren't custom. A Draft is its owner's alone (§23). An
 ordinary skill is changed by a CatalogEditor, and a custom one by a CustomSkillCreator: neither
@@ -95,3 +98,19 @@ declare(
     AllOf(NeedsTags("DeletedContentReader"), EDITORS),
     "put back this skill",
 )
+
+# A character's owner is its player.
+_THEIRS_OR_STAFF = AnyOf(Owner(), NeedsTags("Staff"))
+
+declare("character.list", SignedIn(), "see your characters")
+declare("character.list_all", NeedsTags("Staff"), "see everyone's characters")
+declare("character.read", _THEIRS_OR_STAFF, "see this character")
+declare("character.create", SignedIn(), "make a character")
+declare("character.edit", _THEIRS_OR_STAFF, "change this character")
+declare("character.delete", _THEIRS_OR_STAFF, "delete this character")
+declare("character.submit", Owner(), "submit this character for approval")
+declare("character.approve", NeedsTags("CharacterApprover"), "approve characters")
+declare("character.change_locked", NeedsTags("Staff"), "change a locked skill")
+declare("character.give_custom", NeedsTags("Staff", "CustomSkillCreator"), "give a custom skill")
+declare("staff_notes.read", NeedsTags("Staff"), "see staff notes")
+declare("staff_notes.edit", NeedsTags("Staff"), "change staff notes")

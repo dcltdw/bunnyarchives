@@ -225,7 +225,7 @@ A registration is always in one of these states:
 - **A policy says whether players can change skills once picked** (P33, default off). While it is off:
   - **Until a character is approved, its player can change its skills freely**, also when staff have asked for changes.
   - **Approval locks the skills it has.**
-  - **A skill added after approval locks when the next event starts.** If the cap goes up after event 1, the player can pick a skill and change their mind until event 2 starts.
+  - **A skill added after approval locks when its player is checked in at an event**, to play (§9), not when an event starts. Someone who registered and didn't come has no check-in, so their picks stay open. If the cap goes up after event 1, the player can pick a skill and change their mind until they are next checked in. Someone checked in only as staff isn't playing their character, so nothing of it locks.
   - **Staff can still remove or change a locked skill.**
 - **Custom skills count toward the cap unless a policy says otherwise** (P34, default on). While they count, staff can't give one to a PC that is at the cap.
 - **Global skill cap increases apply retroactively** to existing characters.
@@ -311,6 +311,7 @@ A registration is always in one of these states:
 - **The attendance record carries a capacity field: attended-as player / staff / both** — defaulted from the registration, editable at check-in and after. This is what drives dual-kind PEL availability (§10).
 - **Attendance implies registration**: no attendance record without a registration record, ever (at-the-door registration §11 covers walk-ons; staff register via `StaffFreeReg`). With no internet, anyone the main event laptop doesn't know is checked in on paper. Their registration, then their attendance, is entered after reconnecting (§11).
 - **Any check-in mistake must be reversible.**
+- **Checking someone in to play locks the skills picked for their characters before it** (§6, while P33 is off), and undoing the check-in unlocks them. Checking in as staff alone locks nothing.
 - **Check-in must work offline**, on the main event laptop (§18).
 - Check-in "what to prepare" items:
   - Can live on the **player object** (e.g., "have $15 refund check ready for John") or the **character object** (e.g., "this character always receives 2 Rumors").
@@ -541,6 +542,7 @@ Who can do what as shipped. "Staff" means any holder of `Staff`. A Draft can be 
 - **Idle timer: root mode reverts to the user's normal permission set after one hour.**
 - **All root actions are logged. The root action log is append-only — root can neither modify nor delete it.**
 - **People without root can be given a separate tag to read the root log** — e.g., an oversight committee that can review all root actions without being able to take them.
+- **The root log holds no value of what only some may read, such as staff notes**: its lines are never deleted and its reading tag may be a player's, so of staff notes it holds neither the text nor a value naming the character.
 - **A root-mode user can strip another user's root tag.** Mutual demotion is a **known and accepted risk**.
 
 ### Audit Trail

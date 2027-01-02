@@ -1,4 +1,5 @@
-"""What an event may be, checked after every save, and which events have been published.
+"""What an event may be, checked after every save, which events have been published, and who
+has attended.
 
 Who may change one is for the page to ask.
 """
@@ -33,9 +34,13 @@ def next_event(now) -> Event | None:
     return published().filter(ends_at__gt=now).first()
 
 
-def started_between(after, until) -> bool:
-    """Whether a published event began after `after`, and no later than `until`."""
-    return published().filter(starts_at__gt=after, starts_at__lte=until).exists()
+def checked_in_since(person_id, when) -> bool:
+    """Whether this person has been checked in at an event, to play, since `when`.
+
+    Never, for now: check-in is a later piece, which will answer this from attendance. Only
+    being checked in as a player will count, not as staff alone.
+    """
+    return False
 
 
 def _check_values(event):

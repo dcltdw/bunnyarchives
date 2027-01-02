@@ -1,0 +1,7 @@
+<ul>
+  {% for row in skills %}
+    <li>{% include "_held_skill.html" %}</li>
+  {% empty %}
+    <li>No skills yet.</li>
+  {% endfor %}
+</ul>

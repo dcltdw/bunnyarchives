@@ -10,8 +10,9 @@ Repo created at: 2026-08-20T20:04:31Z
 So far there is only the setup wizard, a front page, signing in (with a code from an authenticator
 app for those who need one), changing your password, screens for Roles and for who holds which Roles
 and tags, a list of people and accounts set up by staff, root mode and its log, policies and server
-settings, events, the skill list, and a list of your edits awaiting merge. You need a Mac or Linux computer with
-Python 3.15, and these commands typed in a terminal, in this folder.
+settings, events, the skill list, character sheets and their approval, and a list of your edits
+awaiting merge. You need a Mac or Linux computer with Python 3.15, and these commands typed in a
+terminal, in this folder.
 
 1. Install the packages it needs, kept apart from the rest of your computer:
 
@@ -271,8 +272,9 @@ give(ada.pk, tag='OpsAdmin', by=SYSTEM)
 **Policies** and **Server settings** are then in the **Site** menu at the top of each page.
 
 - **Policies** are the campaign's own settings: required waivers, audit logging, how long the change
-  log is kept, how many people may hold root, the rulebook edition and new player registration.
-  Apart from opening a new site, nothing asks for the waivers or the rulebook edition yet.
+  log is kept, how many people may hold root, the rulebook edition, new player registration, and
+  four about characters (see **Characters** below). Apart from opening a new site, nothing asks for
+  the waivers or the rulebook edition yet.
 - **Root tag count min/max** has to suit whoever holds root at the time, once the site is open.
 - **Server settings** are the site's name, the time zone that pages show times in, the colours and
   the logo.
@@ -334,12 +336,44 @@ whether it needs preparation before an event.
   the tag that changes it, you tick **Also include deleted skills** on the list and **put back**
   one that was deleted. If another skill has its name by then, rename that one first.
 
-Picking skills on a character sheet, categories and prerequisites are later pieces.
+Categories and prerequisites are later pieces.
+
+### Characters
+
+**Characters**, in the **Campaign** menu, is open to everyone signed in, who sees their own there
+and can make one. Staff (the `Staff` tag) see everyone's too, those awaiting approval first.
+
+- A sheet holds the player's name, which is their account's, the character's name and pronouns,
+  skills, a background, long-term and short-term goals, and open notes. Only the character's name
+  has to be filled in. Its player and staff can see and change it. To anyone else it is not there.
+- **Staff notes** are on a page of their own, which only staff have. A player never sees them, and
+  isn't told whether there are any, also of a character of their own, unless they are staff.
+- **Skills** are picked from the list. A player picks no custom skill: staff who hold
+  `CustomSkillCreator` give those.
+- The player presses **Submit for approval** when it is ready. Holders of `CharacterApprover` (who
+  need `Staff` too, to see it) approve it or say what should be changed, and the player is emailed
+  either way. The email doesn't say what is to be changed: the sheet does. If the sheet or its
+  skills change while the approver reads it, nothing is done and they are shown it again. A
+  character is approved once: nothing goes back for approval.
+- While the **Players can change skills once picked** policy is off, approval locks the skills a
+  character has for its player. One picked later locks once its player is checked in to play at an
+  event. Check-in is a later piece, so for now such a pick stays open. A custom skill is always
+  locked for the player. Staff can change any of them.
+- **Skill cap** (2 unless changed) is the same for every PC. Lowering it takes nothing away: staff
+  see that a character is over it. **Custom skills count toward the skill cap** unless turned off.
+- A player can have **Speculative PC cap** (3 unless changed) speculative characters at most. A
+  speculative character can be deleted, by its player or by staff, and there is no button to bring
+  it back.
+- If someone else changes the same box while you have the form open, yours is kept under
+  **My edits awaiting merge** and theirs stays.
+
+Making a character active or retired, NPC pages and printing are later pieces.
 
 ### Email
 
-Emails wait in a queue, and are sent a few at a time. So far the only one is to someone whose edit
-wasn't saved because another person had changed the same thing first.
+Emails wait in a queue, and are sent a few at a time. So far there are three: to someone whose edit
+wasn't saved because another person had changed the same thing first, and to a player whose
+character was approved, or needs changes before it can be.
 
 Nothing is sent until the program is told how (`BUNNY_MAIL`, under **Settings**) and there is an
 address on **Server settings** for emails to come from. Until then they wait, and one that has

@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+
+{% block title %}Skills of {{ character.name }} – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Skills of <bdi>{{ character.name }}</bdi></h1>
+  {% if saved %}<p class="saved" role="status">The change was saved.</p>{% endif %}
+  <p><a href="{% url 'show_character' character.pk %}">Back to the sheet</a></p>
+  {% if errors %}
+    <ul class="errorlist" role="alert">
+      {% for error in errors %}<li>{{ error }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+  {% if not character.npc %}
+    {% if counted <= cap %}
+      <p>{{ counted }} of {{ cap }} skill{{ cap|pluralize }}.</p>
+    {% elif not over %}
+      <p>The cap is {{ cap }}, and this character has more: {{ counted }}.</p>
+    {% endif %}
+    {% if over %}<p><strong>{{ over }}</strong></p>{% endif %}
+    {% if not custom_counts %}<p>Custom skills don't count toward the cap.</p>{% endif %}
+    {% if full %}<p>This character can't have another skill: the cap is {{ cap }}.</p>{% endif %}
+  {% endif %}
+  <ul>
+    {% for row in skills %}
+      <li>
+        {% include "_held_skill.html" %}
+        {% if row.may_change %}
+          {% if swaps %}
+            <form method="post" action="{% url 'character_skills' character.pk %}">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="swap">
+              <input type="hidden" name="held" value="{{ row.held.pk }}">
+              <p>
+                <label for="swap-{{ row.held.pk }}">Swap <bdi>{{ row.skill.name }}</bdi> for</label>
+                <select id="swap-{{ row.held.pk }}" name="skill">
+                  <option value="">Choose a skill</option>
+                  {% for each in swaps %}<option value="{{ each.pk }}">{{ each.name }}{% if each.custom %} (custom){% endif %}</option>{% endfor %}
+                </select>
+                <button type="submit">Swap</button>
+              </p>
+            </form>
+          {% endif %}
+          <form method="post" action="{% url 'character_skills' character.pk %}">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="drop">
+            <input type="hidden" name="held" value="{{ row.held.pk }}">
+            <p><button type="submit">Take off <bdi>{{ row.skill.name }}</bdi></button></p>
+          </form>
+        {% endif %}
+      </li>
+    {% empty %}
+      <li>No skills yet.</li>
+    {% endfor %}
+  </ul>
+  {% if may_add %}
+    <h2>Add a skill</h2>
+    <form method="post" action="{% url 'character_skills' character.pk %}">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="add">
+      <div class="field">
+        <label for="skill">Skill</label>
+        <select id="skill" name="skill">
+          <option value="">Choose a skill</option>
+          {% for each in ordinary %}<option value="{{ each.pk }}">{{ each.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <p><button type="submit">Add</button></p>
+    </form>
+    <p><a href="{% url 'skill_list' %}">Read about the skills</a></p>
+  {% endif %}
+  {% if may_give %}
+    <h2>Give a custom skill</h2>
+    <p>Only staff can take it away again.</p>
+    <form method="post" action="{% url 'character_skills' character.pk %}">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="add">
+      <div class="field">
+        <label for="custom-skill">Custom skill</label>
+        <select id="custom-skill" name="skill">
+          <option value="">Choose a skill</option>
+          {% for each in custom %}<option value="{{ each.pk }}">{{ each.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <p><button type="submit">Give</button></p>
+    </form>
+  {% endif %}
+{% endblock %}

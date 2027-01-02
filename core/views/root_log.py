@@ -10,7 +10,7 @@ from core.access import AnyOf, NeedsTags, RootMode, declare
 from core.models import RootLogEntry
 from core.pages import page
 from core.place import here
-from core.records import PartKind, all_kinds
+from core.records import all_kinds
 
 declare("rootlog.read", AnyOf(NeedsTags("RootLogReader"), RootMode()), "read the root log")
 
@@ -66,7 +66,7 @@ def _row(entry, names):
     part = record_type.parts.get(entry.part) if record_type else None
     record = record_type._meta.verbose_name if record_type else entry.record_kind
     name = record_type._meta.get_field(entry.part).verbose_name if part else entry.part
-    hidden = bool(part) and (part.medical or part.contact or part.kind is PartKind.CREDENTIAL)
+    hidden = bool(part) and part.named_only_in_root_log
     lines = []
     if not hidden and entry.op != "purge":
         for label, value in (("Before", entry.before), ("After", entry.after)):

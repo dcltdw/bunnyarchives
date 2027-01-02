@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+
+{% block title %}Nothing was changed – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Nothing was changed</h1>
+  <p class="error" role="alert">Someone else changed or deleted these notes after you loaded the form, so none of your change was applied.</p>
+  <p>What you entered is kept for you. Compare it with what is stored:</p>
+  <ul>
+    {% for item in items %}
+      <li><a href="{% url 'awaiting_item' item.pk %}">Staff notes</a></li>
+    {% endfor %}
+  </ul>
+  <p>You can find these later under <a href="{% url 'awaiting_list' %}">My edits awaiting merge</a>.</p>
+  {% if notes %}
+    <h2>The notes as they are now</h2>
+    {% if notes.text %}<p class="message">{{ notes.text }}</p>{% else %}<p>Nothing written.</p>{% endif %}
+    <p><a href="{% url 'staff_notes' character.pk %}">Back to the notes</a></p>
+  {% else %}
+    <p><a href="{% url 'character_list' %}">All characters</a></p>
+  {% endif %}
+{% endblock %}
