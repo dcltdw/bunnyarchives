@@ -88,6 +88,7 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.staticfiles",
     "core",
+    "files",
     "mail",
     "people",
     "events",
@@ -178,8 +179,22 @@ DATABASES = {
             "transaction_mode": "IMMEDIATE",
             "must_exist": _switched_on("BUNNY_DATABASE_MUST_EXIST"),
         },
-    }
+    },
+    # Uploaded files, in a database of their own so that the main one stays small (files).
+    # "manage.py migrate" brings both up to date (files.database).
+    "files": {
+        "ENGINE": "cipherdb",
+        "NAME": str(DATA_DIR / "bunnyarchives-files.sqlite3"),
+        "OPTIONS": {
+            "key_name": "database",
+            "transaction_mode": "IMMEDIATE",
+            "must_exist": _switched_on("BUNNY_DATABASE_MUST_EXIST"),
+            # A backup holds off saving while it copies this one, which may be big.
+            "timeout": 60,
+        },
+    },
 }
+DATABASE_ROUTERS = ["files.router.Router"]
 
 USE_TZ = True
 TIME_ZONE = "UTC"
