@@ -159,7 +159,9 @@ def correct_email_page(request, person_id):
                     "back": request.path,
                 }
                 return render(request, "setting_kept.html", kept)
-            context |= {"changed": True, "sent": done}
+            # Read again: `who` holds the address as it was.
+            who = _who(request.viewer, Person.objects.get(pk=person.pk))
+            context |= {"changed": True, "sent": done, "who": who}
             return render(request, "correct_email.html", context)
     context["why_not"] = why_not_correct(person, by)
     if not context["why_not"]:

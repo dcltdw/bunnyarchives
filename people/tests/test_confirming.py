@@ -422,6 +422,11 @@ class CorrectingTests(ConfirmingTestCase):
         line = Change.objects.get(record_id=self.cy.pk, part="email", op="update")
         self.assertEqual((line.actor_id, line.after), (self.bea.pk, NEW))
 
+    def test_the_page_that_says_so_shows_the_new_address(self):
+        response = self.correct()
+        self.assertContains(response, NEW)
+        self.assertNotContains(response, TYPO)
+
     def test_what_still_waited_for_the_old_address_is_not_sent(self):
         (waiting,) = emails_to(TYPO)
         self.correct()
