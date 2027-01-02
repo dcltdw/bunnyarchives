@@ -77,6 +77,10 @@ class NoRoom(Exception):
     """The disk is too full to fetch a backup."""
 
 
+class PartDone(Exception):
+    """put_in_place failed after it may have replaced, or moved aside, part of what was there."""
+
+
 @dataclass(frozen=True)
 class Contents:
     """What a database holds, as far as a person can tell one from another."""
@@ -120,12 +124,15 @@ def describe(path: Path) -> Contents:
     return Contents(accounts, changed)
 
 
-def find_backup(work: Path, go_older: Callable[[str], bool] = lambda question: False) -> Found:
+def find_backup(
+    work: Path, go_older: Callable[[str], bool] = lambda question: False, setting_aside: int = 0
+) -> Found:
     """Fetch the newest backup that is whole into a folder under `work`, which must be empty.
 
     A backup that is fetched and found damaged is passed over, and said. One that can't be
     fetched, and a day that can't be listed, is tried again, and then passed over only if
     `go_older`, told what would be lost, says so: it may only be out of reach just now.
+    `setting_aside` is the room that keeping what is there will take, over and above the backup.
 
     Raises NoBackup, NeedsUpdate, Unreadable or NoRoom.
     """
@@ -156,7 +163,7 @@ def find_backup(work: Path, go_older: Callable[[str], bool] = lambda question: F
         for number, snapshot in enumerate(copies[:TRIES_A_DAY]):
             into = work / f"{day}-{number}"
             made = f"{snapshot.made_at:%Y-%m-%d %H:%M} UTC"
-            _check_room(work, snapshot.size)
+            _check_room(work, snapshot.size, setting_aside)
             try:
                 _tried(lambda snapshot=snapshot, into=into: _fetch(snapshot, into))
                 names = backup.check_fetched(into)
@@ -223,13 +230,14 @@ def _pass_over(go_older, what, lost):
 ROOM = 'Make room (see "If the disk is full" in docs/running/server.md), then restore again.'
 
 
-def _check_room(folder, size):
-    needed = (size or 0) + SPARE_BYTES
+def _check_room(folder, size, setting_aside=0):
+    needed = (size or 0) + setting_aside + SPARE_BYTES
     free = shutil.disk_usage(folder).free
     if free < needed:
+        also = " and keep what is here" if setting_aside else ""
         raise NoRoom(
             f"The disk has too little room: {free >> 20} MB is free, and about {needed >> 20} "
-            f"MB is wanted to fetch a backup. {ROOM}"
+            f"MB is wanted to fetch a backup{also}. {ROOM}"
         )
 
 
@@ -277,34 +285,61 @@ def put_in_place(new: Path, database: Path, aside: Path, *, also=()) -> None:
     no new file, that database is only moved aside. Nothing is written over, and nothing is lost
     if this is cut off anywhere: run again, it finishes.
 
-    Every old one is kept, all in the one folder, before any is replaced.
+    Every old one is kept, all in the one folder, before any is replaced. If that fails,
+    nothing has been touched and the folder is taken away again. Raises PartDone if it fails
+    after that, and OSError if before.
     """
     pairs = [(new, Path(database)), *((other, Path(there)) for other, there in also)]
     if there := [database for _, database in pairs if database.exists()]:
         aside.mkdir(mode=0o700, parents=True, exist_ok=True)
         kept = Path(tempfile.mkdtemp(prefix=f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-", dir=aside))
-        for database in there:
-            _keep(database, kept)
-        for folder in (kept, aside, aside.parent):
-            _sync(folder)
-    for new, database in pairs:
-        # SQLite would take what is beside the old one for part of the new one.
-        for suffix in ("-wal", "-shm", "-journal"):
-            Path(f"{database}{suffix}").unlink(missing_ok=True)
-        if new is None:
-            database.unlink(missing_ok=True)
-        else:
-            os.chmod(new, 0o600)
-            _sync(new)
-            os.replace(new, database)
-        _sync(database.parent)
+        try:
+            for database in there:
+                _keep(database, kept)
+            for folder in (kept, aside, aside.parent):
+                _sync(folder)
+        except BaseException:
+            # Each is still where it was, so this holds nothing that isn't elsewhere. Left, it
+            # would fill the disk a bit more each time the restore was run again.
+            shutil.rmtree(kept, ignore_errors=True)
+            raise
+    try:
+        for new, database in pairs:
+            # SQLite would take what is beside the old one for part of the new one.
+            for suffix in ("-wal", "-shm", "-journal"):
+                Path(f"{database}{suffix}").unlink(missing_ok=True)
+            if new is None:
+                database.unlink(missing_ok=True)
+            else:
+                os.chmod(new, 0o600)
+                _sync(new)
+                os.replace(new, database)
+            _sync(database.parent)
+    except OSError as failed:
+        raise PartDone(str(failed)) from failed
+
+
+def _beside(database: Path) -> list[Path]:
+    """What is beside the database that holds changes not yet in the file itself."""
+    beside = [Path(f"{database}{suffix}") for suffix in ("-wal", "-journal")]
+    return [path for path in beside if path.exists()]
+
+
+def room_to_set_aside(databases) -> int:
+    """How much of the disk put_in_place will take to keep these. One with nothing beside it is
+    kept by a second name, which takes none.
+    """
+    return sum(
+        path.stat().st_size
+        for database in databases
+        if database.exists() and (beside := _beside(database))
+        for path in (database, *beside)
+    )
 
 
 def _keep(database: Path, kept: Path) -> None:
     """Put the database, and what is beside it, in the folder `kept` too."""
-    # These hold changes not yet in the file itself, and go with it.
-    beside = [Path(f"{database}{suffix}") for suffix in ("-wal", "-journal")]
-    if beside := [path for path in beside if path.exists()]:
+    if beside := _beside(database):  # they go with it
         # Copies, not second names: once these are gone from beside the old file, and until
         # the new one takes its place, whatever opens it must not touch what is kept.
         for path in (database, *beside):

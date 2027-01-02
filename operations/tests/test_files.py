@@ -368,6 +368,58 @@ class PutBothInPlaceTests(SimpleTestCase):
     def kept(self, name):
         return [path.read_bytes() for path in sorted(self.before.rglob(name))]
 
+    def failing(self, name, turn):
+        """`os.<name>` failing, as on a full disk, the `turn`th time."""
+        real, calls = getattr(os, name), []
+
+        def fail(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == turn:
+                raise OSError(28, "No space left on device")
+            return real(*args, **kwargs)
+
+        return mock.patch.object(os, name, fail)
+
+    def test_a_failure_while_replacing_is_said_to_be_part_way(self):
+        for turn in (1, 2):
+            with self.subTest(turn):
+                shutil.rmtree(self.before, ignore_errors=True)
+                self.old_ones()
+                with self.failing("replace", turn):
+                    with self.assertRaisesMessage(restore.PartDone, "No space left"):
+                        self.put()
+
+    def test_a_failure_while_keeping_replaces_nothing_and_leaves_no_half_folder(self):
+        # With a -wal beside each, they are copied: four files.
+        for turn in (1, 3):
+            with self.subTest(turn):
+                self.old_ones()
+                real, calls = shutil.copyfile, []
+
+                def fail(*args, turn=turn):
+                    calls.append(1)
+                    if len(calls) == turn:
+                        raise OSError(28, "No space left on device")
+                    return real(*args)
+
+                with mock.patch.object(shutil, "copyfile", fail):
+                    with self.assertRaises(OSError):
+                        self.put()
+                self.assertEqual(list(self.before.iterdir()), [])
+                for path in (self.main, self.files):
+                    self.assertEqual(path.read_bytes(), f"the old {path.name}".encode())
+
+    def test_the_room_to_set_them_aside_is_counted(self):
+        for path in (self.main, self.files):
+            path.write_bytes(b"x" * 1000)
+        databases = [self.main, self.files, self.folder / "not-there"]
+        # With nothing beside it, one is kept by a second name, which takes no room.
+        self.assertEqual(restore.room_to_set_aside(databases), 0)
+        Path(f"{self.files}-wal").write_bytes(b"y" * 10)
+        self.assertEqual(restore.room_to_set_aside(databases), 1010)
+        Path(f"{self.main}-journal").write_bytes(b"z" * 5)
+        self.assertEqual(restore.room_to_set_aside(databases), 2015)
+
     def test_both_old_ones_go_into_one_folder(self):
         self.old_ones()
         self.put()
@@ -460,6 +512,40 @@ class RestoreBothTests(test_restore.ASiteOfItsOwn):
     def aside(self):
         (folder,) = (self.data / "before-restore").iterdir()
         return folder
+
+    def restore_with(self, patch):
+        """restore_backup --replace, in a process with `patch` run first. It must fail."""
+        code = f"{patch}\nfrom django.core.management import call_command\n"
+        code += "call_command('restore_backup', replace=True)\n"
+        return self.manage("shell", "-v", "0", "-c", code, expect=1, typed="restore\n")
+
+    def test_an_error_between_the_two_is_not_said_to_have_replaced_nothing(self):
+        first = self.a_site_with_a_file_in_a_backup()
+        said = self.restore_with(
+            "import os\n"
+            "real = os.replace\n"
+            "def replace(new, path):\n"
+            f"    if str(path) == {str(self.files)!r}:\n"
+            "        raise OSError(5, 'made up')\n"
+            "    return real(new, path)\n"
+            "os.replace = replace\n"
+        )
+        self.assertNotIn("Nothing was replaced", said)
+        for part in ("stopped part way", "made up", "before-restore", "sudo bunny restore"):
+            self.assertIn(part, said)
+        self.assertTrue((self.data / "restore-unfinished").exists())
+        self.manage("restore_backup", typed="restore\n")
+        self.assertEqual(self.kept(first), "holds the first file")
+
+    def test_a_restore_wants_room_for_what_it_sets_aside(self):
+        self.a_site_with_a_file_in_a_backup()
+        said = self.restore_with(
+            "from operations import restore\n"
+            "restore.room_to_set_aside = lambda databases: 10**15\n"
+        )
+        self.assertIn("too little room", said)
+        self.assertIn("Nothing was replaced", said)
+        self.assertFalse((self.data / "before-restore").exists())
 
     def test_restoring_puts_both_back(self):
         first = self.a_site_with_a_file_in_a_backup()

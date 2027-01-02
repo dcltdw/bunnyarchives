@@ -73,6 +73,12 @@ class Command(BaseCommand):
             try:
                 with backup.reading_from(copy):
                     self._restore(database, there, work, data / restore.ASIDE, copy)
+            except restore.PartDone as failed:
+                raise CommandError(
+                    f"The restore stopped part way: {failed}. What was here, if anything, is "
+                    "kept in the folder before-restore. Put right what that says, then run sudo "
+                    "bunny restore again to finish it."
+                ) from None
             except restore.NeedsUpdate as newer:
                 raise CommandError(f"{newer} {_update_first()} {UNCHANGED}") from None
             except (
@@ -118,7 +124,10 @@ class Command(BaseCommand):
                 f"{of:%Y-%m-%d %H:%M} UTC."
             )
         self.stdout.write("Looking for the newest good backup. This can take a few minutes.")
-        found = restore.find_backup(work, self._go_older)
+        files = Path(connections[backup.ALIASES[backup.FILES]].settings_dict["NAME"])
+        # Asked with the connections closed, which is how put_in_place will find them.
+        aside_needs = restore.room_to_set_aside([database, files])
+        found = restore.find_backup(work, self._go_older, aside_needs)
         for why in found.skipped:
             self.stdout.write(f"Passed over: {why}")
         made = found.snapshot.made_at
@@ -130,7 +139,6 @@ class Command(BaseCommand):
             self.stdout.write(
                 f"The database here now holds {current.text}. It is moved aside, not deleted."
             )
-        files = Path(connections[backup.ALIASES[backup.FILES]].settings_dict["NAME"])
         # A backup from before there were files names none, so any here are only kept aside.
         restored = found.folder / backup.FILES if backup.FILES in found.names else None
         if files.exists():
