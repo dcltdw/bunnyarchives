@@ -80,6 +80,8 @@ class PdfTests(DocumentTestCase):
         )
         self.assertIn("default-src 'self'", response["Content-Security-Policy"])
         self.assertEqual(response["Content-Length"], str(BIG))
+        # Let go as it was sent, and not only once Python gets to collecting the answer.
+        self.assertEqual(held.held_bytes(), 0)
 
     def test_one_byte_more_is_refused_in_words(self):
         made = document()
