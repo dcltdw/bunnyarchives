@@ -145,9 +145,16 @@ class SettingsTests(SimpleTestCase):
         self.assertEqual(
             self.output(code, BUNNY_DATA_DIR="/somewhere"), "/somewhere/bunnyarchives.sqlite3"
         )
+        code = "print(settings.DATABASES['files']['NAME'])"
+        self.assertEqual(
+            self.output(code, BUNNY_DATA_DIR="/somewhere"),
+            "/somewhere/bunnyarchives-files.sqlite3",
+        )
 
     def test_a_new_database_is_made_unless_told_not_to(self):
-        code = "print(settings.DATABASES['default']['OPTIONS']['must_exist'])"
+        code = (
+            "print(*{each['OPTIONS']['must_exist'] for each in settings.DATABASES.values()})"
+        )
         self.assertEqual(self.output(code), "False")
         for value in ("0", "off", ""):
             self.assertEqual(self.output(code, BUNNY_DATABASE_MUST_EXIST=value), "False")
@@ -217,7 +224,8 @@ class SettingsTests(SimpleTestCase):
         self.assertFalse(apps.is_installed("django.contrib.admin"))
 
     def test_transactions_are_immediate(self):
-        self.assertEqual(settings.DATABASES["default"]["OPTIONS"]["transaction_mode"], "IMMEDIATE")
+        for database in settings.DATABASES.values():
+            self.assertEqual(database["OPTIONS"]["transaction_mode"], "IMMEDIATE")
 
     def test_content_security_policy(self):
         self.assertEqual(

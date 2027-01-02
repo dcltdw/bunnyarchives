@@ -13,6 +13,15 @@ starts a fresh one.
 
 ### Added
 
+- A second encrypted database, for uploaded files, so that the main one stays small:
+  `bunnyarchives-files.sqlite3`, beside it. Nothing on the site uploads a file yet. Backups hold
+  both and a restore puts both back; a backup from before still restores. A file that isn't as it
+  was uploaded, or that the site uses and hasn't got, keeps a backup from counting as good; once
+  nobody can get it back, `sudo bunny manage accept_lost_file <id>` gives it up. A file is deleted
+  once nothing has used it for a day. The one address that will take a file, 20 MB at most, is let
+  through; everything else is still 2 MB at most, and the server deals with no more than two large
+  uploads at once. Run `sudo bunny update` as usual, which makes the new database; on your own
+  computer, run `python manage.py migrate`.
 - Characters in play. A player makes an approved character **active**, one at a time, retires it
   and brings it back. A `CharacterApprover` can retire one too: the player is emailed, and then
   only an approver brings it back. Staff make **NPCs**, listed under **NPCs** in the **Campaign**

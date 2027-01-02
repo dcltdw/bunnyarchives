@@ -103,6 +103,8 @@ need_root() {
 # ------------------------------------------------------------------- where things are
 
 database() { echo "$DATA/bunnyarchives.sqlite3"; }
+# The uploaded files have one of their own (files), beside it.
+files_database() { echo "$DATA/bunnyarchives-files.sqlite3"; }
 # Written by the program (operations/closed.py) while a restore is done and checked.
 restore_note() { echo "$DATA/restore-unfinished"; }
 closed_note() { echo "$DATA/closed"; }
@@ -560,7 +562,8 @@ disk = os.statvfs(sys.argv[1])
 print(disk.f_bavail * disk.f_frsize)' "$1"
 }
 
-# A database change needs room to work in, and going back needs room for the copy.
+# A database change needs room to work in, and going back needs room for the copy. The files'
+# database isn't counted: a change to it only adds, and it is not copied before an update.
 check_room() {
     local file bytes=0 need free
     for file in "$(database)" "$(database)-wal"; do
@@ -745,6 +748,8 @@ recover_before_start() {
 }
 
 # Puts copy $1 where the database is, and version $2 back in use. Sets WHY if it can't.
+# The files' database is left as it is: its changes only add, so the old version can use it,
+# and a file the copy names is still there, as one is kept for a day after nothing uses it.
 restore() {
     local going
     going=$DATA/going-back.sqlite3
@@ -1279,6 +1284,10 @@ cmd_status() {
         fi
         settled "$commit" ||
             say "Some of what this version needs isn't installed. Run: sudo bunny update $commit"
+        if [[ -s $(database) && ! -s $(files_database) ]]; then
+            say "The database of uploaded files is missing, at $(files_database), so no backup can be made. Tell whoever writes the program before doing anything: a restore puts it back, and loses newer work. See \"The two databases\" in docs/running/server.md."
+            return 1
+        fi
         if [[ $site != active || $web != active ]]; then
             say "Something is stopped. Run: sudo bunny recover"
             return 1

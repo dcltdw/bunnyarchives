@@ -384,6 +384,45 @@ class BunnyTests(BunnyTestCase):
             calls.index("systemctl start bunnyarchives.service"),
         )
 
+    def keep_a_file(self) -> str:
+        code = "from files import store; print(store.keep(b'made up notes'))"
+        return manage(self.data, "shell", "-v", "0", "--no-imports", "-c", code).split()[-1]
+
+    def read_file(self, file_id) -> str:
+        code = f"from files import store; print(store.read('{file_id}').decode())"
+        return manage(self.data, "shell", "-v", "0", "--no-imports", "-c", code).strip()
+
+    def test_going_back_leaves_the_uploaded_files_as_they_are(self):
+        kept = self.keep_a_file()
+        done = self.bunny('main update "$NEW"', NEW_CHANGE=DIES)
+        self.assertNotEqual(done.returncode, 0)
+        self.assert_gone_back(done)
+        self.assertEqual(self.read_file(kept), "made up notes")
+
+    def test_an_update_of_a_server_from_before_files_makes_their_database(self):
+        manage(
+            self.data, "shell", "-v", "0", "--no-imports", "-c",
+            "from django.db import connection\n"
+            "connection.cursor().execute(\"DELETE FROM django_migrations WHERE app = 'files'\")",
+        )
+        for path in self.data.glob("bunnyarchives-files.sqlite3*"):
+            path.unlink()
+        done = self.bunny('main update "$NEW"')
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertEqual(self.read_file(self.keep_a_file()), "made up notes")
+
+    def test_status_says_so_when_the_uploaded_files_database_is_missing(self):
+        done = self.bunny("main status")
+        self.assertNotIn("uploaded files", done.output)
+        for path in self.data.glob("bunnyarchives-files.sqlite3*"):
+            path.unlink()
+        done = self.bunny("main status")
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn("The database of uploaded files is missing", done.output)
+        # A restore loses newer work, so it isn't for them to start by themselves.
+        self.assertIn("Tell whoever writes the program before doing anything", done.output)
+        self.assertNotIn("sudo bunny restore", done.output)
+
     def test_a_database_change_that_dies_is_undone_wal_and_all(self):
         done = self.bunny('main update "$NEW"', NEW_CHANGE=DIES)
         self.assertNotEqual(done.returncode, 0)
@@ -2265,6 +2304,11 @@ class InstallTests(BunnyTestCase):
     def not_installed(self):
         (self.opt / "current").unlink()
 
+    def no_databases(self):
+        """As on a server that is new."""
+        for path in self.data.glob("bunnyarchives*.sqlite3*"):
+            path.unlink()
+
     def test_an_address_other_than_the_settings_one_is_refused(self):
         self.not_installed()
         done = self.install(OLD, "other.example.test")
@@ -2378,6 +2422,22 @@ class InstallTests(BunnyTestCase):
         done = self.install(OLD)
         self.assertNotEqual(done.returncode, 0)
         self.assertFalse(self.database.exists())
+        self.assert_says_what_can_be_done(done)
+
+    def test_uploaded_files_without_a_main_database_are_not_a_new_server(self):
+        self.not_installed()
+        self.database.unlink()
+        done = self.install(OLD)
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn("database of uploaded files", done.output)
+        self.assertFalse(self.database.exists())
+        self.assert_says_what_can_be_done(done)
+
+    def assert_says_what_can_be_done(self, done):
+        """No version is installed here, so there is no "bunny restore" to run."""
+        self.assertNotIn("restore it first", done.output)
+        for part in ("Tell whoever writes the program", "build a new server"):
+            self.assertIn(part, done.output)
 
     def records_of_backups(self):
         folder = self.data / "backup"
@@ -2388,7 +2448,7 @@ class InstallTests(BunnyTestCase):
 
     def test_a_new_database_is_not_given_an_old_ones_leave_to_back_up(self):
         self.not_installed()
-        self.database.unlink()
+        self.no_databases()
         folder = self.records_of_backups()
         done = self.install(OLD)
         self.assertEqual(done.returncode, 0, done.output)
@@ -2396,7 +2456,7 @@ class InstallTests(BunnyTestCase):
 
     def test_no_link_is_followed_to_take_that_leave_away(self):
         self.not_installed()
-        self.database.unlink()
+        self.no_databases()
         folder = self.records_of_backups()
         elsewhere = self.folder / "elsewhere"
         folder.rename(elsewhere)
@@ -2415,11 +2475,12 @@ class InstallTests(BunnyTestCase):
 
     def test_a_first_install_makes_the_database(self):
         self.not_installed()
-        self.database.unlink()
+        self.no_databases()
         done = self.install(OLD)
         self.assertEqual(done.returncode, 0, done.output)
         self.assertEqual(self.current(), OLD)
         self.assertGreater(self.database.stat().st_size, 0)
+        self.assertGreater((self.data / "bunnyarchives-files.sqlite3").stat().st_size, 0)
 
     def test_a_first_install_fetches_the_keys_with_the_version_it_installs(self):
         # No version is in use yet, so there is none to take a Python from unless it is told.
@@ -2460,6 +2521,125 @@ class InstallTests(BunnyTestCase):
                 done = self.install(OLD)
                 self.assertNotEqual(done.returncode, 0, done.output)
                 self.assertIn("A new, empty one was not made", done.output)
+
+    def migrate_until_killed(self, app, alias):
+        """As a first install's "migrate" does, killed while `alias`'s database is being given
+        `app`'s first change.
+        """
+        code = (
+            "import os\n"
+            "from django.core.management import call_command\n"
+            "from django.db.migrations.migration import Migration\n"
+            "real = Migration.apply\n"
+            "def die(self, state, editor, collect_sql=False):\n"
+            "    done = real(self, state, editor, collect_sql)\n"
+            f"    if self.app_label == '{app}' and editor.connection.alias == '{alias}':\n"
+            "        os._exit(9)\n"
+            "    return done\n"
+            "Migration.apply = die\n"
+            "call_command('migrate', verbosity=0)\n"
+        )
+        done = subprocess.run(
+            [sys.executable, "manage.py", "shell", "-v", "0", "--no-imports", "-c", code],
+            cwd=settings.BASE_DIR,
+            env=environment(BUNNY_DATA_DIR=str(self.data)),
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        self.assertEqual(done.returncode, 9, done.stderr)
+
+    def test_a_first_install_that_was_cut_off_early_can_be_run_again(self):
+        # Where it was killed: in the file database, and in the main one before the table that
+        # says who changed what is made.
+        for app, alias in (
+            ("files", "files"), ("files", "default"), ("contenttypes", "default"),
+            ("people", "default"),
+        ):
+            with self.subTest(app, alias=alias):
+                (self.opt / "current").unlink(missing_ok=True)
+                shutil.rmtree(self.data / "before-update", ignore_errors=True)
+                self.no_databases()
+                self.migrate_until_killed(app, alias)
+                self.assertGreater(self.database.stat().st_size, 0)
+                done = self.install(OLD)
+                self.assertEqual(done.returncode, 0, done.output)
+                self.assertEqual(self.current(), OLD)
+                manage(self.data, "migrate", "--check")
+                manage(self.data, "migrate", "files", "--check", "--database", "files")
+
+    def without_tables(self):
+        """A main database as reading a lost one can leave it: there, and with nothing in it."""
+        self.no_databases()
+        code = "from django.db import connection; connection.ensure_connection()"
+        manage(self.data, "shell", "-v", "0", "--no-imports", "-c", code)
+        self.assertGreater(self.database.stat().st_size, 0)
+        return self.database.read_bytes()
+
+    def test_one_without_tables_beside_old_copies_is_not_new(self):
+        self.not_installed()
+        before = self.without_tables()
+        folder = self.records_of_backups()
+        (self.data / "before-update").mkdir()
+        (self.data / "before-update" / "x.sqlite3").touch()
+        done = self.install(OLD)
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertNotIn("Making a new database", done.output)
+        self.assertEqual(self.database.read_bytes(), before)
+        self.assertEqual(len(list(folder.iterdir())), 4)
+
+    def test_one_without_tables_beside_uploaded_files_is_not_new(self):
+        self.not_installed()
+        files = self.data / "bunnyarchives-files.sqlite3"
+        kept = self.folder / "kept"
+        kept.mkdir()
+        code = "from files import store; store.keep(b'made up notes')"
+        manage(self.data, "shell", "-v", "0", "--no-imports", "-c", code)
+        for path in self.data.glob("bunnyarchives-files.sqlite3*"):
+            shutil.copy2(path, kept / path.name)
+        before = self.without_tables()
+        for path in kept.iterdir():
+            shutil.copy2(path, self.data / path.name)
+        done = self.install(OLD)
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertNotIn("Making a new database", done.output)
+        self.assertEqual(self.database.read_bytes(), before)
+        self.assertTrue(files.exists())
+
+    def test_one_whose_tables_are_all_still_in_the_wal_is_not_new(self):
+        self.not_installed()
+        self.no_databases()
+        folder = self.records_of_backups()
+        code = (
+            "import os\n"
+            "from django.core.management import call_command\n"
+            "from django.db.backends.signals import connection_created\n"
+            "def keep_in_wal(sender, connection, **kwargs):\n"
+            "    connection.cursor().execute('PRAGMA wal_autocheckpoint=0')\n"
+            "connection_created.connect(keep_in_wal)\n"
+            "call_command('migrate', verbosity=0)\n"
+            "os._exit(0)\n"
+        )
+        manage(self.data, "shell", "-v", "0", "--no-imports", "-c", code)
+        # The file itself holds only its first page: all else is beside it.
+        self.assertEqual(self.database.stat().st_size, 4096)
+        self.assertGreater(Path(f"{self.database}-wal").stat().st_size, 100_000)
+        done = self.install(OLD)
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertNotIn("Making a new database", done.output)
+        self.assertIn("There is a database already", done.output)
+        self.assertEqual(len(list(folder.iterdir())), 4)
+
+    def test_one_that_cannot_be_read_is_not_new(self):
+        self.not_installed()
+        self.no_databases()
+        folder = self.records_of_backups()
+        self.database.write_bytes(b"made up" * 1000)
+        done = self.install(OLD)
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertNotIn("Making a new database", done.output)
+        self.assertEqual(self.database.read_bytes(), b"made up" * 1000)
+        self.assertEqual(len(list(folder.iterdir())), 4)
 
     def test_a_database_newer_than_the_version_is_left_alone(self):
         self.not_installed()

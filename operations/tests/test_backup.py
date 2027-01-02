@@ -188,7 +188,8 @@ class BackUpTests(BackupTestCase):
         (snapshot,) = newest_copies()
         into = self.fetched(snapshot)
         self.assertEqual(
-            sorted(path.name for path in into.iterdir()), ["Caddyfile", DATABASE, "site.env"]
+            sorted(path.name for path in into.iterdir()),
+            ["Caddyfile", backup.FILES, DATABASE, "site.env"],
         )
         self.assertEqual((into / "site.env").read_text(), self.settings_file.read_text())
         self.assertEqual(
@@ -286,9 +287,9 @@ class BackUpTests(BackupTestCase):
         checked = []
         real = backup.check_copy
 
-        def look(path):
-            checked.append(self.total(path))
-            real(path)
+        def look(path, database):
+            checked.append(self.total(path) if database == "default" else database)
+            real(path, database)
 
         with mock.patch.object(backup, "check_copy", look):
             back_up(at(1, 10))
@@ -298,9 +299,9 @@ class BackUpTests(BackupTestCase):
             self.add(4)
             back_up(at(2, 0))
             back_up(at(2, 1))
-            self.assertEqual(checked, [ROWS + 3])  # once, and the newest of the 1st
+            self.assertEqual(checked, [ROWS + 3, "files"])  # once, and the newest of the 1st
             back_up(at(4, 0))  # the 3rd had none
-            self.assertEqual(len(checked), 1)
+            self.assertEqual(len(checked), 2)
         self.assertFalse((self.data / "backup" / "checking").exists())
 
     def test_a_day_is_not_good_until_the_day_befores_newest_can_be_fetched(self):
@@ -391,9 +392,9 @@ class BackUpTests(BackupTestCase):
 
         real_copy, real_run = backup.copy_database, backup._restic
 
-        def copying(target):
+        def copying(target, database):
             seen.append(("copying", free()))
-            real_copy(target)
+            real_copy(target, database)
 
         def running(*args, **kwargs):
             seen.append(("restic", free()))
@@ -402,9 +403,9 @@ class BackUpTests(BackupTestCase):
         with mock.patch.object(backup, "copy_database", copying):
             with mock.patch.object(backup, "_restic", running):
                 call_command("backup", lock_fd=descriptor, stdout=StringIO())
-        self.assertEqual(seen[0], ("copying", False))
-        self.assertEqual({free for what, free in seen[1:]}, {True})
-        self.assertGreater(len(seen), 1)
+        self.assertEqual(seen[:2], [("copying", False)] * 2)  # held until both are copied
+        self.assertEqual({free for what, free in seen[2:]}, {True})
+        self.assertGreater(len(seen), 2)
 
     def test_a_day_with_no_backup_is_skipped_over(self):
         back_up(at(1, 10))

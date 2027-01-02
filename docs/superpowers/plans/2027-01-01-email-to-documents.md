@@ -450,13 +450,24 @@ who may give a custom skill and who may approve are checked as anything is saved
 ### Task 9: The second encrypted database
 
 **Interfaces:**
-- Produces, in `files/models.py`: `StoredFile` (not a record), in the database `files`: `id`, `size`, `sha256`,
-  `data`, `stored_at`. Its migrations may only ever add, as an update that goes back doesn't undo them.
-- Produces, in `files/store.py`: `keep(data: bytes) -> UUID`; `read(file_id) -> bytes`, raising `Missing`;
+- Produces, in `files/models.py`, two tables in the database `files`, neither a record: `StoredFile` (`id`,
+  `size`, `sha256`, `stored_at`, `unused_since`, `lost_at`) and `FileBytes` (`file`, `data`), one to a file,
+  saved and deleted together in one transaction. The bytes are apart so that the tidy never reads them. The
+  migrations may only ever add, as an update that goes back doesn't undo them.
+- Produces, in `files/store.py`: `keep(data: bytes) -> UUID`, refused inside a transaction on the main
+  database; `read(file_id) -> bytes`, raising `Missing` (`Damaged` if not as kept, `Lost` if given up);
+  `give_up(file_id)`;
   `add_user(find: Callable[[], Iterable[UUID]])`, to say which are in use; `forget_unused(now) -> int`, a tidy
-  job for those more than a day old that nothing uses.
+  job for those that it has seen unused for more than a day (and never one under a day old). Not merely a day
+  old: a file can stop being used just after the main database is copied, for a backup or for an update that
+  goes back, and that copy still names it. `unused_since` is set when the tidy first finds a file unused, and
+  cleared when it is in use again. With nothing registered, or if one that is fails, nothing is forgotten.
 - Produces, in `files/uploads.py`: `InMemory`, the only upload handler, with `LIMITS`: 2 MB, and 20 MB for the
-  address of Task 10's upload.
+  address of Task 10's upload. A request takes one of the two places for large ones only if it says it is over
+  2 MB, or, saying no size, once more than that has arrived: a `GET` says none.
+- Produces `manage.py accept_lost_file <id>`, for someone at the server: it gives up one damaged or missing
+  file, after a typed `yes`, and refuses a sound one. `StoredFile`'s row is left, or made, with `lost_at` set,
+  and neither a backup nor the guard below minds that file again.
 
 - [ ] **Step 1: Write the failing tests** in `files/tests/`.
 
@@ -465,8 +476,10 @@ who may give a custom skill and who may approve are checked as anything is saved
   def test_migrate_makes_it(self): ...
       # plain "manage.py migrate", as the bunny already on a server runs, makes and updates both
   def test_a_lost_file_database_is_not_quietly_replaced(self): ...
-      # files are in use and it is gone: migrate refuses, and says to restore
+      # files are in use, or nothing can say and the site is set up: migrate refuses. One without its
+      # tables counts as gone, and an install or update that was cut off can still finish
   def test_only_unused_files_are_forgotten(self): ...      # and never one under a day old
+  def test_a_file_that_stops_being_used_is_kept_for_a_day_so_a_backup_still_has_it(self): ...
   def test_a_file_over_the_limit_is_dropped_and_nothing_touches_the_disk(self): ...
   ```
 
@@ -478,12 +491,16 @@ who may give a custom skill and who may approve are checked as anything is saved
   def test_restoring_puts_both_back(self): ...             # and sets both of the old ones aside
   def test_a_backup_from_before_files_still_restores(self): ...
   def test_a_damaged_file_database_makes_the_backup_bad(self): ...
+  def test_a_file_in_use_that_the_copy_lacks_makes_the_backup_bad(self): ...
+      # which are in use is asked before the main database is copied
   def test_a_restore_cut_off_between_the_two_can_be_finished(self): ...
   ```
 
 - [ ] **Step 3:** Run them. Expected: FAIL. Then implement:
   - `DATABASES["files"]` is `DATA_DIR / "bunnyarchives-files.sqlite3"`, with the key `database`. A router sends
-    the `files` app there and nothing else. A `post_migrate` step on the main database migrates this one.
+    the `files` app there and nothing else. This one is migrated along with the main database: by a
+    `pre_migrate` step if the main one doesn't yet record it, and by a `post_migrate` step, which is where a
+    lost one is refused.
   - `BACKED_UP` names both. `copy_database` and the checks take which one. Go through every use of
     `BACKED_UP`, `connections["default"]` and the database's file name in `operations/` and `deploy/`.
   - The copy made before an update stays the main database only: an update that goes back leaves the files

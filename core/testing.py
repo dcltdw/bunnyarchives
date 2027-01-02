@@ -56,7 +56,7 @@ def unwatched():
 
 
 class Runner(DiscoverRunner):
-    """Each run has its own encrypted database file, named after its process ID.
+    """Each run has its own encrypted database files, named after its process ID.
 
     So several `manage.py test <app>` commands can run side by side. That is used instead
     of --parallel, whose worker processes open the database without a key.
@@ -104,10 +104,18 @@ class Runner(DiscoverRunner):
 
     def setup_databases(self, **kwargs):
         self.database_folder = tempfile.TemporaryDirectory(prefix="bunnyarchives-test-")
-        connections["default"].settings_dict["TEST"]["NAME"] = os.path.join(
-            self.database_folder.name, f"test-{os.getpid()}.sqlite3"
-        )
-        connections["default"].settings_dict["OPTIONS"]["must_exist"] = False
+        for alias, ending in (("default", ""), ("files", "-files")):
+            database = connections[alias].settings_dict
+            database["TEST"]["NAME"] = os.path.join(
+                self.database_folder.name, f"test-{os.getpid()}{ending}.sqlite3"
+            )
+            database["OPTIONS"]["must_exist"] = False
+        # The file database first: migrating the main one brings it up to date too
+        # (files.database), so it has to be a test one by then.
+        connections["files"].settings_dict["TEST"]["DEPENDENCIES"] = []
+        connections["default"].settings_dict["TEST"]["DEPENDENCIES"] = ["files"]
+        if "default" in (kwargs.get("aliases") or {}):
+            kwargs["aliases"] = {"files": False, **kwargs["aliases"]}
         old_config = super().setup_databases(**kwargs)
         # Only now: setting up the database runs migrations, which may move rows about.
         connection_created.connect(_start_watching)
@@ -132,6 +140,7 @@ class _Site:
     """
 
     set_up_site = True
+    databases = {"default", "files"}
 
     def _callSetUp(self):  # before setUp, whether or not that calls the one above it
         if self.set_up_site:

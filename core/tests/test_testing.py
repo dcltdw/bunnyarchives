@@ -4,7 +4,7 @@ from pathlib import Path
 
 from django.conf import settings
 from django.contrib.auth.hashers import get_hasher
-from django.db import connection
+from django.db import connection, connections
 
 from core.testing import BunnyTestCase, BunnyTransactionTestCase
 
@@ -19,6 +19,12 @@ class RunnerTests(BunnyTestCase):
         folder = Path(connection.settings_dict["NAME"]).parent
         self.assertTrue(folder.is_relative_to(tempfile.gettempdir()))
         self.assertFalse(folder.is_relative_to(settings.DATA_DIR))
+
+    def test_the_database_of_files_is_one_of_the_run_s_own_too(self):
+        name = Path(connections["files"].settings_dict["NAME"])
+        self.assertEqual(name.name, f"test-{os.getpid()}-files.sqlite3")
+        self.assertTrue(name.is_file())
+        self.assertEqual(name.parent, Path(connection.settings_dict["NAME"]).parent)
 
     def test_database_needs_the_key(self):
         name = Path(connection.settings_dict["NAME"])

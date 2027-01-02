@@ -1,4 +1,4 @@
-"""Hourly backups: the database, the settings file and the Caddyfile, sent with restic.
+"""Hourly backups: the databases, the settings file and the Caddyfile, sent with restic.
 
 Where they go is BUNNY_BACKUPS: a folder's full path, or an address that begins "s3:". Left out on
 a server, it is worked out from BUNNY_BACKUPS_BUCKET, which the server has had in its settings
@@ -48,15 +48,23 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from django.conf import settings
-from django.db import connection
+from django.db import connections
 
 from bunnyarchives import asof
 from bunnyarchives.keys import get_key
+from cipherdb.base import open_file
 from core import policies
+from files import store
 from operations import closed, storage
-from operations.copy import CopyFailed, check_copy, copy_database
+from operations.copy import BadCopy, CopyFailed, check_copy, copy_database
 
-BACKED_UP = ("bunnyarchives.sqlite3",)  # the database files, by the names a backup holds them by
+MAIN = "bunnyarchives.sqlite3"
+FILES = "bunnyarchives-files.sqlite3"  # the uploaded files (files)
+# The database files, by the names a backup holds them by, in the order they are copied. The
+# main one first: a file is kept before anything names it, so every file that one names is in
+# the other. (A file that stops being used is kept for a day more: files.store.forget_unused.)
+BACKED_UP = (MAIN, FILES)
+ALIASES = {MAIN: "default", FILES: "files"}  # what settings.DATABASES calls them
 SETTINGS_FILE = Path("/etc/bunnyarchives/site.env")  # it holds no secrets
 BUCKET_REGION = "us-west-2"  # where the storage stack puts the backups bucket
 
@@ -161,9 +169,9 @@ def destination(*, reading=False) -> str | None:
 def back_up(now: datetime, *, copied=None, within=TAKES_AT_MOST) -> None:
     """Make a backup, as of `now`, and keep the time if it is good.
 
-    `copied` is called once the database has been copied, after which it isn't touched. All of
-    restic's work is given up on after `within` seconds. Where there are no backups it does
-    nothing. Raises BackupFailed, CopyFailed, Refused, Closed, NotSetUp, NotOurs or
+    `copied` is called once the databases have been copied, after which they aren't touched.
+    All of restic's work is given up on after `within` seconds. Where there are no backups it
+    does nothing. Raises BackupFailed, CopyFailed, Refused, Closed, NotSetUp, NotOurs or
     AlreadyRunning.
     """
     if now.utcoffset() is None:
@@ -181,9 +189,11 @@ def back_up(now: datetime, *, copied=None, within=TAKES_AT_MOST) -> None:
         except BlockingIOError:
             raise AlreadyRunning("A backup is already running.") from None
         _clear_leftovers(folder)
+        # Asked before anything is copied: what is in use now is in a copy made after it.
+        used, not_asked = _files_in_use()
         files = _collect(folder / "files")
-        # So that nothing of ours has the database open while the files are sent.
-        connection.close()
+        # So that nothing of ours has a database open while the files are sent.
+        _close_databases()
         if copied:
             copied()
         # Before anything is written there.
@@ -200,6 +210,7 @@ def back_up(now: datetime, *, copied=None, within=TAKES_AT_MOST) -> None:
             _write(folder / _GOOD_AT, stored)  # backing up since before these notes were kept
         _send(repository, folder / "files", files, now, give_up)
         _check_the_day_before(stored, now.date(), folder, give_up)
+        _check_the_uploaded_files(folder / "files" / FILES, used, not_asked)
         # Before last-good, so that one without the other is from before these notes.
         _write(folder / _GOOD_AT, stored)
         _write(folder / "last-good", now.isoformat())
@@ -217,7 +228,7 @@ def others_backups(*, checked=None) -> datetime | None:
     stored = _where_to_write()
     if stored is None:
         return None
-    connection.close()
+    _close_databases()
     if checked:
         checked()
     return _newest_of_others(stored, time.monotonic() + TAKES_AT_MOST)
@@ -334,8 +345,7 @@ def _check_the_day_before(stored, day, folder, give_up):
         newest = _newest_of(stored, before, give_up)
         if newest:
             _restore(stored, newest[0], into, give_up)
-            for name in BACKED_UP:
-                check_copy(into / name)
+            check_fetched(into)
     except (BackupFailed, CopyFailed, OSError) as failed:
         raise BackupFailed(
             f"The newest backup of {before} couldn't be fetched and opened, so this one doesn't "
@@ -344,6 +354,67 @@ def _check_the_day_before(stored, day, folder, give_up):
     finally:
         shutil.rmtree(into, ignore_errors=True)
     _write(note, day.isoformat())
+
+
+def check_fetched(folder: Path) -> tuple[str, ...]:
+    """Check the databases of a backup fetched into `folder`, and return their names. Raises
+    BadCopy. One from before there were files holds the main one alone; one from since, as its
+    main database tells, is bad without both.
+    """
+    check_copy(folder / MAIN, ALIASES[MAIN])
+    if not (folder / FILES).exists():
+        if not _made_with_files(folder / MAIN):
+            return (MAIN,)
+        raise BadCopy(f"{folder} lacks the database of uploaded files.")
+    check_copy(folder / FILES, ALIASES[FILES])
+    return BACKED_UP
+
+
+def _made_with_files(main) -> bool:
+    opened = open_file(main, "database", read_only=True)
+    try:
+        return bool(
+            opened.execute("SELECT 1 FROM django_migrations WHERE app = 'files'").fetchone()
+        )
+    finally:
+        opened.close()
+
+
+def _files_in_use():
+    """The ids of the uploaded files in use, or None if nothing can say (files.store). And
+    what kind of error asking raised, or None.
+    """
+    try:
+        return store.in_use(), None
+    except Exception as failed:
+        return None, type(failed).__name__
+
+
+def _check_the_uploaded_files(path, used, not_asked):
+    """See that the copy just sent has every file in use, and that each it has is as it was
+    kept. SQLite's checks, which a copy has passed, tell neither. The backup is stored either
+    way: the main database in it, and every other file, can be had from it.
+    """
+    opened = open_file(path, "database", read_only=True)
+    try:
+        bad = store.damaged_in(opened)
+        if used is not None:
+            bad += store.missing_from(opened, used)
+    finally:
+        opened.close()
+    if not_asked:
+        raise BackupFailed(
+            f"Which uploaded files are in use couldn't be found out ({not_asked}), so this "
+            "backup doesn't count as good, though it was stored. Tell whoever writes the program."
+        )
+    if bad:
+        raise BackupFailed(
+            f"{len(bad)} uploaded file{' is' if len(bad) == 1 else 's are'} damaged or missing "
+            f"({', '.join(bad[:10])}), so this backup doesn't count as good, though it was "
+            "stored. Tell whoever writes the program. If a file matters, it may be had from an "
+            "older backup, restored somewhere else: try that first. Then give it up with "
+            '"sudo bunny manage accept_lost_file <id>" (docs/running/server.md).'
+        )
 
 
 # ------------------------------------------------------------------ this server's side
@@ -424,14 +495,13 @@ def _clear_leftovers(folder):
 
 
 def _collect(files: Path) -> list:
-    """Put what is backed up in one folder, and return the names. The database copy stays
-    there, still encrypted, and each run writes over it.
+    """Put what is backed up in one folder, and return the names. The database copies stay
+    there, still encrypted, and each run writes over them.
     """
     files.mkdir(mode=0o700, exist_ok=True)
-    # One, as copy_database copies only the one database. A second needs more here.
-    (database,) = BACKED_UP
-    copy_database(files / database)
-    names = [database]
+    for name in BACKED_UP:  # in this order
+        copy_database(files / name, ALIASES[name])
+    names = list(BACKED_UP)
     for name, source in (
         ("site.env", SETTINGS_FILE),  # a developer's computer has none
         ("Caddyfile", Path(settings.BASE_DIR) / "deploy" / "Caddyfile"),
@@ -444,6 +514,11 @@ def _collect(files: Path) -> list:
         _write(files / name, data)
         names.append(name)
     return names
+
+
+def _close_databases():
+    for alias in ALIASES.values():
+        connections[alias].close()
 
 
 def _write(path, content):

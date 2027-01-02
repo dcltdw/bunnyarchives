@@ -1,6 +1,9 @@
-"""A copy of the database, still encrypted, made while the site runs.
+"""A copy of a database, still encrypted, made while the site runs.
 
-It is for the copy taken before an update, for backups, and for whatever else wants the
+There are two, and they are named by their aliases in settings.DATABASES: "default", the main
+one, and "files", the uploaded files (files). Each is copied and checked by itself.
+
+It is for the copy taken before an update, for backups, and for whatever else wants a
 database as it is now. The bytes are copied as they are, so a database that hasn't changed
 copies to the same file, which lets a backup send very little. SQLite's own backup would
 encrypt every page afresh.
@@ -27,13 +30,23 @@ import sys
 import tempfile
 from pathlib import Path
 
-from django.db import connection, transaction
+from django.db import connections, transaction
 
 from cipherdb.base import Database, open_file
+from files import store
 
 # Saving waits while the bytes are copied, and gives up sooner than this (cipherdb). It is only
 # so that a copy that is stuck doesn't hold saving off for ever.
 COPY_SECONDS = 300
+
+# What a database must hold to be the one that was asked for. One that SQLite made new, say for
+# a wrong name, and the other database in this one's place, pass SQLite's own checks. No more
+# than this of the main one: an install that was cut off may have made no more, and running it
+# again copies what there is.
+_TABLES = {
+    "default": ("django_migrations",),
+    "files": ("django_migrations", "files_storedfile", "files_filebytes"),
+}
 
 # Run on its own, with nothing of this program's: pairs of names, each copied in turn.
 _COPY = """
@@ -68,18 +81,23 @@ class BadCopy(CopyFailed):
     """The file is not a whole database that this program can open."""
 
 
-def copy_database(target: Path) -> None:
-    """Write a copy of the database, checked and still encrypted, to `target`, mode 0600.
+def copy_database(target: Path, database: str = "default") -> None:
+    """Write a copy of a database, checked and still encrypted, to `target`, mode 0600.
 
     Nothing is put under that name until it has been checked. If this fails, whatever was
     there before stays as it was. Not to be called inside a transaction. Raises CopyFailed.
     """
     target = Path(target)
+    connection = connections[database]
+    source = Path(connection.settings_dict["NAME"])
+    if not connection.in_atomic_block:
+        # Looked at first: asking a connection anything opens it, which could make a new, empty
+        # database where one has been lost.
+        _refuse_a_missing_database(source)
     if connection.in_atomic_block or not connection.get_autocommit():
         raise CopyFailed("A copy can't be made inside another transaction.")
-    source = Path(connection.settings_dict["NAME"])
-    _refuse_a_missing_database(source)
-    _refuse_the_database_as_target(source, target)
+    for alias in _TABLES:
+        _refuse_the_database_as_target(Path(connections[alias].settings_dict["NAME"]), target)
     try:
         # Beside the target, so that the finished copy can be renamed into place. Only its
         # owner can look in it, and SQLite's other files for the copy are made there too.
@@ -89,16 +107,17 @@ def copy_database(target: Path) -> None:
     try:
         made = work / "copy.sqlite3"
         # Holds the write lock (the settings' transaction_mode).
-        with transaction.atomic():
+        with transaction.atomic(using=database):
             _copy_bytes([(source, made), (Path(f"{source}-wal"), Path(f"{made}-wal"))])
-        check_copy(made)
+        check_copy(made, database)
         _put_in_place(made, target)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 
-def check_copy(path: Path) -> None:
-    """Raise BadCopy unless `path` is a whole bunnyarchives database, encrypted with our key.
+def check_copy(path: Path, database: str = "default") -> None:
+    """Raise BadCopy unless `path` is a whole bunnyarchives database, encrypted with our key,
+    and the kind named by `database`.
 
     What is in a -wal file beside it is first moved into it, as whoever opened it next
     would do.
@@ -111,18 +130,18 @@ def check_copy(path: Path) -> None:
             busy, _, _ = opened.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
             if busy:
                 raise BadCopy(f"{path} is in use, so it couldn't be checked.")
-            _check_whole(opened, path, damaged)
+            _check_whole(opened, path, damaged, database)
         finally:
             opened.close()
     except (Database.Error, UnicodeDecodeError):
         raise BadCopy(damaged) from None
 
 
-def check_live(path: Path) -> None:
+def check_live(path: Path, database: str = "default") -> None:
     """Raise BadCopy unless the database in use, at `path`, is whole, by the same checks as a
-    copy. Anything that stops a check from running raises it too: what isn't known to be
-    whole isn't taken to be. That may be no more than another program holding it, so what is
-    said then doesn't call it damaged.
+    copy. Of the files, each must also be as it was kept. Anything that stops a check from
+    running raises it too: what isn't known to be whole isn't taken to be. That may be no more
+    than another program holding it, so what is said then doesn't call it damaged.
 
     It reads on a connection of its own that can't write, so saving goes on meanwhile. Not to
     be called while this process holds the write lock, which would hold saving off.
@@ -132,7 +151,9 @@ def check_live(path: Path) -> None:
         if not path.stat().st_size:
             raise BadCopy(f"There is no database at {path}: the file is empty.")
         with contextlib.closing(open_file(path, "database", read_only=True)) as opened:
-            _check_whole(opened, path, f"The database at {path} is damaged.")
+            _check_whole(opened, path, f"The database at {path} is damaged.", database)
+            if database == "files" and (damaged := store.damaged_in(opened)):
+                raise BadCopy(f"Damaged files in the database at {path}: {', '.join(damaged)}.")
     except BadCopy:
         raise
     except FileNotFoundError:
@@ -144,18 +165,20 @@ def check_live(path: Path) -> None:
         ) from None
 
 
-def _check_whole(opened, path, damaged):
+def _check_whole(opened, path, damaged, database):
     """SQLite's check, SQLCipher's, and that the tables are ours."""
     if opened.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
         raise BadCopy(damaged)
     # Every page's checksum, those that hold nothing just now too.
     if opened.execute("PRAGMA cipher_integrity_check").fetchall():
         raise BadCopy(damaged)
-    # A database that SQLite made new, say for a wrong name, passes the checks above.
-    if not opened.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'django_migrations'"
-    ).fetchone():
+    tables = {
+        name for (name,) in opened.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+    if not tables.issuperset(_TABLES[database]):
         raise BadCopy(f"{path} is not a bunnyarchives database: it lacks our tables.")
+    if database == "default" and "files_storedfile" in tables:
+        raise BadCopy(f"{path} is the database of uploaded files, not the main one.")
 
 
 def _refuse_a_missing_database(source):

@@ -50,6 +50,11 @@ LOGGED = "logged@example.org"
 # Only one byte over, so that nothing is left to send when it is refused.
 OVER_THE_LIMIT = [b"a" * 100_000] * 20 + [b"a"]
 TOO_BIG = b"That was too big to send. The most is 2 MB. Go back and choose a smaller file."
+# The one address that takes more (bunnyarchives/limits.py), and what it says over that.
+UPLOAD = "/documents/01234567-89ab-cdef-0123-456789abcdef/file/"
+TOO_BIG_TO_UPLOAD = (
+    b"That was too big to send. The most is 20 MB. Go back and choose a smaller file."
+)
 
 # Run on the servers' own database once it is migrated.
 PREPARE = """
@@ -401,6 +406,43 @@ class ProxyTests(SimpleTestCase):
         self.assertNotIn("size=too-big", added)
         self.assertNotIn("size=unannounced", added)
 
+    def test_where_a_file_is_uploaded_caddy_takes_21_mb_and_no_more(self):
+        before = self.site.uvicorn_log.read_text()
+        form = {"Content-Type": "application/x-www-form-urlencoded"}
+        connection = self.browser().connection()
+        self.addCleanup(connection.close)
+        connection.putrequest("POST", f"{UPLOAD}?size=too-big")
+        connection.putheader("Content-Type", "application/x-www-form-urlencoded")
+        connection.putheader("Content-Length", "21000001")
+        connection.endheaders()
+        answer = connection.getresponse()
+        self.assertEqual((answer.status, answer.read()), (413, TOO_BIG_TO_UPLOAD))
+        response = self.browser().request(
+            "POST",
+            f"{UPLOAD}?size=unannounced",
+            iter([b"a" * 1_000_000] * 21 + [b"a"]),
+            form,
+            encode_chunked=True,
+        )
+        self.assertEqual((response.status, response.body), (413, TOO_BIG_TO_UPLOAD))
+        # One well over 2 MB reaches the program, which has no such page yet, or wants a
+        # CSRF token: either way it was not refused for its size.
+        response = self.browser().request("POST", f"{UPLOAD}?size=big", b"a" * 20_000_000, form)
+        self.assertIn(response.status, (403, 404))
+        added = self.site.uvicorn_log.read_text().removeprefix(before)
+        self.assertIn("size=big", added)
+        self.assertNotIn("size=too-big", added)
+        self.assertNotIn("size=unannounced", added)
+        # An address that only looks like it takes no more than any other.
+        other = self.browser().connection()
+        self.addCleanup(other.close)
+        other.putrequest("POST", f"{UPLOAD}more/")
+        other.putheader("Content-Type", "application/x-www-form-urlencoded")
+        other.putheader("Content-Length", "2100000")
+        other.endheaders()
+        answer = other.getresponse()
+        self.assertEqual((answer.status, answer.read()), (413, TOO_BIG))
+
     def test_unfinished_forms_do_not_shut_others_out(self):
         # uvicorn takes 200 at once (serve.sh). A form still on its way must not be one of
         # them, or one computer sending forms slowly shuts everyone else out.
@@ -478,6 +520,10 @@ class CaddyfileTests(SimpleTestCase):
         self.assertIn('"max_size": 2000000', text)
         # A whole form is collected before uvicorn hears of it, and it has 2 minutes to come.
         self.assertIn('"request_buffers": 2000000', text)
+        # And the one address that takes a file, which is matched by its path.
+        self.assertIn('"max_size": 21000000', text)
+        self.assertIn('"request_buffers": 21000000', text)
+        self.assertIn('"path_regexp"', text)
         self.assertEqual(server["read_timeout"], 120 * 10**9)
         self.assertIn('"dial": "127.0.0.1:8000"', text)
         self.assertNotIn('"internal"', text)  # a certificate every browser accepts

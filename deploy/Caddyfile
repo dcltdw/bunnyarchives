@@ -21,29 +21,44 @@
 	}
 }
 
-# Left out, it is refused with a message that names the variable.
-{$BUNNY_SITE_ADDRESS:BUNNY_SITE_ADDRESS://is-not-set} {
-	# Only the tests have this file. The "?" lets it be missing.
-	import {$BUNNY_CADDY_TLS:/etc/caddy/bunny-tls.con?}
-
+# How one request goes on to the program. The size given is the most that may be sent.
+(program) {
 	request_body {
-		max_size 2MB
+		max_size {args[0]}
 	}
-	# A form over that, refused by the lines above or while being collected below, is told why:
-	# a photo straight from a phone is often over it.
-	handle_errors 413 {
-		respond "That was too big to send. The most is 2 MB. Go back and choose a smaller file." 413
-	}
-
 	reverse_proxy 127.0.0.1:{$BUNNY_PORT:8000} {
 		# Caddy collects a whole form before it tells uvicorn. uvicorn takes 200 requests
 		# at once (serve.sh), so forms still on their way must not count among them, or one
 		# computer sending slowly would shut everyone else out.
-		request_buffers 2MB
+		request_buffers {args[0]}
 		transport http {
 			# Less than the 5 seconds uvicorn keeps one, so that a form is never sent down
 			# a connection that uvicorn is just closing.
 			keepalive 4s
 		}
+	}
+}
+
+# Left out, it is refused with a message that names the variable.
+{$BUNNY_SITE_ADDRESS:BUNNY_SITE_ADDRESS://is-not-set} {
+	# Only the tests have this file. The "?" lets it be missing.
+	import {$BUNNY_CADDY_TLS:/etc/caddy/bunny-tls.con?}
+
+	# Where a document's file is sent: the one address that takes more than 2 MB. It is
+	# written as in bunnyarchives/limits.py, which the program goes by. One difference: Caddy
+	# tidies a path before it matches it, so /documents//<id>/file/ is let through here, and the
+	# program, which takes the path as it was sent, turns it down over 2 MB. Nothing is there.
+	@upload path_regexp ^/documents/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/file/$
+	handle @upload {
+		import program 21MB
+	}
+	handle {
+		import program 2MB
+	}
+	# A form over that, refused by the lines above or while being collected, is told why: a
+	# photo straight from a phone is often over it.
+	handle_errors 413 {
+		respond @upload "That was too big to send. The most is 20 MB. Go back and choose a smaller file." 413
+		respond "That was too big to send. The most is 2 MB. Go back and choose a smaller file." 413
 	}
 }
