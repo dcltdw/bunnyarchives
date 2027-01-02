@@ -1,6 +1,6 @@
 from django.urls import path
 
-from characters.views import (
+from characters.views.skills import (
     add_list,
     commit_skill,
     commit_skills,
