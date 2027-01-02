@@ -112,6 +112,9 @@ A registration is always in one of these states:
 - **One document may be issued to many characters**, simultaneously or at different times. Model this as **Document** (the artifact) and **Issuance** (character X received document Y, on date Z).
 - **Content is identical across all issuances.** No per-recipient variation; no templating.
 - **Issuance targets a Character, not a Person.** A player whose character retires no longer has access to that character's documents through a new character. Retrieval is character-scoped.
+- **A document is text, a PDF of at most 20 MB, or both.** bunnyarchives doesn't check a PDF for hidden details, as with published ones (R15).
+- **Any staff member can write and edit a document until it is committed.** Committing needs `Committer`, and issuing needs `DocumentIssuer`.
+- **Players aren't emailed when a document is issued.**
 - **Recipients are not visible to each other.** A player cannot learn who else received the same document.
 - Issued at check-in (letters, rumors, other materials) by staff with `DocumentIssuer`; retrievable by players at will after the fact.
 - **Staff can plan an issuance beforehand**: this document, for this character, at this event. **Check-in shows what is planned for each character, and turns each one into an Issuance when it is handed over.** A planned issuance is not visible to the player.
@@ -125,6 +128,7 @@ A registration is always in one of these states:
   - **Delete the Document** (`DocumentDeleter`) — removes it from every character who received it, in one action.
   - **Hiding it from the player is the intended effect.** This is deliberate and is the one sanctioned form of revocation.
 - However, a new document **may supersede** an old one; system must handle this gracefully (supersession, not deletion — see Terminology).
+  - **Everyone who had the old one gets the new one at once.** One person with `DocumentIssuer` does it, in one step. If the new one is deleted later, the old one counts again.
   - **Supersession obscures previous versions from players.** Staff can still reach them, but not casually — e.g., a confirmation dialog, a SUPERSEDED watermark, or other high-visibility markings.
 
 ## 5. Player Profiles
@@ -212,11 +216,21 @@ A registration is always in one of these states:
 - Players start with **zero characters** (base case) — zero Active is valid at any time.
 - **Maximum of 1 Active PC per player** (kind = PC only; NPCs exempt, see below).
 - **PCs require staff approval** (`CharacterApprover`) — a status axis parallel to Speculative/Active/Retired: **Not Submitted / Awaiting Approval / Changes Requested / Approved**. The player submits the character when it is ready, so unfinished ones don't fill the approver's queue. An approver who wants changes says what they are, and the player submits it again. The axis applies to PCs only; NPCs are staff-created and ungated.
+  - **A character is approved once, when it is first created**, whenever its player joins the campaign. After that, nothing goes back for approval: not new skills, and not changes to the sheet.
   - **Approval doesn't make a character Active; the player does that** (§13). When a PC is approved, the player is emailed and shown a "make active" button. **At check-in, staff with `CheckIn` can activate an approved character with the player present**, because players can't sign in to the main event laptop.
-- Skill cap: **starting value is configurable** (default 2, global), can be raised over time; individual characters can have a different cap than the global default.
+- **A character sheet holds**: the player's name, the character's name, the character's pronouns, skills, a background, long-term goals, short-term goals, open notes, and staff notes. The player's name comes from the account. The goals, the open notes and the staff notes may be left empty.
+  - **The player can change everything on their own sheet at any time, except locked skills (below) and the staff notes.** That includes the character's name after approval.
+  - **Players never see the staff notes**, or that there are any. They are in no player's page, print or export.
+- Skill cap: **one number for every PC** (P6, default 2), which a Director raises over time. **No character can have a different cap.**
+- **A policy says whether players can change skills once picked** (P33, default off). While it is off:
+  - **Until a character is approved, its player can change its skills freely**, also when staff have asked for changes.
+  - **Approval locks the skills it has.**
+  - **A skill added after approval locks when the next event starts.** If the cap goes up after event 1, the player can pick a skill and change their mind until event 2 starts.
+  - **Staff can still remove or change a locked skill.**
+- **Custom skills count toward the cap unless a policy says otherwise** (P34, default on). While they count, staff can't give one to a PC that is at the cap.
 - **Global skill cap increases apply retroactively** to existing characters.
 - **Adding skills is player self-service**; a system for **character advancement** exists.
-- **Character self-service includes a Print option**: outputs player name, character name, event date, and character skills; more fields may be added by configuration.
+- **Character self-service includes a Print option**: outputs player name, character name, event date, and character skills; more fields may be added by configuration (P7), but never the staff notes. The event date is the next event's unless another is chosen.
 - **Speculative PC cap is policy-driven**: default 3, applying to **kind = PC only** (P8). **NPCs are uncapped** — the former staff cap of 10 is removed.
 - **The rulebook is the authoritative source of the skill list; bunnyarchives holds a manually-maintained Skill Catalog mirroring it**. "Defined in the rulebook" means authority, not storage.
 - **Character sheets reference catalog entries by identity (picklist) — never free text.** This is what makes the §16 skill-count report, the §9 prep-flag report, self-service adding, and printing work without fragmentation.
@@ -225,7 +239,7 @@ A registration is always in one of these states:
 
 ### Advancement & Validation
 
-- **The shipped advancement system is the cap, full stop**: the number of skills a character may hold is **set universally by staff** (P6, with per-character override), and **staff will raise that number over time** (retroactive, per §6/§22). There is no currency, no XP, no spend.
+- **The shipped advancement system is the cap, full stop**: the number of skills a character may hold is **set universally by staff** (P6), and **staff will raise that number over time** (retroactive, per §6/§22). There is no currency, no XP, no spend.
 - **Priorities, verbatim intent:**
   - **Absolutely needed**: the cap system above.
   - **Nice to have**: seams such that a currency module (e.g. earn XP by attending events or making donations; XP converts to CP; CP is spent on advancement) and a cost module could be swapped in later.
@@ -239,6 +253,7 @@ A registration is always in one of these states:
 - **Creating a custom skill is gated by its own separate tag**, distinct from catalog editing (plot staff and the rules committee may be different people; one-tag-one-thing, §15). **Custom skills go through the §23 lifecycle like any entry** — a mid-event boon takes the quick Draft → Working → Commit hop before it's grantable.
 - **Skill removal from the game = soft-delete of the catalog entry (§5 model).** The delete bit acts as a filter on every character sheet that holds the skill; **undeleting the entry instantly restores it everywhere.** Deleted skills follow the §5 rules: excluded from reports and prints, revealable via `DeletedContentReader`.
 - **Catalog entries follow the §23 lifecycle** (Draft → Working → Committed; entries never reach Issued). **The player-facing picklist shows Committed entries only** — staff stage a new edition's skill changes in Working and commit them when the edition publishes. **Revising a committed skill makes a working copy**; players and sheets keep using the committed version until the copy replaces it (§23).
+- **Players can't pick a custom skill.** Staff with `CustomSkillCreator` give it to a character, and only staff can take it away.
 - **Custom skills are catalog entries too**, marked custom, each with its own UUID: granting one means **"create a brand-new custom skill, or choose from the picklist of existing custom skills."** Amy's *firewalking* and Bob's *waterwalking* are fundamentally different entries; a later grant of *firewalking* to Carol reuses Amy's entry.
 - **Catalog editing is gated by its own dedicated tag** (one-tag-one-thing, §15).
 - **PC and NPC are one Character entity, distinguished by an immutable `kind` discriminator.** NPCs share the Active/Retired/Speculative status model; all other rules key off kind:
@@ -264,6 +279,10 @@ A registration is always in one of these states:
 - **A separate setting, "let people find me when inviting to a group"**, controls the wiki group search (§25). It is on by default. For a minor it is off until a guardian consents (§5).
 
 ### 7a. Related Staff Controls (surfaced by the above)
+- **Every account's email address is confirmed before its first sign-in**, by opening a link sent to it. That goes for accounts set up by staff too. **Accounts made before the site could send email count as confirmed.**
+  - **Someone signing up has no account until they open the link**, so a mistyped address leaves nothing behind, and they sign up again.
+  - **If staff mistyped an address, someone with `AccountManager` can correct it** until it has been confirmed.
+- **Sign-ups and password-reset emails are limited** for each internet address and each email address.
 - Ban a player — **blocks both login and registration** (`BanManager`, §5).
 - Disallow registration from a specified IP list.
 - Global on/off switch for New Player Registration (P30, default **Off** until the site is ready).
@@ -332,6 +351,7 @@ A registration is always in one of these states:
 
 ## 12. Staff-Only Character Notes
 
+- **The first version is one box of staff notes on each character.** The headings below come with the working notes (§14).
 - Section headings (e.g., "for next event," "archive," "to do," "potential ideas," "lines & veils," "plots") are **configurable via global policy**, not by individual staff members.
 - **Edit conflict handling**: **first-one-in wins**, where **"first in" means first to reach the server** — not first by wall-clock. An offline edit made earlier but synced later loses. Deliberate; write it down because someone at an event will feel wronged by it. While an event is run from the main laptop, its records can be edited only there (§18), so nobody online can get in first. Anything else edited on the laptop is settled when it syncs.
 - **The versioned unit is declared per object type**, fine-grained by default: the **section** for sectioned objects (working-knowledge notes), the **field** for form-like objects (character sheets). Edits to *different* units of the same object never conflict.
@@ -437,7 +457,7 @@ One row per tag. Every future "gated by its own tag" statement in this document 
 | `LetterReader` | Reading post-event letters | §10 |
 | `ItemCatalogEditor` | Items catalog editing | §19 |
 | `InventoryEditor` | Inventory entries, owners, storage designations | §19 |
-| `EventCreator` | Creating Event objects | §24 |
+| `EventCreator` | Creating, editing and publishing Events; deleting one that is still a Draft | §24 |
 | `EventCloser` | Closing and reopening an Event | §24 |
 | `MedicalReader` | Called *the medical tag* elsewhere in this document. Seeing medical data and emergency contacts (except the severe-allergy flag); taking them offline (with `OfflineCopy`); printing the medical sheet | §5, §18 |
 | `KitchenReader` | Seeing dietary needs only, for people at the event. Exists only while meals are turned on (P17) | §21 |
@@ -481,6 +501,9 @@ Who can do what as shipped. "Staff" means any holder of `Staff`. A Draft can be 
 | Activity | Staff | Staff | Staff |
 | Character sheet | Its player; Staff | The player (PC); Staff (NPC) | The player (own PC, within the rules of §6); Staff. Retiring a player's character needs `CharacterApprover` |
 | Staff notes on a character (§12) | Staff | Staff | Staff |
+| Event | Anyone signed in, once published. Staff see Drafts and the capacity | `EventCreator` | `EventCreator` |
+| Document | Staff (a Draft: its owner). Players, when it is issued to their character | Staff | Staff, until it is committed |
+| Skill | Staff (a Draft: its owner). Players see committed ones, and custom ones only on their own sheet | `CatalogEditor`; `CustomSkillCreator` for custom ones | The same |
 | Post-event letter | Its author; `LetterReader` | Someone who attended (§10) | Nobody, once submitted. The author can replace it (§10) |
 | Profile | The person. Staff see name, email, phone, the minor mark and whether a valid waiver is on file. Medical data follows §5 | The person; `AccountManager`; `PaperFormEntry` | The person |
 | Registration | The player; Staff | The player; `PaperFormEntry` | The player can cancel (§3); `RegistrationManager` |
@@ -491,6 +514,17 @@ Who can do what as shipped. "Staff" means any holder of `Staff`. A Draft can be 
 - **Holders of root, `TagAdmin` or the medical tag need a second step: a code from an authenticator app.** It needs no internet, so it works on the main event laptop too (§18). Directors hold two of these by default, so every Director uses it.
 - **Someone who loses their authenticator app** asks a root holder to reset it, after confirming who they are.
 - **Sign-in locks for a while after repeated failures.**
+
+### Passwords
+
+- **A password has at least 12 characters and at most 72.** Weak ones, and ones built from the person's own name or email address, are refused. Existing passwords keep working, longer ones included.
+- **A forgotten password is replaced through an emailed link** that works once, for an hour. The code from the authenticator app is still asked for.
+
+### The Email Queue
+
+- **Every email waits in a queue until it is sent**, and staff can see what is waiting: who it is to, what kind it is, and for how long. **Nothing is sent until the sender's address is set** in the server settings.
+- **Reading a whole email needs `EmailReader`.** Links for signing in, confirming an address and choosing a password are never shown to anyone.
+- **Emails are deleted 30 days after they were sent.** Ones that could not be sent are deleted 30 days after the last try.
 
 ### Accounts Set Up by Staff
 
@@ -810,8 +844,8 @@ Bunnyarchives must run on what a small volunteer team can afford and look after.
 
 ### Policy vs. Ops vs. Secrets
 
-- **`OpsParameters` (DB table)**: non-secret infrastructure settings — SMTP host/port/from-address, payment-processor webhook URLs, merchant IDs, and the like. **Edited via a separate ops tag, not `PolicyAdmin`** (one-tag-one-thing, §15).
-- **Secret layer** (AWS Secrets Manager or equivalent — security-first posture for all credential info): SMTP password, payment API keys, every credential. Never in the DB, never in policy.
+- **`OpsParameters` (DB table)**: non-secret infrastructure settings — the name and address emails come from, payment-processor webhook URLs, merchant IDs, and the like. **Edited via a separate ops tag, not `PolicyAdmin`** (one-tag-one-thing, §15).
+- **Secret layer** (AWS Secrets Manager or equivalent — security-first posture for all credential info): payment API keys, every credential. (Email needs none: the server sends it as itself.) Never in the DB, never in policy.
 - **Must live in file/env forever** — permanent, enumerated exceptions to "the bootstrap file is ignored once Bootstrap Lock lifts" (§15):
   1. The **DB connection string** (cannot live in the DB it points to).
   2. **Bootstrap credentials for the secret layer itself.**
@@ -833,7 +867,7 @@ One row per policy. Every future "configurable" or "policy-driven" statement in 
 | P3 | Community Fund approval mode | enum: managers-approve / self-select | managers-approve | Global | §3 |
 | P4 | Fund balance visibility | enum: everyone / staff only / managers only | managers only | Global | §3 |
 | P5 | Required waivers | list | empty; **bootstrap wizard requires ≥1 waiver before Bootstrap Lock lifts** | Global | Checked at each registration (current-state rule). §5, §15 |
-| P6 | Skill cap | number | 2 | Global + per-character override | Current-state evaluation (§6) |
+| P6 | Skill cap | number | 2 | Global | Current-state evaluation (§6) |
 | P7 | Character-print extra fields | list | name, character, event date, skills | Global | §6 |
 | P8 | Speculative PC cap | number | 3 | Global (kind = PC only) | NPCs uncapped. Declared exception: creation-gating only. §6 |
 | P9 | Registration approval required | boolean | off | Global | §7a |
@@ -860,6 +894,8 @@ One row per policy. Every future "configurable" or "policy-driven" statement in 
 | P30 | New player registration enabled | boolean | off | Global | §7a |
 | P31 | Charge for transferring a registration | amount | none | Global + per-event override | §3 |
 | P32 | How often the wikis re-check access | duration | 15 minutes | Global | §25 |
+| P33 | Players can change skills once picked | boolean | off | Global | §6 |
+| P34 | Custom skills count toward the skill cap | boolean | on | Global | §6 |
 
 ## 23. Content Lifecycle & Labels
 
@@ -904,7 +940,7 @@ One row per policy. Every future "configurable" or "policy-driven" statement in 
 ### Event Closeout
 
 - **A close-the-event form that multiple staff members contribute to**, with **required notes**. It accepts direct inventory entries not tied to any activity (*"1 small red lantern, broken when stepped on"*) and **aggregates every Activity Closeout's proposed inventory changes** for the event.
-- **The Event itself is a §23 lifecycle object** — Draft (planning) → Working (published/live) → **Committed (closed out)**; **no Issued state for events.** **All staff can see a Draft event**, not only its owner; players see it once it is Working. Creating an Event is gated by **`EventCreator`**. The Event Closeout is the Event's Working → Committed transition: contributions accumulate in Working; an **auditor commits**, which needs **`EventCloser`**. Reopening a closed Event needs it too, and `Committer` covers neither.
+- **The Event itself is a §23 lifecycle object** — Draft (planning) → Working (published/live) → **Committed (closed out)**; **no Issued state for events.** **All staff can see a Draft event**, not only its owner; players see it once it is Working. **An Event has** a name, start and end times, a place, a short description for players, and a capacity, which only staff see. Creating, editing and publishing an Event, and deleting one that is still a Draft, are gated by **`EventCreator`**. The Event Closeout is the Event's Working → Committed transition: contributions accumulate in Working; an **auditor commits**, which needs **`EventCloser`**. Reopening a closed Event needs it too, and `Committer` covers neither.
 - **The commit audit walks Inventory entry by entry** — *white 6" candles*: here is every proposed change and who proposed it. The auditor **soft-deletes duplicates** (*"6 candles, broken when stepped on"* and *"6 candles, stepped on"* are one event, not two), **resolves flagged disagreements**, and commits. **Commit applies the adjustments** (§19) and produces the post-event broken/consumed report.
 - **Until commit, quantities do not change.** Last-seen locations (§19) update on run regardless — that is a fact about where things went, not a count.
 - **Each adjustment is applied only once.** If a closeout is reopened and committed again, only the difference is applied. Reopening a closeout doesn't make the event live again.
