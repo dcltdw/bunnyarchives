@@ -36,7 +36,7 @@ from core.views.warning import note_saved, nothing_changed, saved_just_now
 from files import held, store, uploads
 from writing import documents
 from writing.models import LONGEST_TEXT, LONGEST_TITLE, Document, Issuance
-from writing.rules import NEEDS_TITLE
+from writing.rules import NEEDS_TITLE, NEVER_CHANGED
 from writing.uploading import file_name
 from writing.versions import Versions
 
@@ -210,7 +210,7 @@ def _show_to_staff(request, document):
         and status in (COMMITTED, ISSUED)
         and may_now("document.issue"),
         "may_replace": not current and status == ISSUED and may_now("document.replace"),
-        "may_delete": not current and may_now("document.delete"),
+        "may_delete": may_now("document.delete"),
         "saved": saved_just_now(request),
     }
     return render(request, "document.html", context)
@@ -542,6 +542,8 @@ def commit_document(request, document_id):
         return answer
     if document.status == COMMITTED:
         return nothing_changed(request, documents.COMMITTED_ALREADY, _back(document))
+    if document.status == ISSUED:
+        return nothing_changed(request, NEVER_CHANGED, _back(document))
     errors = []
     if "confirm" in request.POST:
         try:
@@ -605,6 +607,8 @@ def delete_document(request, document_id):
     count = len(documents.holders(document))
     have = "1 character has it and loses" if count == 1 else f"{count} characters have it and lose"
     says = [f"{have} it." if count else "No character has it."]
+    if versions.current(document.pk):
+        says = ["It has been replaced, so no player sees it now."]
     if old:
         says.append(f"“{old.title}” counts again, for everyone who holds it.")
     says.append("There is no button to bring it back.")

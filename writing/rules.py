@@ -11,7 +11,7 @@ from characters.models import Character
 from core.access import Viewer, may
 from core.grants import tags_of
 from core.names import check_name
-from core.save import SYSTEM, Create, Delete, Refusal, Restore, Update, after_save, save
+from core.save import SYSTEM, Create, Delete, Purge, Refusal, Restore, Update, after_save, save
 from core.status import COMMITTED, DRAFT, ISSUED, WORKING
 from core.tags import NEEDS_SECOND_STEP
 from writing.documents import CONTENT, NOT_COMMITTED, REPLACED
@@ -26,6 +26,7 @@ NEEDS_BODY = "A document with neither text nor a PDF can't be committed."
 NEVER_CHANGED = "An issued document is never changed."
 COMMITTED_KEPT = "A committed document isn't changed. Move it back to Working first."
 NEEDS_HOLDER = "A document becomes Issued only as it is issued to a character."
+NOT_EMPTIED = "What a document says, and who it went to, is not emptied."
 FORKED = (
     "This can't be restored: another document has taken the place of the one this replaced."
 )
@@ -165,6 +166,9 @@ def _check_documents(ops, by, stood):
         if isinstance(op, Delete):
             _require(by, "document.delete", "delete a document")
             continue
+        # Which would change one that is never changed. Only the program may, to erase (§16).
+        if isinstance(op, Purge) and by.person_id is not None:
+            raise Refusal(NOT_EMPTIED)
         if isinstance(op, Restore):
             _require(by, "document.delete", "restore a document")
             if was is not None and was.deleted and not document.deleted:
@@ -226,6 +230,8 @@ def _check_issuances(ops, by, stood):
         if isinstance(op, Delete):
             _require(by, "document.take_back", "take a document back")
             continue
+        if isinstance(op, Purge) and by.person_id is not None:
+            raise Refusal(NOT_EMPTIED)
         if isinstance(op, Update):
             if any(
                 getattr(issuance, f"{name}_id") != getattr(was, f"{name}_id")

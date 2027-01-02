@@ -508,6 +508,26 @@ class StepTests(DocumentTestCase):
         # The new one says what it took the place of.
         self.assertContains(self.ada.get(address(new)), address(old))
 
+    def test_a_superseded_one_can_still_be_deleted(self):
+        old = issued("Old", to=[self.robin])
+        new = replaced(old, "New")
+        self.assertContains(self.ada.get(address(old) + "?old=1"), address(old, "delete/"))
+        asked = self.ada.post(address(old, "delete/"))
+        self.assertIn("It has been replaced, so no player sees it now.", words(asked))
+        response = self.ada.post(address(old, "delete/"), sent_by(asked))
+        self.assertRedirects(response, "/documents/", fetch_redirect_response=False)
+        self.assertTrue(stored(old).deleted)
+        self.assertEqual(holds(self.robin), ["New"])
+        # And stays deleted, whatever happens to the one that replaced it.
+        save(Delete(stored(new)), by=SYSTEM)
+        self.assertEqual(holds(self.robin), [])
+
+    def test_the_commit_button_is_for_a_working_one(self):
+        made = issued(to=[self.robin])
+        response = self.ada.post(address(made, "commit/"))
+        self.assertContains(response, "An issued document is never changed")
+        self.assertNotContains(response, "Commit it")
+
     def test_the_list_and_the_pickers_ask_no_more_of_the_database_as_they_grow(self):
         def asked(url):
             with CaptureQueriesContext(connection) as found:

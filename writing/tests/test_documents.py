@@ -6,15 +6,28 @@ from characters import standing
 from characters.models import Character
 from characters.tests.helpers import AtOnce, acting, character, person
 from core.models import AwaitingMerge, Change, RootLogEntry
-from core.save import SYSTEM, Actor, Create, Delete, Refusal, Restore, Update, save, versions
+from core.save import (
+    SYSTEM,
+    Actor,
+    Create,
+    Delete,
+    Purge,
+    Refusal,
+    Restore,
+    Update,
+    save,
+    versions,
+)
 from core.status import COMMITTED, DRAFT, ISSUED, WORKING
 from core.testing import BunnyTransactionTestCase
+from events.tests.helpers import event
 from files import store
 from mail.models import Email
 from writing import documents
 from writing.models import Document, Issuance
 from writing.tests.helpers import (
     DELETER,
+    EVERYTHING,
     ISSUER,
     DocumentTestCase,
     committed,
@@ -131,6 +144,22 @@ class IssuingTests(DocumentTestCase):
         # Nor does a save that leaves out the step to Issued.
         with self.assertRaisesMessage(Refusal, "committed"):
             save(Create(Issuance(document=committed(), character=robin)), by=SYSTEM)
+
+    def test_the_event_it_was_issued_at_can_be_noted(self):
+        robin, = self.players("Robin")
+        night = event("Made Up Night")
+        made = committed()
+        documents.issue(made, [robin], by=SYSTEM, event=night)
+        given = issuance(made, robin)
+        self.assertEqual((given.event_id, given.event_id_for_log()), (night.pk, night.pk))
+
+    def test_its_words_are_not_emptied_by_a_person(self):
+        robin, = self.players("Robin")
+        made = issued(to=[robin])
+        staff = person("zed@example.org", *EVERYTHING)
+        for record, part in ((stored(made), "text"), (issuance(made, robin), "event")):
+            with self.subTest(part), self.assertRaisesMessage(Refusal, "not emptied"):
+                save(Purge(record, (part,)), by=acting(staff))
 
     def test_not_twice_to_one_character_however_it_is_saved(self):
         robin, = self.players("Robin")
