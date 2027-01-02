@@ -91,8 +91,8 @@ class Sheet:
         for each in skills:
             sheets.pick(on, each, by=acting(by or self.player))
 
-    def locked(self, skill, on=None, **asking):
-        return sheets.is_locked(holding(on or self.mine, skill), **asking)
+    def locked(self, skill, on=None):
+        return sheets.is_locked(holding(on or self.mine, skill))
 
     def assert_refused(self, message, step, *args, **kwargs):
         before = self.everything()
@@ -139,7 +139,6 @@ class LockTests(Sheet, BunnyTestCase):
         published_event(starts=starts)
         with mock.patch("django.utils.timezone.now", return_value=starts + DAY):
             self.assertIs(self.locked(self.climbing), False)
-            self.assertIs(self.locked(self.climbing, now=starts + DAY), False)
         # Someone else's check-in is nothing to do with it.
         self.check_ins.check_in(self.staff)
         self.assertIs(self.locked(self.climbing), False)

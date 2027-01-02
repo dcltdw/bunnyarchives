@@ -64,7 +64,7 @@ def delete(character: Character, by) -> Saved:
         return save(Delete(_stored(character)), by=by)
 
 
-def is_locked(held_skill: HeldSkill, now=None) -> bool:
+def is_locked(held_skill: HeldSkill) -> bool:
     """Whether this skill is locked for its character's player. Staff can change it anyway.
 
     A custom one always is. Otherwise, with P33 off, approval locks the skills a character
