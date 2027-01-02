@@ -14,10 +14,11 @@ from django.db import transaction
 from django.urls import reverse
 
 from characters.models import Character, HeldSkill, StaffNotes
-from characters.sheet_rules import (  # noqa: F401  (counted and is_locked are offered here too)
+from characters.sheet_rules import (  # noqa: F401  (what only reads is offered here too)
     HELD_ALREADY,
     approval_locks,
     counted,
+    counted_each,
     held,
     is_locked,
 )

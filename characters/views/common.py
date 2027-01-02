@@ -42,13 +42,23 @@ def as_id(text) -> uuid.UUID | None:
 
 def over_cap(request, character) -> str:
     """The flag, in words, on a PC with more skills than the cap. Only staff are shown it."""
-    if character.npc or not may(request.viewer, "character.list_all").allowed:
-        return ""
-    cap, counted = policies.get("skill-cap"), sheets.counted(character)
-    if counted <= cap:
-        return ""
-    have = "skill counts" if counted == 1 else "skills count"
-    return f"Over the skill cap: {counted} {have}, and the cap is {cap}."
+    return over_caps(request, [character]).get(character.pk, "")
+
+
+def over_caps(request, characters) -> dict:
+    """{character's ID: its flag}, of those among `characters` that have one. Asked of the
+    database once, however many there are.
+    """
+    if not may(request.viewer, "character.list_all").allowed:
+        return {}
+    pcs = [each for each in characters if not each.npc]
+    cap = policies.get("skill-cap")
+    flags = {}
+    for character_id, counted in sheets.counted_each(pcs).items():
+        if counted > cap:
+            have = "skill counts" if counted == 1 else "skills count"
+            flags[character_id] = f"Over the skill cap: {counted} {have}, and the cap is {cap}."
+    return flags
 
 
 def skill_rows(request, character) -> list[dict]:
@@ -56,29 +66,33 @@ def skill_rows(request, character) -> list[dict]:
     viewer = request.viewer
     staff = may(viewer, "character.change_locked").allowed
     mine = character.owner_id == viewer.person_id
+    players_change = policies.get("players-change-skills")
     rows = []
     for held in sheets.held(character):
-        locked = sheets.is_locked(held)
+        locked = sheets.is_locked(held, players_change)
+        words = ""
+        if not character.npc:
+            words = _lock(character, locked, mine=mine, staff=staff, free=players_change)
         rows.append(
             {
                 "held": held,
                 "skill": held.skill,
                 "link": may(viewer, "skill.read", held.skill).allowed,
                 "may_change": staff or not locked,
-                "lock": "" if character.npc else _lock(character, locked, mine=mine, staff=staff),
+                "lock": words,
             }
         )
     return rows
 
 
-def _lock(character, locked, *, mine, staff) -> str:
+def _lock(character, locked, *, mine, staff, free) -> str:
     """Whether a skill is locked, in words."""
     if locked and staff:
         return "Locked for the player. As staff, you can still change it."
     if locked:
         return "Locked: only staff can change it."
     can = "You can change this" if mine else "The player can change this"
-    if policies.get("players-change-skills"):
+    if free:  # P33
         return f"{can}."
     if character.approval != Character.APPROVED:
         return f"{can} until this character is approved."

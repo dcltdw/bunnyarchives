@@ -21,6 +21,7 @@ from characters.views.common import (
     UNCHANGED,
     UNREADABLE,
     over_cap,
+    over_caps,
     seen,
     skill_rows,
 )
@@ -77,18 +78,18 @@ def character_list(request):
             pcs.order_by(Lower("name"), "pk"),
             key=lambda each: each.approval != Character.AWAITING,  # which keeps the order
         )
-        everyones = [_item(request, each) for each in everyones]
-    mine = pcs.filter(owner=viewer.person_id).order_by(Lower("name"), "pk")
+    mine = list(pcs.filter(owner=viewer.person_id).order_by(Lower("name"), "pk"))
+    over = over_caps(request, [*mine, *(everyones or [])])
     context = {
-        "mine": [_item(request, each) for each in mine],
-        "everyones": everyones,
+        "mine": [_item(each, over) for each in mine],
+        "everyones": None if everyones is None else [_item(each, over) for each in everyones],
         "saved": saved_just_now(request),
     }
     return render(request, "character_list.html", context)
 
 
-def _item(request, character) -> dict:
-    return {"character": character, "over": over_cap(request, character), **_words(character)}
+def _item(character, over) -> dict:
+    return {"character": character, "over": over.get(character.pk, ""), **_words(character)}
 
 
 def _words(character) -> dict:

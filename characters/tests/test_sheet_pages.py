@@ -8,7 +8,9 @@ from unittest import mock
 from urllib.parse import urlencode
 
 from django.core import signing
+from django.db import connection
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 
 from characters import sheets
 from characters.models import Character, HeldSkill, StaffNotes
@@ -883,6 +885,67 @@ class SkillPageTests(SheetPageTestCase):
             "Over the skill cap: 1 skill counts, and the cap is 0.",
             words(self.staff.get(address(self.mine))),
         )
+
+
+class QueryTests(SheetPageTestCase):
+    """What a page costs mustn't grow with what it lists."""
+
+    def queries(self, client, url):
+        client.get(url)  # so that what only a first visit does isn't counted
+        with CaptureQueriesContext(connection) as ran:
+            self.assertEqual(client.get(url).status_code, 200)
+        return len(ran)
+
+    def another(self, name, owner):
+        made = character(owner, name)
+        for skill in (self.swimming, self.climbing):
+            sheets.pick(made, skill, by=SYSTEM)
+        return made
+
+    def test_the_list_takes_no_more_queries_for_more_characters(self):
+        change("speculative-cap", 100, by=SYSTEM)
+        self.another("Ash", self.player.person)
+        skill_cap(1)
+        before = {who: self.queries(who, LIST) for who in (self.staff, self.player)}
+        skill_cap(2)
+        for number in range(3):
+            self.another(f"Mine {number}", self.player.person)
+            self.another(f"Theirs {number}", self.other.person)
+        skill_cap(1)
+        for who, queries in before.items():
+            with self.subTest(who.person.name):
+                self.assertEqual(self.queries(who, LIST), queries)
+        flag = "Over the skill cap: 2 skills count, and the cap is 1."
+        self.assertEqual(words(self.staff.get(LIST)).count(flag), 7)  # Robin has none
+
+    def test_the_list_counts_what_counts_for_each(self):
+        self.pick(self.player, self.swimming)
+        self.pick(self.giver, self.fire)
+        self.another("Ash", self.player.person)
+        change("custom-skills-count", False, by=SYSTEM)
+        skill_cap(0)
+        seen = words(self.staff.get(LIST))
+        seen = seen[seen.index("Everyone") :]
+        self.assertIn("Ash . Player: Cat . Speculative. Approval: Not submitted. "
+                      "Over the skill cap: 2 skills count", seen)
+        self.assertIn("Robin . Player: Cat . Speculative. Approval: Not submitted. "
+                      "Over the skill cap: 1 skill counts", seen)
+
+    def test_a_sheet_takes_no_more_queries_for_more_skills(self):
+        skill_cap(9)
+        self.pick(self.player, self.swimming)
+        approved(self.mine, self.approver.person)
+        pages = [
+            (who, address(self.mine, then))
+            for who in (self.staff, self.player)
+            for then in ("", "skills/")
+        ]
+        before = [self.queries(*each) for each in pages]
+        for skill in (self.climbing, self.juggling):
+            self.pick(self.player, skill)
+        for each, queries in zip(pages, before):
+            with self.subTest(who=each[0].person.name, url=each[1]):
+                self.assertEqual(self.queries(*each), queries)
 
 
 class ListAndDeleteTests(SheetPageTestCase):

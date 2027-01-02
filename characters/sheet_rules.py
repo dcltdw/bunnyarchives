@@ -8,6 +8,7 @@ that change a sheet are in characters.sheets.
 """
 
 from django.core.exceptions import ValidationError
+from django.db.models import Count
 from django.db.models.functions import Lower
 
 from characters.models import Character, HeldSkill, Skill, StaffNotes
@@ -45,13 +46,21 @@ NOT_ALTERED = "A skill on a sheet isn't altered: take it off and add the other."
 
 def held(character) -> list[HeldSkill]:
     """The skills on the sheet, by name. One deleted from the list is left out."""
-    found = _live(character.pk).select_related("skill")
+    found = _live(character.pk).select_related("character", "skill")
     return list(found.order_by(Lower("skill__name"), "pk"))
 
 
 def counted(character) -> int:
     """How many of the sheet's skills count toward the cap."""
     return _counted(character.pk)
+
+
+def counted_each(characters) -> dict:
+    """{character's ID: how many count toward the cap}, asked once for all of them. One with
+    none isn't in it.
+    """
+    found = _counting([each.pk for each in characters]).values_list("character")
+    return dict(found.annotate(Count("pk")).order_by())
 
 
 def approval_locks(character_id) -> list[str]:
@@ -62,19 +71,24 @@ def approval_locks(character_id) -> list[str]:
     return sorted(str(pk) for pk in found)
 
 
-def is_locked(held_skill: HeldSkill) -> bool:
+def is_locked(held_skill: HeldSkill, players_change=None) -> bool:
     """Whether this skill is locked for its character's player. Staff can change it anyway.
 
     A custom one always is. Otherwise, with P33 off, approval locks the skills a character
     has, which it writes down, and one picked later locks once its player is checked in to
     play. That is worked out each time, so a check-in that is undone unlocks what it locked.
+    `players_change` is P33, for whoever has read it to ask of many skills.
     """
     character = held_skill.character
     if character.npc:
         return False
     if held_skill.skill.custom:
         return True
-    if character.approval != Character.APPROVED or policies.get("players-change-skills"):
+    if character.approval != Character.APPROVED:
+        return False
+    if players_change is None:
+        players_change = policies.get("players-change-skills")
+    if players_change:
         return False
     return str(held_skill.pk) in character.approved_skills or checked_in_since(
         character.owner_id, held_skill.created_at
@@ -98,10 +112,15 @@ def _live(character_id):
 
 
 def _counted(character_id) -> int:
-    found = _live(character_id)
+    return _counting([character_id]).count()
+
+
+def _counting(character_ids):
+    """The held skills on these sheets that count toward the cap."""
+    found = HeldSkill.objects.filter(character__in=character_ids, skill__deleted=False)
     if not policies.get("custom-skills-count"):
         found = found.filter(skill__custom=False)
-    return found.count()
+    return found
 
 
 def _check_values(character):
