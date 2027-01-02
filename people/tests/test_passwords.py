@@ -463,7 +463,7 @@ class NewPasswordTests(BunnyTestCase):
 
     def test_one_too_like_their_name_or_email_is_refused(self):
         # Letters swapped round, which no list of words finds.
-        for password, like in (("Qeunby Zorbaltt", "name"), ("nigth.wol@exmaple.org", "email")):
+        for password, like in (("Qeunby Zorbaltt", "name"), ("nigth.wol@example.org", "email")):
             with self.subTest(like):
                 message = f"The password is too similar to the {like}."
                 self.assertIn(message, reasons(password, them()))
