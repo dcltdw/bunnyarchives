@@ -208,6 +208,8 @@ class PdfTests(DocumentTestCase):
         self.assertIn("has been lost", words(page))
         self.assertNotIn(address(made, "file/"), page.content.decode().split("multipart")[0])
         self.assertIn("has been lost", words(self.ada.get(address(made, "file/"))))
+        # There is nothing left that sending another would delete.
+        self.assertNotIn("deletes this one", words(self.ada.get(address(made, "edit/"))))
         documents.commit(stored(made), by=SYSTEM)
         documents.issue(made, [robin], by=SYSTEM)
         player = self.holding(email="p@example.org")
