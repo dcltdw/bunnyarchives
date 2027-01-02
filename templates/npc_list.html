@@ -22,7 +22,7 @@
       <form method="post" action="{% url 'hand_over_npc' orphan.npc.pk %}" class="item">
         {% csrf_token %}
         <input type="hidden" name="seen" value="{{ orphan.seen }}">
-        <p><strong><bdi>{{ orphan.npc.name }}</bdi></strong>. Its owner was <bdi>{{ orphan.npc.owner.name|default:"No name given" }}</bdi>.</p>
+        <p><strong><bdi>{{ orphan.npc.name }}</bdi></strong></p>
         <div class="field">
           <label for="owner-{{ orphan.npc.pk }}">New owner of <bdi>{{ orphan.npc.name }}</bdi></label>
           <select id="owner-{{ orphan.npc.pk }}" name="owner">

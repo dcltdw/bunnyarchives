@@ -659,6 +659,9 @@ class NpcPageTests(StandingPageTestCase):
         orphans = section(shown, "NPCs whose owner's account was deleted")
         self.assertIn("The Ferryman", orphans)
         self.assertNotIn("Toll Keeper", page_of(shown))
+        # As elsewhere, nothing is said of who a deleted account was.
+        self.assertTrue(left.name)
+        self.assertNotIn(left.name, page_of(shown))
         self.assertEqual(self.staff.get(address(lost)).status_code, 404)
         url = address(lost, "hand-over/")
         self.assertEqual(self.staff.get(url).status_code, 404)

@@ -1,7 +1,8 @@
 """The list of NPCs, which is staff's alone (§6). To make one is characters.views.characters.
 
 It also has the NPCs whose owner's account was deleted, which went with it: handing one over
-brings it back, and no other page shows it. One that was deleted by itself isn't here.
+brings it back, and no other page shows it, so all staff see them there. Whose they were isn't
+said, and one that was deleted by itself isn't here.
 """
 
 from django.db.models.functions import Lower
@@ -24,7 +25,7 @@ def npc_list(request):
         # Signed first, which brings each up to date.
         "orphans": [
             {"seen": standing.shown_owner(npc), "npc": npc}
-            for npc in went.select_related("owner").order_by(*by_name)
+            for npc in went.order_by(*by_name)
         ],
         "saved": saved_just_now(request),
     }
