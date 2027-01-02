@@ -35,6 +35,7 @@ from core.save import (
     Actor,
     Create,
     Delete,
+    Purge,
     Refusal,
     Restore,
     Update,
@@ -227,7 +228,8 @@ class LockTests(Sheet, BunnyTestCase):
 
     def test_someone_who_joins_after_event_3(self):
         for month in (1, 4, 7):
-            published_event(f"Event {month}", starts=datetime.datetime(2020, month, 3, tzinfo=datetime.UTC))
+            starts = datetime.datetime(2020, month, 3, tzinfo=datetime.UTC)
+            published_event(f"Event {month}", starts=starts)
         picked = (self.swimming, self.climbing, self.juggling, self.archery)
         self.pick(*picked)
         approved(self.mine, self.approver)
@@ -499,6 +501,55 @@ class HoweverSavedTests(Sheet, BunnyTestCase):
         submitted(self.mine)
         save(Delete(self.mine), by=SYSTEM)
         self.assert_refused(self.NOT_APPROVER, save, self.approving(), by=acting(self.player))
+
+    def deleted(self, character=None):
+        return Character.all_objects.get(pk=(character or self.mine).pk)
+
+    def test_a_character_is_not_made_approved_and_deleted_in_one_save(self):
+        made = Character(
+            owner=self.player, name="Ash", approval="approved", approved_at=timezone.now()
+        )
+        ops = (Create(made), Create(StaffNotes(character=made)), Delete(made))
+        self.assert_refused(self.NOT_APPROVER, save, *ops, by=acting(self.player))
+        for by in (acting(self.approver), SYSTEM):
+            with self.subTest(by=by):
+                self.assert_refused("A new character hasn't been submitted yet.", save, *ops, by=by)
+
+    def test_a_person_cannot_purge_the_approval_of_a_deleted_character(self):
+        self.pick(self.swimming)
+        approved(self.mine, self.approver)
+        sheets.delete(self.mine, by=acting(self.player))
+        for part in ("approved_skills", "approved_at", "approval"):
+            for by in (self.player, self.staff):
+                with self.subTest(part, by=by.name):
+                    self.assert_refused(
+                        "An approved character stays approved.",
+                        save, Purge(self.deleted(), (part,)), by=acting(by),
+                    )
+        save(Restore(self.mine), by=SYSTEM)
+        self.assertIs(self.locked(self.swimming), True)
+
+    def test_what_is_written_on_a_deleted_character_is_still_erased(self):
+        typed = ("pronouns", "background", "notes", "changes_wanted")  # a name has no empty value
+        self.pick(self.swimming)
+        approved(self.mine, self.approver)
+        sent_back = character(self.player, "Wren")
+        submitted(sent_back)
+        sheets.ask_for_changes(
+            sent_back, "Say where.", sheets.fingerprint(sent_back), by=acting(self.approver)
+        )
+        for each in (self.mine, sent_back):
+            sheets.delete(each, by=acting(self.player))
+            save(Purge(self.deleted(each), typed), by=acting(self.staff))
+            found = self.deleted(each)
+            self.assertEqual((found.background, found.changes_wanted), ("", ""))
+        # And the program's, as a purge repeated after a restore.
+        entry = Removal(
+            what="purged", record_kind="character", record_id=self.mine.pk,
+            names=["approved_skills", "pronouns"],
+        )
+        self.assertIs(removals.repeat(entry), True)
+        self.assertEqual(self.deleted().approved_skills, [])
 
     def test_the_time_of_approval_is_the_time_of_the_save(self):
         submitted(self.mine)

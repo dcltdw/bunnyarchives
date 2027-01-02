@@ -17,7 +17,7 @@ from core.access import Viewer, may
 from core.grants import tags_of
 from core.models import PartVersion
 from core.names import check_line, check_name
-from core.save import Create, Delete, Refusal, Restore, Update, after_save
+from core.save import Create, Delete, Purge, Refusal, Restore, Update, after_save
 from core.status import COMMITTED
 from core.tags import NEEDS_SECOND_STEP
 from events.rules import checked_in_since
@@ -135,8 +135,10 @@ def _check_values(character):
         raise Refusal(error.messages[0]) from None
 
 
-def _check_approval(character, was, by):
-    """`was` is the character as it was stored before this save, or None if it is new."""
+def _check_approval(character, was, by, *, erasing=False):
+    """`was` is the character as it was stored before this save, or None if it is new.
+    `erasing` is a purge of a deleted one, which may take away what was asked of it.
+    """
     _check_answerer(character, was, by)
     if was is None:
         if character.approval != Character.NOT_SUBMITTED:
@@ -152,7 +154,7 @@ def _check_approval(character, was, by):
     if (character.approved_at is None) == (character.approval == Character.APPROVED):
         raise Refusal("A character has a time of approval once it is approved, and only then.")
     sent_back = character.approval == Character.CHANGES_REQUESTED
-    if bool(character.changes_wanted.strip()) != sent_back:
+    if bool(character.changes_wanted.strip()) != sent_back and not (erasing and sent_back):
         if sent_back:
             raise Refusal(NEEDS_CHANGES)
         raise Refusal("Only a character that has been sent back says what should be changed.")
@@ -218,8 +220,11 @@ def _check_characters(ops, by, stood):
             if isinstance(op, Delete) and by.person_id is not None:
                 if character.standing != Character.SPECULATIVE:
                     raise Refusal(ONLY_SPECULATIVE)
-            if isinstance(op, Update):  # what is written on it stands when it is restored
-                _check_approval(character, was, by)
+            # What stands on a deleted one stands once it is restored, so a save that writes
+            # it is held to approval's rules. The program's purge, erasing, is not.
+            erasing = isinstance(op, Purge)
+            if isinstance(op, (Create, Update)) or (erasing and by.person_id is not None):
+                _check_approval(character, was, by, erasing=erasing)
             continue
         _check_values(character)
         _check_approval(character, was, by)
