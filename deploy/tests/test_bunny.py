@@ -384,6 +384,43 @@ class BunnyTests(BunnyTestCase):
             calls.index("systemctl start bunnyarchives.service"),
         )
 
+    def keep_a_file(self) -> str:
+        code = "from files import store; print(store.keep(b'made up notes'))"
+        return manage(self.data, "shell", "-v", "0", "--no-imports", "-c", code).split()[-1]
+
+    def read_file(self, file_id) -> str:
+        code = f"from files import store; print(store.read('{file_id}').decode())"
+        return manage(self.data, "shell", "-v", "0", "--no-imports", "-c", code).strip()
+
+    def test_going_back_leaves_the_uploaded_files_as_they_are(self):
+        kept = self.keep_a_file()
+        done = self.bunny('main update "$NEW"', NEW_CHANGE=DIES)
+        self.assertNotEqual(done.returncode, 0)
+        self.assert_gone_back(done)
+        self.assertEqual(self.read_file(kept), "made up notes")
+
+    def test_an_update_of_a_server_from_before_files_makes_their_database(self):
+        manage(
+            self.data, "shell", "-v", "0", "--no-imports", "-c",
+            "from django.db import connection\n"
+            "connection.cursor().execute(\"DELETE FROM django_migrations WHERE app = 'files'\")",
+        )
+        for path in self.data.glob("bunnyarchives-files.sqlite3*"):
+            path.unlink()
+        done = self.bunny('main update "$NEW"')
+        self.assertEqual(done.returncode, 0, done.output)
+        self.assertEqual(self.read_file(self.keep_a_file()), "made up notes")
+
+    def test_status_says_so_when_the_uploaded_files_database_is_missing(self):
+        done = self.bunny("main status")
+        self.assertNotIn("uploaded files", done.output)
+        for path in self.data.glob("bunnyarchives-files.sqlite3*"):
+            path.unlink()
+        done = self.bunny("main status")
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn("The database of uploaded files is missing", done.output)
+        self.assertIn("sudo bunny restore --replace", done.output)
+
     def test_a_database_change_that_dies_is_undone_wal_and_all(self):
         done = self.bunny('main update "$NEW"', NEW_CHANGE=DIES)
         self.assertNotEqual(done.returncode, 0)
@@ -2265,6 +2302,11 @@ class InstallTests(BunnyTestCase):
     def not_installed(self):
         (self.opt / "current").unlink()
 
+    def no_databases(self):
+        """As on a server that is new."""
+        for path in self.data.glob("bunnyarchives*.sqlite3*"):
+            path.unlink()
+
     def test_an_address_other_than_the_settings_one_is_refused(self):
         self.not_installed()
         done = self.install(OLD, "other.example.test")
@@ -2379,6 +2421,14 @@ class InstallTests(BunnyTestCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertFalse(self.database.exists())
 
+    def test_uploaded_files_without_a_main_database_are_not_a_new_server(self):
+        self.not_installed()
+        self.database.unlink()
+        done = self.install(OLD)
+        self.assertNotEqual(done.returncode, 0, done.output)
+        self.assertIn("database of uploaded files", done.output)
+        self.assertFalse(self.database.exists())
+
     def records_of_backups(self):
         folder = self.data / "backup"
         folder.mkdir()
@@ -2388,7 +2438,7 @@ class InstallTests(BunnyTestCase):
 
     def test_a_new_database_is_not_given_an_old_ones_leave_to_back_up(self):
         self.not_installed()
-        self.database.unlink()
+        self.no_databases()
         folder = self.records_of_backups()
         done = self.install(OLD)
         self.assertEqual(done.returncode, 0, done.output)
@@ -2396,7 +2446,7 @@ class InstallTests(BunnyTestCase):
 
     def test_no_link_is_followed_to_take_that_leave_away(self):
         self.not_installed()
-        self.database.unlink()
+        self.no_databases()
         folder = self.records_of_backups()
         elsewhere = self.folder / "elsewhere"
         folder.rename(elsewhere)
@@ -2415,11 +2465,12 @@ class InstallTests(BunnyTestCase):
 
     def test_a_first_install_makes_the_database(self):
         self.not_installed()
-        self.database.unlink()
+        self.no_databases()
         done = self.install(OLD)
         self.assertEqual(done.returncode, 0, done.output)
         self.assertEqual(self.current(), OLD)
         self.assertGreater(self.database.stat().st_size, 0)
+        self.assertGreater((self.data / "bunnyarchives-files.sqlite3").stat().st_size, 0)
 
     def test_a_first_install_fetches_the_keys_with_the_version_it_installs(self):
         # No version is in use yet, so there is none to take a Python from unless it is told.

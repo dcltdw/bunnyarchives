@@ -157,6 +157,9 @@ install_main() { # commit, address
             die "There is no database at $(database). A new, empty one was not made: restore it first. Nothing was done."
     elif [[ ! -s $(database) ]] && compgen -G "$DATA/before-update/*.sqlite3" >/dev/null; then
         die "There are copies of a database in $DATA/before-update, but no database. A new, empty one was not made: restore it first."
+    elif [[ ! -s $(database) && -s $(files_database) ]]; then
+        # A new main database would name none of them, so the tidy would delete them.
+        die "There is a database of uploaded files at $(files_database), but no main database. A new, empty one was not made: restore it first."
     fi
 
     install_packages
