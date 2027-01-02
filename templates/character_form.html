@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+
+{% block title %}{% if character %}Change a character{% else %}Make a character{% endif %} – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>{% if character %}Change “<bdi>{{ character.name }}</bdi>”{% else %}Make a character{% endif %}</h1>
+  <p>{% if character %}<a href="{% url 'show_character' character.pk %}">Back to the sheet</a>{% else %}<a href="{% url 'character_list' %}">All characters</a>{% endif %}</p>
+  {% if errors %}
+    <ul class="errorlist" role="alert">
+      {% for error in errors %}<li>{{ error }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+  {% if not character %}<p>You pick its skills once it is made. Only the name has to be filled in.</p>{% endif %}
+  <form method="post" action="{% if character %}{% url 'edit_character' character.pk %}{% else %}{% url 'new_character' %}{% endif %}">
+    {% csrf_token %}
+    {% if character %}<input type="hidden" name="state" value="{{ state }}">{% endif %}
+    <div class="field">
+      <label for="name">Name</label>
+      <input type="text" id="name" name="name" value="{{ boxes.name }}" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="pronouns">Pronouns (may be left empty)</label>
+      <input type="text" id="pronouns" name="pronouns" value="{{ boxes.pronouns }}" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="background">Background (may be left empty)</label>
+      <textarea id="background" name="background" rows="12">
+{{ boxes.background }}</textarea>
+    </div>
+    <div class="field">
+      <label for="long_term_goals">Long-term goals (may be left empty)</label>
+      <textarea id="long_term_goals" name="long_term_goals" rows="4">
+{{ boxes.long_term_goals }}</textarea>
+    </div>
+    <div class="field">
+      <label for="short_term_goals">Short-term goals (may be left empty)</label>
+      <textarea id="short_term_goals" name="short_term_goals" rows="4">
+{{ boxes.short_term_goals }}</textarea>
+    </div>
+    <div class="field">
+      <label for="notes">Open notes (may be left empty)</label>
+      <textarea id="notes" name="notes" rows="6">
+{{ boxes.notes }}</textarea>
+    </div>
+    <p><button type="submit">{% if character %}Save{% else %}Make the character{% endif %}</button></p>
+  </form>
+{% endblock %}

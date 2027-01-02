@@ -456,6 +456,11 @@ class CharacterTests(Sheet, BunnyTestCase):
         )
         second, third = make("Second"), make("Third")  # with the one from the start, 3
         self.assert_refused(message, make, "Fourth")
+        # However it is saved: the rule is the save's, not sheets.create's.
+        fourth = Character(owner=self.player, name="Fourth")
+        self.assert_refused(
+            message, save, Create(fourth), Create(StaffNotes(character=fourth)), by=SYSTEM
+        )
         sheets.delete(second, by=acting(self.player))  # a deleted one doesn't count
         make("Fourth")
         save(update(self.mine, standing="active"), by=SYSTEM)  # nor an Active one

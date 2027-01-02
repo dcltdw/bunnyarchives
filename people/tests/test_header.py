@@ -66,6 +66,7 @@ MENUS = {
     ),
     "Campaign": (
         ("/events/", "Events", lambda drawn: not drawn.setting_up),
+        ("/characters/", "Characters", lambda drawn: not drawn.setting_up),
         ("/skills/", "Skills", lambda drawn: not drawn.setting_up),
     ),
     "People": (
@@ -167,7 +168,14 @@ class HeaderTests(BunnyTestCase):
                         ("/change-password/", "Change password"),
                     ],
                 ),
-                ("Campaign", [("/events/", "Events"), ("/skills/", "Skills")]),
+                (
+                    "Campaign",
+                    [
+                        ("/events/", "Events"),
+                        ("/characters/", "Characters"),
+                        ("/skills/", "Skills"),
+                    ],
+                ),
             ],
         )
         self.assert_sign_out_is_last(html)

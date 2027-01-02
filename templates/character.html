@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+
+{% block title %}{{ character.name }} – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1><bdi>{{ character.name }}</bdi></h1>
+  {% if saved %}<p class="saved" role="status">The change was saved.</p>{% endif %}
+  <p><a href="{% url 'character_list' %}">All characters</a></p>
+  {% if may_edit %}<p><a href="{% url 'edit_character' character.pk %}">Change this sheet</a></p>{% endif %}
+  {% if may_read_notes %}<p><a href="{% url 'staff_notes' character.pk %}">Staff notes</a></p>{% endif %}
+  {% if may_approve %}<p><a href="{% url 'character_approval' character.pk %}">Approve it or ask for changes</a></p>{% endif %}
+  {% include "_sheet.html" %}
+  {% if may_submit %}
+    <h2>Approval</h2>
+    <p>{% if again %}When you have made the changes, send it back.{% else %}Send it to be approved when it is ready.{% endif %} You can still change the sheet while it waits.</p>
+    <form method="post" action="{% url 'submit_character' character.pk %}">
+      {% csrf_token %}
+      <p><button type="submit">{% if again %}Submit again{% else %}Submit for approval{% endif %}</button></p>
+    </form>
+  {% endif %}
+  {% if may_delete %}
+    <h2>Delete</h2>
+    <p>Only a speculative character can be deleted. You are asked again first.</p>
+    <form method="post" action="{% url 'delete_character' character.pk %}">
+      {% csrf_token %}
+      <p><button type="submit">Delete</button></p>
+    </form>
+  {% endif %}
+{% endblock %}

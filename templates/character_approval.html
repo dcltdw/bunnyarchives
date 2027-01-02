@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+
+{% block title %}Approve {{ character.name }} – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Approve “<bdi>{{ character.name }}</bdi>”?</h1>
+  <p><a href="{% url 'show_character' character.pk %}">Back to the sheet</a></p>
+  {% if errors %}
+    <ul class="errorlist" role="alert">
+      {% for error in errors %}<li>{{ error }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+  <p>Player: <bdi>{{ character.owner.name|default:"No name given" }}</bdi></p>
+  {% if character.pronouns %}<p>Pronouns: <bdi>{{ character.pronouns }}</bdi></p>{% endif %}
+  <h2>Skills</h2>
+  {% include "_held_skills.html" %}
+  {% include "_sheet_text.html" %}
+  <h2>Approve</h2>
+  <p>Approval can't be undone. The player can go on changing the sheet, and the skills it has now are locked for them.</p>
+  <form method="post" action="{{ request.path }}" data-read-first>
+    {% csrf_token %}
+    <input type="hidden" name="seen" value="{{ seen }}">
+    <input type="hidden" name="answer" value="approve">
+    <p><button type="submit">Approve</button></p>
+  </form>
+  <h2>Ask for changes</h2>
+  <form method="post" action="{{ request.path }}" data-read-first>
+    {% csrf_token %}
+    <input type="hidden" name="seen" value="{{ seen }}">
+    <input type="hidden" name="answer" value="changes">
+    <div class="field">
+      <label for="wanted">What should be changed</label>
+      <textarea id="wanted" name="wanted" rows="6">
+{{ wanted }}</textarea>
+    </div>
+    <p><button type="submit">Ask for changes</button></p>
+  </form>
+{% endblock %}

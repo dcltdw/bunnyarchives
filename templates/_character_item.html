@@ -1,0 +1,6 @@
+<li>
+  <a href="{% url 'show_character' item.character.pk %}"><bdi>{{ item.character.name }}</bdi></a>.
+  {% if with_player %}Player: <bdi>{{ item.character.owner.name|default:"No name given" }}</bdi>.{% endif %}
+  {{ item.standing }}. Approval: {{ item.approval }}.
+  {% if item.over %}<strong>{{ item.over }}</strong>{% endif %}
+</li>

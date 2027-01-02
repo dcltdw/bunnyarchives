@@ -7,19 +7,23 @@ be is in characters.sheet_rules, and holds however it is saved.
 
 An answer to a character waiting for approval is to what the approver read: their page
 carries the sheet's `fingerprint`, and nothing is done if the sheet differs from it by then.
+Each answer emails the player a notice and a link, queued with the answer itself. The link is
+to the sheet, which asks who may see it, so what is to be changed is not in the email.
 """
 
 from django.db import transaction
+from django.urls import reverse
 
 from characters.models import Character, HeldSkill, StaffNotes
 from characters.sheet_rules import HELD_ALREADY, NOT_ON_LIST, counted, held  # noqa: F401
-from core import policies
+from core import ops, policies
 from core.access import Viewer, may
 from core.editing import asked_about, same_as_asked
 from core.grants import tags_of
 from core.save import WHEN_MADE, Create, Delete, Refusal, Saved, Update, save
 from core.tags import NEEDS_SECOND_STEP
 from events.rules import checked_in_since
+from mail import queue, sending
 
 # What of a sheet is typed into it. The player's name is their account's.
 SHEET = ("name", "pronouns", "background", "long_term_goals", "short_term_goals", "notes")
@@ -30,6 +34,10 @@ NOT_WAITING = "This character isn't waiting for approval."
 NPC_NOT_APPROVED = "An NPC isn't approved."
 GONE = "That skill isn't on this sheet any more."
 LOCKED = "That skill is locked, so only staff can change it."
+
+APPROVED_EMAIL, CHANGES_EMAIL = "character-approved", "character-changes"
+queue.add_kind(APPROVED_EMAIL, "A character was approved")
+queue.add_kind(CHANGES_EMAIL, "Changes asked of a character")
 
 
 class Changed(Refusal):
@@ -114,13 +122,30 @@ def approve(character: Character, seen: str, by) -> Saved:
     Raises Refusal, Changed among them, or core.editing.Unreadable.
     """
     values = {"approval": Character.APPROVED, "approved_at": WHEN_MADE, "changes_wanted": ""}
-    return _answer(character, seen, values, by)
+    return _answer(
+        character,
+        seen,
+        values,
+        by,
+        kind=APPROVED_EMAIL,
+        subject="Your character was approved",
+        says="{name} has been approved on {site}.\n\nSign in to see the sheet:",
+    )
 
 
 def ask_for_changes(character: Character, wanted: str, seen: str, by) -> Saved:
     """Send it back, saying what to change. As `approve` otherwise."""
     values = {"approval": Character.CHANGES_REQUESTED, "changes_wanted": wanted}
-    return _answer(character, seen, values, by)
+    return _answer(
+        character,
+        seen,
+        values,
+        by,
+        kind=CHANGES_EMAIL,
+        subject="Changes are asked of your character",
+        says="Changes are asked of {name} on {site} before it can be approved.\n\n"
+        "Sign in to see what to change:",
+    )
 
 
 def fingerprint(character: Character) -> str:
@@ -141,7 +166,7 @@ def _as_read(character, skills) -> list:
     ]
 
 
-def _answer(character, seen, values, by) -> Saved:
+def _answer(character, seen, values, by, *, kind, subject, says) -> Saved:
     with transaction.atomic():
         stored = _stored(character)
         if stored.approval == Character.APPROVED:
@@ -150,7 +175,18 @@ def _answer(character, seen, values, by) -> Saved:
             raise Refusal(NOT_WAITING)
         if not same_as_asked(seen, _as_read(stored, held(stored))):
             raise Changed
-        return save(Update(character, values), by=by)
+        done = save(Update(character, values), by=by)
+        _tell(character, kind, subject, says)
+        return done
+
+
+def _tell(character, kind, subject, says):
+    """Queue the email about an answer, to the player."""
+    stored = Character.objects.get(pk=character.pk)
+    # The name has passed core.names.check_name, so it can't add to what the body says.
+    says = says.format(name=stored.name, site=ops.get("site-name"))
+    link = sending.address(reverse("show_character", args=[stored.pk]))
+    queue.put(kind, stored.owner, subject, f"{says}\n{link}\n")
 
 
 def _stored(character) -> Character:

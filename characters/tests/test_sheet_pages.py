@@ -1,0 +1,750 @@
+"""The pages of characters: who sees what, approval, and what a player never learns."""
+
+import html
+import re
+import uuid
+from random import Random
+from unittest import mock
+from urllib.parse import urlencode
+
+from django.core import signing
+from django.test import Client
+
+from characters import sheets
+from characters.models import Character, HeldSkill, StaffNotes
+from characters.tests.helpers import (
+    SkillTestCase,
+    acting,
+    approved,
+    boxes,
+    character,
+    committed,
+    holding,
+    names,
+    skill_cap,
+    submitted,
+)
+from core.models import AwaitingMerge
+from core.policies import change
+from core.save import SYSTEM, Delete, Update, save, versions
+from core.status import COMMITTED
+from mail.models import Email
+
+TOKEN = re.compile(r'name="csrfmiddlewaretoken" value="\w+"')
+SIGNED = re.compile(r'name="(state|seen)" value="([^"]*)"')
+UNDER = ("", "edit/", "skills/", "staff-notes/", "approval/", "submit/", "delete/")
+NOTE = "Secretly the miller's heir."
+LIST = "/characters/"
+
+
+def address(record, then=""):
+    return f"/characters/{record.pk}/{then}"
+
+
+def page_of(response):
+    return TOKEN.sub("", response.content.decode())
+
+
+def words(response):
+    """What the page says, its header and footer aside."""
+    page = page_of(response)
+    main = page[page.find("<main") : page.find("</main>")]
+    return " ".join(html.unescape(re.sub(r"<[^>]*>", " ", main)).split())
+
+
+def stored(record):
+    return Character.all_objects.get(pk=record.pk)
+
+
+def set_(record, **values):
+    record = type(record).all_objects.get(pk=record.pk)
+    save(Update(record, values, versions(record)), by=SYSTEM)
+
+
+def notes_of(made):
+    return StaffNotes.all_objects.get(character=made)
+
+
+def without_signatures(response):
+    """The page with what is signed taken out, and what it signed, to compare two by."""
+    page = page_of(response)
+    signed = [
+        signing.loads(value, salt=f"core.editing{'.asked' if name == 'seen' else ''}")
+        for name, value in SIGNED.findall(page)
+    ]
+    return response.status_code, SIGNED.sub(r'name="\1"', page), signed
+
+
+class SheetPageTestCase(SkillTestCase):
+    def setUp(self):
+        self.player = self.holding(email="cat@example.org")
+        self.other = self.holding(email="dee@example.org")
+        self.staff = self.holding("Staff", email="sam@example.org")
+        self.giver = self.holding("Staff", "CustomSkillCreator", email="gil@example.org")
+        self.approver = self.holding("Staff", "CharacterApprover", email="abe@example.org")
+        self.mine = character(self.player.person, "Robin", background="Born by the river.")
+        self.swimming = committed("Swimming", description="Float and kick.")
+        self.climbing = committed("Climbing")
+        self.juggling = committed("Juggling")
+        self.fire = committed("Firewalking", custom=True, description="Walk on coals.")
+
+    def pick(self, client, skill, on=None):
+        sent = {"action": "add", "skill": str(skill.pk)}
+        return client.post(address(on or self.mine, "skills/"), sent)
+
+    def approval_form(self, client=None, on=None):
+        """The approver's page, and what its buttons send."""
+        shown = (client or self.approver).get(address(on or self.mine, "approval/"))
+        self.assertEqual(shown.status_code, 200)
+        return shown, {"seen": boxes(shown)["seen"]}
+
+    def answer(self, answer, client=None, on=None, **more):
+        _, form = self.approval_form(client, on)
+        sent = form | {"answer": answer} | more
+        return (client or self.approver).post(address(on or self.mine, "approval/"), sent)
+
+
+class WhoMayTests(SheetPageTestCase):
+    def test_who_may_do_what(self):
+        submitted(self.mine)
+        for client, allowed in (
+            (self.player, {"", "edit/", "skills/", "delete/"}),
+            (self.staff, {"", "edit/", "skills/", "staff-notes/", "delete/"}),
+            (self.approver, {"", "edit/", "skills/", "staff-notes/", "approval/", "delete/"}),
+        ):
+            for then in ("", "edit/", "skills/", "staff-notes/", "approval/", "delete/"):
+                with self.subTest(who=client.person.name, then=then):
+                    # Nothing is changed: delete/ only asks.
+                    response = (client.post if then == "delete/" else client.get)(
+                        address(self.mine, then)
+                    )
+                    if then in allowed:
+                        self.assertEqual(response.status_code, 200)
+                    elif then == "staff-notes/":
+                        self.assertEqual(response.status_code, 404)
+                    else:
+                        self.assertEqual(response.status_code, 403)
+        self.assertFalse(stored(self.mine).deleted)
+
+    def test_another_players_character_is_answered_as_one_that_never_was(self):
+        """The same 404 for every address under it, asked or sent. CharacterApprover alone,
+        without Staff, sees no more.
+        """
+        submitted(self.mine)
+        tagged = self.holding("CharacterApprover", email="eve@example.org")
+        missing = Character(pk=uuid.uuid4())
+        sent = {"confirm": "1", "action": "add", "skill": str(self.swimming.pk), "name": "Mine"}
+        before = (versions(self.mine), HeldSkill.all_objects.count(), Email.objects.count())
+        for client in (self.other, tagged):
+            nothing = client.get(address(missing))
+            self.assertContains(nothing, "There is nothing at this address.", status_code=404)
+            for then in UNDER:
+                for method in (client.get, lambda url: client.post(url, sent)):
+                    for record in (self.mine, missing):
+                        with self.subTest(who=client.person.name, then=then, pk=record.pk):
+                            response = method(address(record, then))
+                            self.assertEqual(response.status_code, 404)
+                            self.assertEqual(page_of(response), page_of(nothing))
+            self.assertNotContains(client.get(LIST), "Robin")
+        after = (versions(self.mine), HeldSkill.all_objects.count(), Email.objects.count())
+        self.assertEqual(after, before)
+        self.assertFalse(stored(self.mine).deleted)
+
+    def test_signed_out_is_sent_to_sign_in(self):
+        client = Client()
+        missing = Character(pk=uuid.uuid4())
+        for url in (LIST, f"{LIST}new/", *(address(r, t) for r in (self.mine, missing) for t in UNDER)):
+            for response in (client.get(url), client.post(url, {"confirm": "1"})):
+                with self.subTest(url):
+                    self.assertEqual(response.status_code, 302)
+                    self.assertTrue(response["Location"].startswith("/sign-in/?next="))
+
+    def test_only_its_player_submits_it(self):
+        for client in (self.staff, self.approver):
+            self.assertEqual(client.post(address(self.mine, "submit/")).status_code, 403)
+            self.assertNotContains(client.get(address(self.mine)), address(self.mine, "submit/"))
+        self.assertEqual(stored(self.mine).approval, "not_submitted")
+        # Opening the address changes nothing.
+        self.assertRedirects(self.player.get(address(self.mine, "submit/")), address(self.mine))
+        self.assertEqual(stored(self.mine).approval, "not_submitted")
+
+    def test_only_custom_skill_creator_gives_a_custom_skill(self):
+        for client in (self.player, self.staff):
+            with self.subTest(client.person.name):
+                shown = client.get(address(self.mine, "skills/"))
+                self.assertNotContains(shown, "Firewalking")
+                self.assertNotContains(shown, str(self.fire.pk))
+                refused = self.pick(client, self.fire)
+                self.assertContains(
+                    refused, "That skill isn&#x27;t on the list, so it wasn&#x27;t added."
+                )
+                self.assertNotContains(refused, "Firewalking")
+        self.assertEqual(names(self.mine), [])
+        self.assertContains(self.giver.get(address(self.mine, "skills/")), "Give a custom skill")
+        self.assertRedirects(self.pick(self.giver, self.fire), address(self.mine, "skills/"))
+        self.assertEqual(names(self.mine), ["Firewalking"])
+
+    def test_an_approver_may_approve_their_own(self):
+        """§6 asks for no second approver."""
+        own = submitted(character(self.approver.person, "Ash"))
+        self.assertRedirects(self.answer("approve", on=own), address(own))
+        self.assertEqual(stored(own).approval, "approved")
+
+    def test_the_footer_says_why_a_player_sees_their_sheet(self):
+        self.assertContains(self.player.get(address(self.mine)), "because it is yours")
+        self.assertContains(self.staff.get(address(self.mine)), "because you hold Staff")
+
+
+class ApprovalPageTests(SheetPageTestCase):
+    def test_approval_from_start_to_finish(self):
+        link = f"http://localhost:8000{address(self.mine)}"
+        shown = self.player.get(address(self.mine))
+        self.assertIn("Approval: Not submitted", words(shown))
+        self.assertContains(shown, "Submit for approval")
+        self.assertRedirects(self.player.post(address(self.mine, "submit/")), address(self.mine))
+        shown = self.player.get(address(self.mine))
+        self.assertIn("Approval: Awaiting approval", words(shown))
+        self.assertNotContains(shown, address(self.mine, "submit/"))
+        self.assertContains(
+            self.approver.get(address(self.mine)), address(self.mine, "approval/")
+        )
+        self.assertFalse(Email.objects.exists())
+
+        response = self.answer("changes", wanted="Say which river.")
+        self.assertRedirects(response, address(self.mine))
+        shown = self.player.get(address(self.mine))
+        self.assertIn("Approval: Changes requested", words(shown))
+        self.assertIn("Say which river.", words(shown))
+        self.assertContains(shown, "Submit again")
+        email = Email.objects.get()
+        self.assertEqual(
+            (email.kind, email.to, email.person_id),
+            ("character-changes", "cat@example.org", self.player.person.pk),
+        )
+        self.assertIn("Robin", email.body)
+        self.assertIn(link, email.body)
+        self.assertNotIn("river.", email.body + email.subject)
+
+        self.player.post(address(self.mine, "submit/"))
+        self.assertNotIn("Say which river.", words(self.player.get(address(self.mine))))
+        Email.objects.all().delete()
+        self.assertRedirects(self.answer("approve"), address(self.mine))
+        shown = self.player.get(address(self.mine))
+        self.assertIn("Approval: Approved", words(shown))
+        self.assertNotContains(shown, address(self.mine, "submit/"))
+        email = Email.objects.get()
+        self.assertEqual((email.kind, email.to), ("character-approved", "cat@example.org"))
+        self.assertIn("Robin", email.body)
+        self.assertIn(link, email.body)
+
+    def test_the_approver_reads_the_sheet_and_its_skills(self):
+        self.pick(self.player, self.swimming)
+        self.pick(self.giver, self.fire)
+        set_(self.mine, pronouns="they/them", notes="Afraid of dogs.", long_term_goals="A boat.")
+        set_(notes_of(self.mine), text=NOTE)
+        submitted(self.mine)
+        shown, form = self.approval_form()
+        for each in (
+            "Robin", "Cat", "they/them", "Born by the river.", "Afraid of dogs.", "A boat.",
+            "Swimming", "Float and kick.", "Firewalking", "Walk on coals.",
+        ):
+            self.assertIn(each, words(shown))
+        # Of the staff notes it is shown nothing, and signs nothing.
+        self.assertNotContains(shown, "heir")
+        self.assertNotIn("heir", str(signing.loads(form["seen"], salt="core.editing.asked")))
+
+    def test_what_is_approved_is_what_was_read(self):
+        submitted(self.mine)
+        _, form = self.approval_form()
+        self.pick(self.player, self.juggling)
+        set_(self.mine, background="Born on a barge.")
+        for answer in ("approve", "changes"):
+            with self.subTest(answer):
+                response = self.approver.post(
+                    address(self.mine, "approval/"),
+                    form | {"answer": answer, "wanted": "A year, please."},
+                )
+                self.assertContains(
+                    response,
+                    "This character has changed since you were shown it, so nothing was done.",
+                )
+                self.assertIn("Born on a barge.", words(response))
+                self.assertIn("Juggling", words(response))
+                self.assertEqual(stored(self.mine).approval, "awaiting")
+        self.assertFalse(Email.objects.exists())
+        # What was typed is still in its box, and the page now carries what it shows.
+        self.assertContains(response, "A year, please.")
+        again = {"seen": boxes(response)["seen"], "answer": "approve"}
+        self.assertRedirects(self.approver.post(address(self.mine, "approval/"), again), address(self.mine))
+
+    def test_an_altered_page_approves_nothing(self):
+        submitted(self.mine)
+        _, form = self.approval_form()
+        for seen in ("", form["seen"] + "x"):
+            response = self.approver.post(
+                address(self.mine, "approval/"), {"seen": seen, "answer": "approve"}
+            )
+            self.assertContains(response, "This page couldn&#x27;t be read, so nothing was done.")
+        self.assertEqual(stored(self.mine).approval, "awaiting")
+
+    def test_changes_have_to_be_said_and_not_too_long(self):
+        submitted(self.mine)
+        for wanted, message in (
+            ("", "Say what should be changed."),
+            ("n" * 2001, "What should be changed: 2,000 characters at most."),
+        ):
+            response = self.answer("changes", wanted=wanted)
+            self.assertContains(response, message)
+        self.assertEqual(stored(self.mine).approval, "awaiting")
+
+    def test_nothing_goes_back_for_approval(self):
+        approved(self.mine, self.approver.person)
+        Email.objects.all().delete()
+        form = boxes(self.player.get(address(self.mine, "edit/")))
+        typed = {name: f"New {name}" for name in sheets.SHEET}
+        self.assertRedirects(
+            self.player.post(address(self.mine, "edit/"), form | typed), address(self.mine)
+        )
+        self.assertRedirects(self.pick(self.player, self.juggling), address(self.mine, "skills/"))
+        found = stored(self.mine)
+        self.assertEqual({name: getattr(found, name) for name in sheets.SHEET}, typed)
+        self.assertEqual(found.approval, "approved")
+        shown = self.player.get(address(self.mine))
+        self.assertIn("Approval: Approved", words(shown))
+        self.assertNotContains(shown, address(self.mine, "submit/"))
+        self.assertFalse(Email.objects.exists())
+
+    def test_approval_cannot_be_undone_or_repeated(self):
+        submitted(self.mine)
+        _, form = self.approval_form()
+        self.answer("approve")
+        at = stored(self.mine).approved_at
+        already = "This character has been approved already."
+        for response in (
+            self.approver.post(address(self.mine, "approval/"), form | {"answer": "approve"}),
+            self.approver.post(
+                address(self.mine, "approval/"),
+                form | {"answer": "changes", "wanted": "More."},
+            ),
+            self.approver.get(address(self.mine, "approval/")),
+            self.player.post(address(self.mine, "submit/")),
+        ):
+            self.assertContains(response, already)
+        self.assertEqual((stored(self.mine).approval, stored(self.mine).approved_at), ("approved", at))
+        self.assertEqual(Email.objects.count(), 1)
+
+    def test_one_not_submitted_has_nothing_to_answer(self):
+        self.assertContains(
+            self.approver.get(address(self.mine, "approval/")),
+            "This character isn&#x27;t waiting for approval.",
+        )
+        self.assertNotContains(self.approver.get(address(self.mine)), address(self.mine, "approval/"))
+
+    def test_the_largest_sheet_can_be_saved_and_approved(self):
+        """Every box full of characters that take the most room and don't pack small, sent as a
+        browser sends a form: none is refused for its size.
+        """
+        random = Random(1)
+
+        def full(length):
+            return "".join(chr(random.randrange(0x1F400, 0x1F600)) for _ in range(length))
+
+        def send(client, url, form):
+            kind = "application/x-www-form-urlencoded"
+            return client.post(url, urlencode(form), content_type=kind)
+
+        edit = address(self.mine, "edit/")
+        typed = {
+            "name": full(200),
+            "pronouns": full(100),
+            "background": full(20_000),
+            "long_term_goals": full(5000),
+            "short_term_goals": full(5000),
+            "notes": full(20_000),
+        }
+        form = boxes(self.player.get(edit)) | typed
+        self.assertRedirects(send(self.player, edit, form), address(self.mine))
+        # Again, with the state now holding a full sheet too.
+        form = boxes(self.player.get(edit)) | {name: full(len(typed[name])) for name in typed}
+        self.assertRedirects(send(self.player, edit, form), address(self.mine))
+        submitted(self.mine)
+        _, signed = self.approval_form()
+        sent = signed | {"answer": "approve"}
+        self.assertRedirects(
+            send(self.approver, address(self.mine, "approval/"), sent), address(self.mine)
+        )
+
+
+class StaffNotesTests(SheetPageTestCase):
+    def write(self, client, text, form=None):
+        form = form or boxes(client.get(address(self.mine, "staff-notes/")))
+        return client.post(address(self.mine, "staff-notes/"), form | {"text": text})
+
+    def test_staff_write_them(self):
+        shown = self.staff.get(address(self.mine, "staff-notes/"))
+        self.assertContains(shown, "Only staff see these.")
+        self.assertRedirects(self.write(self.staff, NOTE), address(self.mine, "staff-notes/"))
+        self.assertEqual(notes_of(self.mine).text, NOTE)
+        self.assertContains(self.approver.get(address(self.mine, "staff-notes/")), "heir")
+        self.assertContains(self.write(self.staff, NOTE), "You didn&#x27;t change anything.")
+        self.assertRedirects(self.write(self.staff, ""), address(self.mine, "staff-notes/"))
+        self.assertEqual(notes_of(self.mine).text, "")
+        self.assertContains(self.write(self.staff, "n" * 20_001), "20,000 characters at most.")
+
+    def test_staff_read_them_on_a_character_of_their_own(self):
+        own = character(self.staff.person, "Ash")
+        set_(notes_of(own), text=NOTE)
+        self.assertContains(self.staff.get(address(own, "staff-notes/")), "heir")
+
+    def test_the_sheet_does_not_show_them_even_to_staff(self):
+        set_(notes_of(self.mine), text=NOTE)
+        for then in ("", "edit/", "skills/"):
+            shown = self.staff.get(address(self.mine, then))
+            self.assertNotContains(shown, "heir")
+        self.assertContains(self.staff.get(address(self.mine)), address(self.mine, "staff-notes/"))
+
+    def test_two_staff_writing_at_once_keeps_the_second_as_awaiting_merge(self):
+        form = boxes(self.giver.get(address(self.mine, "staff-notes/")))
+        self.write(self.staff, "First in.")
+        response = self.write(self.giver, "Second in.", form)
+        self.assertContains(response, "none of your change was applied")
+        item = AwaitingMerge.objects.get()
+        self.assertEqual((item.owner_id, item.submitted), (self.giver.person.pk, "Second in."))
+        self.assertEqual(notes_of(self.mine).text, "First in.")
+        # Only whoever wrote it is told: the player learns nothing.
+        self.assertEqual([email.to for email in Email.objects.all()], ["gil@example.org"])
+        shown = self.giver.get(f"/awaiting-merge/{item.pk}/")
+        self.assertContains(shown, "First in.")
+        for client in (self.player, self.other):
+            self.assertEqual(client.get(f"/awaiting-merge/{item.pk}/").status_code, 403)
+            self.assertNotContains(client.get("/awaiting-merge/"), str(item.pk))
+
+    def test_a_player_never_learns_of_staff_notes(self):
+        """Nothing a player is shown or sent differs between a character with notes and one
+        without, nor mentions them.
+        """
+        self.pick(self.player, self.swimming)
+        self.player.get(address(self.mine))  # which says, once, that the change was saved
+        missing = Character(pk=uuid.uuid4())
+
+        def everything():
+            shown = [
+                self.player.get(address(self.mine)),
+                self.player.get(address(self.mine, "edit/")),
+                self.player.get(address(self.mine, "skills/")),
+                self.player.post(address(self.mine, "delete/")),
+                self.player.get(LIST),
+                self.player.get(f"{LIST}new/"),
+                self.player.get("/awaiting-merge/"),
+                self.player.get(address(self.mine, "staff-notes/")),
+                self.player.post(address(self.mine, "staff-notes/"), {"text": "x", "state": "x"}),
+                self.player.head(address(self.mine, "staff-notes/")),
+            ]
+            for response in shown:
+                page = response.content.decode().lower()
+                self.assertNotIn("staff note", page)
+                self.assertNotIn("staff-note", page)
+                self.assertNotIn("heir", page)
+            # Nor does their address say more than one with nothing at it.
+            for response in shown[-3:]:
+                self.assertEqual(response.status_code, 404)
+            self.assertEqual(
+                page_of(shown[-3]), page_of(self.player.get(address(missing, "staff-notes/")))
+            )
+            return [without_signatures(response) for response in shown]
+
+        without = everything()
+        self.assertContains(self.player.get(address(self.mine)), "Robin")
+        self.write(self.staff, NOTE)
+        self.assertEqual(notes_of(self.mine).text, NOTE)
+        self.assertEqual(everything(), without)
+
+    def test_notes_are_in_no_email_or_edit_awaiting_merge_of_the_players(self):
+        set_(notes_of(self.mine), text=NOTE)
+        form = boxes(self.player.get(address(self.mine, "edit/")))
+        # Staff change the notes and the sheet while the player has the form open.
+        staff_form = boxes(self.staff.get(address(self.mine, "edit/")))
+        self.staff.post(address(self.mine, "edit/"), staff_form | {"background": "Changed."})
+        self.write(self.staff, NOTE + " Twice.")
+        response = self.player.post(address(self.mine, "edit/"), form | {"background": "Mine."})
+        self.assertContains(response, "none of your change was applied")
+        item = AwaitingMerge.objects.get()
+        shown = self.player.get(f"/awaiting-merge/{item.pk}/")
+        self.assertContains(shown, "Changed.")
+        for page in (response, shown, self.player.get("/awaiting-merge/")):
+            self.assertNotContains(page, "heir")
+            self.assertNotIn("staff note", page.content.decode().lower())
+        submitted(self.mine)
+        self.answer("changes", wanted="More.")
+        submitted(self.mine)
+        self.answer("approve")
+        self.assertEqual(Email.objects.count(), 3)
+        for email in Email.objects.all():
+            self.assertNotIn("heir", email.subject + email.body)
+            self.assertNotIn("note", (email.subject + email.body).lower())
+
+    def test_a_change_to_the_notes_alone_is_no_conflict_for_the_player(self):
+        form = boxes(self.player.get(address(self.mine, "edit/")))
+        self.write(self.staff, NOTE)
+        self.assertRedirects(
+            self.player.post(address(self.mine, "edit/"), form | {"background": "Mine."}),
+            address(self.mine),
+        )
+
+
+class NewAndEditTests(SheetPageTestCase):
+    def test_making_a_character(self):
+        form = boxes(self.other.get(f"{LIST}new/"))
+        typed = {"name": "  Wren  ", "pronouns": "she/her", "background": "One\r\nTwo"}
+        response = self.other.post(f"{LIST}new/", form | typed)
+        made = Character.objects.get(name="Wren")
+        self.assertRedirects(response, address(made), fetch_redirect_response=False)
+        self.assertEqual(
+            (made.owner_id, made.npc, made.approval, made.standing, made.background),
+            (self.other.person.pk, False, "not_submitted", "speculative", "One\nTwo"),
+        )
+        self.assertEqual(notes_of(made).text, "")
+        shown = self.other.get(address(made))
+        self.assertContains(shown, "The change was saved.")
+        self.assertIn("Player: Dee", words(shown))
+        self.assertIn("Pronouns: she/her", words(shown))
+
+    def test_what_is_wrong_is_said_and_what_was_typed_is_kept(self):
+        for typed, message in (
+            ({"name": ""}, "The character needs a name."),
+            ({"name": "n" * 201}, "Name: 200 characters at most."),
+            ({"background": "b" * 20_001}, "Background: 20,000 characters at most."),
+            ({"long_term_goals": "g" * 5001}, "Long-term goals: 5,000 characters at most."),
+            ({"notes": "n" * 20_001}, "Open notes: 20,000 characters at most."),
+            ({"name": "Wr\u202een"}, "turn the direction of writing round."),
+        ):
+            with self.subTest(list(typed)):
+                sent = {"name": "Wren", "short_term_goals": "Find a boat."} | typed
+                response = self.other.post(f"{LIST}new/", sent)
+                self.assertContains(response, message)
+                self.assertContains(response, "Find a boat.")
+        self.assertFalse(Character.objects.filter(owner=self.other.person).exists())
+
+    def test_no_more_speculative_characters_than_the_policy_allows(self):
+        for name in ("Two", "Three"):
+            self.player.post(f"{LIST}new/", {"name": name})
+        response = self.player.post(f"{LIST}new/", {"name": "Four", "background": "Kept."})
+        self.assertContains(
+            response, "A player can have 3 speculative characters at most, so no new one was made."
+        )
+        self.assertContains(response, "Kept.")
+        self.assertEqual(Character.objects.filter(owner=self.player.person).count(), 3)
+
+    def test_two_people_editing_one_box(self):
+        form = boxes(self.player.get(address(self.mine, "edit/")))
+        theirs = boxes(self.staff.get(address(self.mine, "edit/")))
+        self.staff.post(address(self.mine, "edit/"), theirs | {"background": "Staff's."})
+        response = self.player.post(address(self.mine, "edit/"), form | {"background": "Mine."})
+        self.assertContains(response, "none of your change was applied")
+        self.assertContains(response, "Staff&#x27;s.")
+        self.assertNotContains(response, "Sam")  # nor is it said who
+        item = AwaitingMerge.objects.get()
+        self.assertEqual((item.owner_id, item.part), (self.player.person.pk, "background"))
+        self.assertContains(self.player.get(f"/awaiting-merge/{item.pk}/"), "Mine.")
+        # An untouched box undoes nobody's change.
+        self.player.post(address(self.mine, "edit/"), form | {"pronouns": "they/them"})
+        found = stored(self.mine)
+        self.assertEqual((found.background, found.pronouns), ("Staff's.", "they/them"))
+
+    def test_the_form_says_what_is_wrong(self):
+        form = boxes(self.player.get(address(self.mine, "edit/")))
+        for sent, message in (
+            (form, "You didn&#x27;t change anything."),
+            (form | {"state": "x", "name": "Wren"}, "This form couldn&#x27;t be read"),
+            (form | {"name": "   "}, "The character needs a name."),
+            (form | {"name": "Wr\u202een"}, "turn the direction of writing round."),
+        ):
+            with self.subTest(message):
+                self.assertContains(self.player.post(address(self.mine, "edit/"), sent), message)
+        self.assertEqual(stored(self.mine).name, "Robin")
+
+    def test_an_edit_of_a_character_deleted_meanwhile_is_kept(self):
+        form = boxes(self.player.get(address(self.mine, "edit/")))
+        sheets.delete(self.mine, by=acting(self.player.person))
+        response = self.player.post(address(self.mine, "edit/"), form | {"background": "Mine."})
+        self.assertContains(response, "none of your change was applied")
+        self.assertNotContains(response, "Born by the river.")
+        self.assertEqual(AwaitingMerge.objects.get().submitted, "Mine.")
+        unchanged = self.player.post(address(self.mine, "edit/"), form)
+        self.assertContains(unchanged, "This character has been deleted.")
+        self.assertNotContains(unchanged, "Born by the river.")
+        for then in ("", "edit/", "skills/", "staff-notes/"):
+            self.assertEqual(self.staff.get(address(self.mine, then)).status_code, 404)
+
+
+class SkillPageTests(SheetPageTestCase):
+    def test_picking_swapping_and_taking_off(self):
+        skills = address(self.mine, "skills/")
+        shown = self.player.get(skills)
+        self.assertIn("0 of 2 skills.", words(shown))
+        self.assertContains(shown, f'<option value="{self.swimming.pk}">Swimming</option>')
+        self.assertRedirects(self.pick(self.player, self.swimming), skills)
+        shown = self.player.get(skills)
+        self.assertIn("1 of 2 skills.", words(shown))
+        self.assertIn("You can change this until this character is approved.", words(shown))
+        self.assertContains(shown, f'href="/skills/{self.swimming.pk}/"')
+        held = holding(self.mine, self.swimming)
+        # One that is held isn't offered again.
+        self.assertNotContains(shown, f'<option value="{self.swimming.pk}">')
+        sent = {"action": "swap", "held": str(held.pk), "skill": str(self.climbing.pk)}
+        self.assertRedirects(self.player.post(skills, sent), skills)
+        self.assertEqual(names(self.mine), ["Climbing"])
+        held = holding(self.mine, self.climbing)
+        sent = {"action": "drop", "held": str(held.pk)}
+        self.assertRedirects(self.player.post(skills, sent), skills)
+        self.assertEqual(names(self.mine), [])
+        again = self.player.post(skills, sent)
+        self.assertContains(again, "That skill isn&#x27;t on this sheet any more.")
+
+    def test_what_is_wrong_with_what_was_sent(self):
+        theirs = character(self.other.person, "Wren")
+        self.pick(self.other, self.swimming, on=theirs)
+        held = holding(theirs, self.swimming)
+        gone = "That skill isn&#x27;t on this sheet any more."
+        choose = "Choose a skill first."
+        for sent, message in (
+            ({"action": "drop", "held": str(held.pk)}, gone),
+            ({"action": "swap", "held": str(held.pk), "skill": str(self.climbing.pk)}, gone),
+            ({"action": "drop", "held": "not-an-id"}, gone),
+            ({"action": "drop"}, gone),
+            ({"action": "add", "skill": ""}, choose),
+            ({"action": "add", "skill": "not-an-id"}, choose),
+            ({}, choose),
+        ):
+            with self.subTest(sent):
+                response = self.player.post(address(self.mine, "skills/"), sent)
+                self.assertContains(response, message)
+        self.assertEqual((names(self.mine), names(theirs)), ([], ["Swimming"]))
+
+    def test_the_cap_is_said_and_no_more_is_offered(self):
+        skill_cap(1)
+        self.pick(self.player, self.swimming)
+        shown = self.player.get(address(self.mine, "skills/"))
+        self.assertIn("This character can't have another skill: the cap is 1.", words(shown))
+        self.assertNotContains(shown, "Add a skill")
+        # Sent all the same, as from another tab.
+        response = self.pick(self.player, self.climbing)
+        self.assertContains(response, "The skill cap is 1, so that skill wasn&#x27;t added.")
+        self.assertEqual(names(self.mine), ["Swimming"])
+
+    def test_each_skill_says_whether_it_is_locked(self):
+        checked_in = []
+        self.enterContext(
+            mock.patch("characters.sheets.checked_in_since", lambda *_: bool(checked_in))
+        )
+        skill_cap(4)
+        self.pick(self.player, self.swimming)
+        approved(self.mine, self.approver.person)
+        self.pick(self.player, self.climbing)
+        for then in ("", "skills/"):
+            with self.subTest(then):
+                shown = words(self.player.get(address(self.mine, then)))
+                self.assertIn("Locked: only staff can change it.", shown)
+                self.assertIn("You can change this until you are checked in at an event.", shown)
+                staff = words(self.staff.get(address(self.mine, then)))
+                self.assertIn("Locked for the player. As staff, you can still change it.", staff)
+                self.assertIn(
+                    "The player can change this until they are checked in at an event.", staff
+                )
+        # A locked one has no button for its player, and has one for staff.
+        locked = holding(self.mine, self.swimming)
+        unlocked = holding(self.mine, self.climbing)
+        shown = self.player.get(address(self.mine, "skills/"))
+        self.assertNotContains(shown, str(locked.pk))
+        self.assertContains(shown, str(unlocked.pk))
+        self.assertContains(self.staff.get(address(self.mine, "skills/")), str(locked.pk))
+        checked_in.append(True)
+        shown = self.player.get(address(self.mine, "skills/"))
+        self.assertNotContains(shown, str(unlocked.pk))
+        self.assertNotIn("until you are checked in", words(shown))
+        response = self.player.post(
+            address(self.mine, "skills/"), {"action": "drop", "held": str(unlocked.pk)}
+        )
+        self.assertContains(response, "That skill is locked, so only staff can change it.")
+        change("players-change-skills", True, by=SYSTEM)
+        shown = words(self.player.get(address(self.mine)))
+        self.assertIn("You can change this.", shown)
+        self.assertNotIn("Locked", shown)
+
+    def test_a_custom_skill_is_shown_on_the_sheet_without_a_link(self):
+        self.pick(self.giver, self.fire)
+        for then in ("", "skills/"):
+            shown = self.player.get(address(self.mine, then))
+            self.assertIn("Firewalking", words(shown))
+            self.assertIn("Walk on coals.", words(shown))
+            self.assertIn("Custom skill.", words(shown))
+            self.assertNotContains(shown, f"/skills/{self.fire.pk}/")
+            self.assertContains(self.staff.get(address(self.mine, then)), f"/skills/{self.fire.pk}/")
+        self.assertEqual(self.player.get(f"/skills/{self.fire.pk}/").status_code, 404)
+
+    def test_a_deleted_skill_is_left_out(self):
+        self.pick(self.player, self.swimming)
+        save(Delete(self.swimming), by=SYSTEM)
+        for then in ("", "skills/"):
+            self.assertNotContains(self.player.get(address(self.mine, then)), "Swimming")
+
+    def test_staff_who_are_over_the_cap_see_a_flag(self):
+        self.pick(self.player, self.swimming)
+        self.pick(self.player, self.climbing)
+        flag = "Over the skill cap: 2 skills count, and the cap is 1."
+        self.assertNotIn("Over the skill cap", words(self.staff.get(address(self.mine))))
+        skill_cap(1)
+        for url in (address(self.mine), address(self.mine, "skills/"), LIST):
+            self.assertIn(flag, words(self.staff.get(url)), url)
+            self.assertNotIn("Over the skill cap", words(self.player.get(url)), url)
+        self.assertEqual(names(self.mine), ["Climbing", "Swimming"])
+
+
+class ListAndDeleteTests(SheetPageTestCase):
+    def test_the_list(self):
+        theirs = character(self.other.person, "Wren")
+        waiting = submitted(character(self.other.person, "Yarrow"))
+        npc = character(self.staff.person, "The Miller", npc=True)
+        mine = words(self.player.get(LIST))
+        self.assertIn("Your characters Robin", mine)
+        self.assertNotIn("Everyone", mine)
+        for name in ("Wren", "Yarrow", "Miller"):
+            self.assertNotIn(name, mine)
+        page = self.staff.get(LIST)
+        seen = words(page)
+        everyones = seen[seen.index("Everyone") :]
+        # Those awaiting approval first, then by name.
+        self.assertLess(everyones.index("Yarrow"), everyones.index("Robin"))
+        self.assertLess(everyones.index("Robin"), everyones.index("Wren"))
+        self.assertIn("Player: Dee", everyones)
+        self.assertNotIn("Miller", seen)  # NPCs' pages are a later piece
+        for made in (self.mine, theirs, waiting):
+            self.assertContains(page, f'href="{address(made)}"')
+        self.assertNotContains(page, address(npc))
+
+    def test_deleting_asks_first(self):
+        set_(notes_of(self.mine), text=NOTE)
+        asked = self.player.post(address(self.mine, "delete/"))
+        self.assertContains(asked, "Delete “<bdi>Robin</bdi>”?")
+        self.assertNotIn("note", words(asked).lower())
+        self.assertFalse(stored(self.mine).deleted)
+        self.assertRedirects(self.player.get(address(self.mine, "delete/")), address(self.mine))
+        self.assertFalse(stored(self.mine).deleted)
+        response = self.player.post(address(self.mine, "delete/"), {"confirm": "1"})
+        self.assertRedirects(response, LIST)
+        self.assertTrue(stored(self.mine).deleted)
+        self.assertTrue(notes_of(self.mine).deleted)
+
+    def test_only_a_speculative_one_is_offered_and_deleted(self):
+        set_(self.mine, standing="active")
+        shown = self.player.get(address(self.mine))
+        self.assertNotContains(shown, address(self.mine, "delete/"))
+        self.assertIn("Standing: Active", words(shown))
+        for client in (self.player, self.staff):
+            response = client.post(address(self.mine, "delete/"), {"confirm": "1"})
+            self.assertContains(response, "Only a speculative character can be deleted.")
+        self.assertFalse(stored(self.mine).deleted)
+        set_(self.mine, standing="speculative")
+        self.assertRedirects(
+            self.staff.post(address(self.mine, "delete/"), {"confirm": "1"}), LIST
+        )
