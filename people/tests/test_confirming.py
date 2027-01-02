@@ -7,7 +7,8 @@ from unittest import mock
 from django.test import Client
 from django.utils import timezone
 
-from core import ops
+from core import access, ops
+from core.access import NeedsTags
 from core.grants import give
 from core.models import AwaitingMerge, Change
 from core.save import SYSTEM, Actor, Delete, Purge, Refusal, Restore, Update, save, versions
@@ -15,7 +16,7 @@ from core.testing import BunnyTestCase
 from first_run import setup
 from mail import queue
 from mail.models import Email
-from people import asking, links, temporary
+from people import asking, confirming, links, temporary
 from people.models import Person, SecretLink
 from people.tests.helpers import (
     RIGHT,
@@ -248,6 +249,15 @@ class SendAnotherTests(ConfirmingTestCase):
         self.assertIsNone(self.signed_in_as(client))
         self.assertFalse(self.confirmed(self.cy))
 
+    def test_none_is_sent_if_it_is_no_longer_wanted_or_cannot_be(self):
+        # Looked at again where it is queued, whatever the page found a moment before.
+        ops.change("email-address", "", by=SYSTEM)
+        self.assertFalse(confirming.send_again(self.cy))
+        ops.change("email-address", SENDER, by=SYSTEM)
+        save(Update(self.cy, {"email_unconfirmed": False}), by=SYSTEM)
+        self.assertFalse(confirming.send_again(self.cy))
+        self.assertFalse(Email.objects.exists())
+
     def test_confirmed_meanwhile_just_signs_in(self):
         save(Update(self.cy, {"email_unconfirmed": False}), by=SYSTEM)
         client, response = self.send()
@@ -346,6 +356,12 @@ class LinkTests(ConfirmingTestCase):
         self.assert_dead(Client().get(self.path))
         self.assert_dead(Client().post(self.path))
         self.assertFalse(self.confirmed(self.cy))
+
+    def test_a_link_for_an_address_confirmed_some_other_way_does_nothing(self):
+        # As a password chosen through an emailed link will do.
+        save(Update(self.cy, {"email_unconfirmed": False}), by=SYSTEM)
+        self.assert_dead(Client().get(self.path))
+        self.assert_dead(Client().post(self.path))
 
     def test_two_requests_with_one_link_at_the_same_moment(self):
         def the_other():
@@ -527,5 +543,19 @@ class CorrectingTests(ConfirmingTestCase):
             self.assertEqual(response.status_code, 200)
             self.assertNotContains(response, TYPO)
             self.assertNotContains(response, NOT_YET)
+        # Nor where contact details are held closer than names, on the page to correct one
+        # either, or after setting a temporary password.
+        rule = (NeedsTags("TagAdmin"), "see how to reach someone")
+        with mock.patch.dict(access._declared, {"person.read_contact": rule}):
+            page = f"/people/{self.cy.pk}/temporary-password/"
+            seen = self.staff.get(page).context["seen"]
+            shown = [self.staff.get("/people/"), self.staff.get(self.page)]
+            made = self.staff.post(page, {"seen": seen})
+            self.assertTrue(made.context["password"])
+            for response in [*shown, made]:
+                self.assertContains(response, "<bdi>Cy</bdi>")
+                self.assertNotContains(response, TYPO)
+                self.assertNotContains(response, NOT_YET)
+                self.assertNotContains(response, "First they open the link")
         Client().post(self.old_link)
         self.assertNotContains(self.staff.get("/people/"), NOT_YET)
