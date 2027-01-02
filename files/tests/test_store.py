@@ -218,7 +218,7 @@ class MigrateTests(BunnyTransactionTestCase):
         self.main = self.data / "bunnyarchives.sqlite3"
         self.files = self.data / "bunnyarchives-files.sqlite3"
 
-    def manage(self, *arguments, must_exist=False):
+    def manage(self, *arguments, must_exist=False, ends=0):
         env = {
             name: value
             for name, value in os.environ.items()
@@ -235,8 +235,26 @@ class MigrateTests(BunnyTransactionTestCase):
             text=True,
             timeout=300,
         )
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        return done.stdout
+        self.assertEqual(done.returncode, ends, done.stdout + done.stderr)
+        return done.stdout + done.stderr
+
+    def shell(self, code, **how):
+        return self.manage("shell", "-v", "0", "--no-imports", "-c", code, **how)
+
+    def lose_the_files(self):
+        for path in self.data.glob("bunnyarchives-files.sqlite3*"):
+            path.unlink()
+
+    def a_server_from_before_files(self):
+        """A main database that has no file database and no record of one, on a set-up site."""
+        self.manage("migrate", "-v", "0")
+        self.shell(
+            "from django.db import connection\n"
+            "connection.cursor().execute(\"DELETE FROM django_migrations WHERE app = 'files'\")\n"
+            "from first_run.testing import set_up_site\n"
+            "set_up_site()\n"
+        )
+        self.lose_the_files()
 
     def tables(self, path):
         opened = sqlcipher.connect(path)
@@ -259,16 +277,43 @@ class MigrateTests(BunnyTransactionTestCase):
 
     def test_migrate_makes_it_on_a_server_from_before_files(self):
         # Such a server has the main database, and makes no database again by itself.
-        self.manage("migrate", "-v", "0")
-        self.manage(
-            "shell", "-v", "0", "--no-imports", "-c",
-            "from django.db import connection\n"
-            "connection.cursor().execute(\"DELETE FROM django_migrations WHERE app = 'files'\")",
-        )
-        for path in self.data.glob("bunnyarchives-files.sqlite3*"):
-            path.unlink()
+        self.a_server_from_before_files()
         self.manage("migrate", "-v", "0", must_exist=True)
         self.assertIn("files_storedfile", self.tables(self.files))
+
+    def test_a_first_update_cut_off_anywhere_can_be_run_again(self):
+        # Killed as the change is noted: in the main database, then in the file one.
+        for alias in ("default", "files"):
+            with self.subTest(alias):
+                self.data = self.data.with_name(f"cut-off-{alias}")
+                self.main = self.data / "bunnyarchives.sqlite3"
+                self.files = self.data / "bunnyarchives-files.sqlite3"
+                self.a_server_from_before_files()
+                self.shell(
+                    "import os\n"
+                    "from django.core.management import call_command\n"
+                    "from django.db.migrations.recorder import MigrationRecorder\n"
+                    "real = MigrationRecorder.record_applied\n"
+                    "def die(self, app, name):\n"
+                    f"    if app == 'files' and self.connection.alias == '{alias}':\n"
+                    "        os._exit(9)\n"
+                    "    real(self, app, name)\n"
+                    "MigrationRecorder.record_applied = die\n"
+                    "call_command('migrate', verbosity=0)\n",
+                    must_exist=True,
+                    ends=9,
+                )
+                self.manage("migrate", "-v", "0", must_exist=True)
+                self.assertIn("files_filebytes", self.tables(self.files))
+
+    def test_one_lost_from_a_server_that_is_set_up_is_not_made_again(self):
+        self.a_server_from_before_files()
+        self.manage("migrate", "-v", "0", must_exist=True)
+        self.lose_the_files()
+        # Nothing on the site says which files are in use, so nobody can say none was.
+        said = self.manage("migrate", "-v", "0", must_exist=True, ends=1)
+        self.assertIn("sudo bunny restore --replace", said)
+        self.assertFalse(self.files.exists())
 
     def test_migrate_brings_an_older_file_database_up_to_date(self):
         self.manage("migrate", "-v", "0")
@@ -283,7 +328,7 @@ class MigrateTests(BunnyTransactionTestCase):
         self.assertIn("files_storedfile", self.tables(self.files))
 
 
-class LostTests(BunnyTransactionTestCase):
+class LostCase(BunnyTransactionTestCase):
     """The file database gone, on a server (must_exist), with "manage.py migrate" run."""
 
     def setUp(self):
@@ -297,24 +342,71 @@ class LostTests(BunnyTransactionTestCase):
         self.addCleanup(files.close)  # before the names are put back
         self.used = []
         self.enterContext(mock.patch.object(store, "_users", []))
+
+    def say_what_is_in_use(self):
         store.add_user(lambda: list(self.used))
 
+    def make_one_without_tables(self):
+        opened = sqlcipher.connect(self.path)
+        opened.execute(f"""PRAGMA key = "x'{get_key("database")}'" """)
+        opened.execute("PRAGMA journal_mode=WAL")
+        opened.execute("CREATE TABLE made_up (at)")
+        opened.execute("DROP TABLE made_up")
+        opened.commit()
+        opened.close()
+        self.assertGreater(self.path.stat().st_size, 0)
+
+    def assert_refused(self):
+        before = self.path.read_bytes() if self.path.exists() else None
+        with self.assertRaises(CommandError) as refused:
+            call_command("migrate", verbosity=0)
+        said = str(refused.exception)
+        for part in (str(self.path), "whoever writes the program", "sudo bunny restore --replace"):
+            self.assertIn(part, said)
+        connections["files"].close()
+        # Still gone, or still as it was.
+        self.assertEqual(self.path.read_bytes() if self.path.exists() else None, before)
+
+    def assert_made(self):
+        call_command("migrate", verbosity=0)
+        self.assertIs(connections["files"].settings_dict["OPTIONS"]["must_exist"], True)
+        kept = store.keep(b"made up")
+        self.assertEqual(store.read(kept), b"made up")
+
+
+class LostTests(LostCase):
+    """On a site that is set up."""
+
     def test_a_lost_file_database_is_not_quietly_replaced(self):
+        self.say_what_is_in_use()
         self.used = [uuid.uuid4()]
         for name, before in (("gone", None), ("emptied", b"")):
             with self.subTest(name):
                 if before is not None:
                     self.path.write_bytes(before)
-                with self.assertRaises(CommandError) as refused:
-                    call_command("migrate", verbosity=0)
-                said = str(refused.exception)
-                for part in (str(self.path), "restore", "sudo bunny restore --replace"):
-                    self.assertIn(part, said)
-                # Still gone, or still empty.
-                left = self.path.stat().st_size if self.path.exists() else None
-                self.assertEqual(left, None if before is None else 0)
+                self.assert_refused()
         with self.assertRaisesMessage(Exception, "no database"):
             store.read(self.used[0])
+
+    def test_nor_when_there_is_nothing_to_say_what_is_in_use(self):
+        self.assert_refused()
+
+    def test_one_without_its_tables_is_missing_too(self):
+        self.say_what_is_in_use()
+        self.used = [uuid.uuid4()]
+        self.make_one_without_tables()
+        self.assert_refused()
+
+    def test_reading_from_a_lost_one_does_not_make_it_pass_for_there(self):
+        # Without must_exist, as on a developer's computer, reading makes an empty file.
+        self.say_what_is_in_use()
+        self.used = [uuid.uuid4()]
+        with mock.patch.dict(connections["files"].settings_dict["OPTIONS"], must_exist=False):
+            with self.assertRaises(DatabaseError):
+                store.read(self.used[0])
+            connections["files"].close()
+            self.assertTrue(self.path.exists())
+            self.assert_refused()
 
     def test_if_what_is_in_use_cannot_be_found_out_none_is_made(self):
         def broken():
@@ -326,11 +418,21 @@ class LostTests(BunnyTransactionTestCase):
         self.assertFalse(self.path.exists())
 
     def test_one_that_nothing_names_a_file_in_is_made(self):
-        call_command("migrate", verbosity=0)
-        self.assertGreater(self.path.stat().st_size, 0)
-        self.assertIs(connections["files"].settings_dict["OPTIONS"]["must_exist"], True)
-        kept = store.keep(b"made up")
-        self.assertEqual(store.read(kept), b"made up")
+        self.say_what_is_in_use()
+        self.assert_made()
+
+
+class LostBeforeSetupTests(LostCase):
+    """An install cut off before the site was set up holds no files, and must be able to end."""
+
+    set_up_site = False
+
+    def test_it_is_made(self):
+        self.assert_made()
+
+    def test_one_without_its_tables_is_brought_up_to_date(self):
+        self.make_one_without_tables()
+        self.assert_made()
 
 
 class ForgettingTests(InUseTestCase):
