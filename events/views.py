@@ -15,14 +15,14 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.access import AnyOf, InStatus, NeedsTags, SignedIn, declare, may
-from core.editing import Unreadable, changed, loaded
+from core.editing import Unreadable, changed, loaded, reloaded
 from core.merge import Refused, save_or_keep
 from core.pages import page, require
 from core.save import Create, Delete, Refusal, save
 from core.status import DRAFT, WORKING, move
 from core.views.warning import note_saved, nothing_changed, saved_just_now
 from events.models import Event
-from events.rules import LARGEST_CAPACITY, PUBLISHED, STEPS, WRONG_YEAR, YEARS
+from events.rules import LARGEST_CAPACITY, NEEDS_NAME, PUBLISHED, STEPS, WRONG_YEAR, YEARS
 
 _STAFF = AnyOf(NeedsTags("Staff"), NeedsTags("EventCreator"))  # who sees what players don't
 
@@ -37,10 +37,19 @@ declare("event.delete", NeedsTags("EventCreator"), "delete a Draft event")
 UNCHANGED = "You didn't change anything."
 UNREADABLE = "This form couldn't be read, so nothing was changed. Here it is as things are now."
 DELETED = "This event has been deleted."
+MOVED = (
+    "This event has changed since you opened this form, so the boxes you didn't change now "
+    "show what is stored."
+)
 # A form's times mean something only in the zone it was drawn in.
 ZONE_CHANGED = (
     "The time zone has changed since you opened this form, so nothing was saved. Check the "
     "times, which are now in the new zone."
+)
+# The same, of a form to change an event, whose times can be filled in again.
+TIMES_RELOADED = (
+    "The time zone has changed since you opened this form, so nothing was saved. The times now "
+    "show what is stored, in the new zone: check them."
 )
 
 
@@ -67,11 +76,18 @@ class _Text(forms.CharField):
         return super().to_python(value).replace("\r\n", "\n")
 
 
-def _text(label, longest, *, strip=False):
-    """Not trimmed unless asked, so that an untouched box is left as it was saved."""
-    at_most = {"max_length": f"{longest:,} characters at most."}
+def _text(label, longest, *, strip=False, needed=""):
+    """Not trimmed unless asked, so that an untouched box is left as it was saved.
+
+    `needed`, if given, says that the box may not be left empty.
+    """
+    messages = {"max_length": f"{longest:,} characters at most.", "required": needed}
     return _Text(
-        label=label, required=False, max_length=longest, strip=strip, error_messages=at_most
+        label=label,
+        required=bool(needed),
+        max_length=longest,
+        strip=strip,
+        error_messages=messages,
     )
 
 
@@ -91,7 +107,7 @@ class EventForm(forms.Form):
     """What the boxes may hold. What an event may be is events.rules's to say."""
 
     # A name can't be saved with a space at either end, so trimming one alters nothing stored.
-    name = _text("Name", _length("name"), strip=True)
+    name = _text("Name", _length("name"), strip=True, needed=NEEDS_NAME)
     starts_at = _time("Start")
     ends_at = _time("End")
     place = _text("Place", _length("place"))
@@ -110,13 +126,14 @@ class EventForm(forms.Form):
 
     def messages(self):
         return [
-            f"{self.fields[box].label}: {told}"
+            told if told == NEEDS_NAME else f"{self.fields[box].label}: {told}"  # a sentence
             for box, errors in self.errors.items()
             for told in errors
         ]
 
 
 PARTS = tuple(EventForm.base_fields)  # the parts the edit form shows
+TIMES = ("starts_at", "ends_at")  # those whose boxes mean something only in one zone
 
 
 @page("event.list")
@@ -211,10 +228,28 @@ def _edit_posted(request, event):
             return gone()
         return _form(request, event, _typed(request), state=state, errors=errors)
 
-    if request.POST.get("zone") != _zone():
-        return afresh(ZONE_CHANGED)
+    def partly(new_state, kept, errors):
+        """The form with the boxes `kept` as typed, and the rest as `event` is now."""
+        if event.deleted:
+            return gone()
+        typed = _typed(request)
+        boxes = _stored(event) | {name: typed[name] for name in kept}
+        return _form(request, event, boxes, state=new_state, errors=errors)
+
     form = EventForm(request.POST)
-    if not form.is_valid():
+    valid = form.is_valid()
+    if request.POST.get("zone") != _zone():
+        # The times can't be read. Keep what was typed in the other boxes.
+        read = {name: value for name, value in form.cleaned_data.items() if name not in TIMES}
+        try:
+            update = changed(state, event, read)
+            unread = set(PARTS) - set(TIMES) - set(read)  # what can't be read was typed in
+            kept = unread | set(update.values if update else ())
+            new_state, _ = reloaded(state, event, kept)
+        except Unreadable:
+            return afresh(UNREADABLE)
+        return partly(new_state, kept, [TIMES_RELOADED])
+    if not valid:
         return again(form.messages())
     try:
         update = changed(state, event, form.cleaned_data)
@@ -225,6 +260,10 @@ def _edit_posted(request, event):
     try:
         done = save_or_keep(update, by=request.viewer.actor())
     except Refusal as refusal:
+        # What it says may be about a box that now shows something other than is stored.
+        new_state, moved = reloaded(state, event, update.values)
+        if moved:
+            return partly(new_state, update.values, [str(refusal), MOVED])
         return again([str(refusal)])
     if isinstance(done, Refused):
         return _kept(request, event.pk, done)
@@ -297,12 +336,17 @@ def _zone() -> str:
 def _loaded_form(request, event, errors=()):
     """The edit form, with what is stored now."""
     state = loaded(event, PARTS)  # which brings `event` up to date, so fill in the boxes after
+    return _form(request, event, _stored(event), state=state, errors=errors)
+
+
+def _stored(event) -> dict:
+    """What the boxes hold for `event` as it is."""
     boxes = {name: getattr(event, name) for name in PARTS}
-    for name in ("starts_at", "ends_at"):
+    for name in TIMES:
         boxes[name] = timezone.localtime(boxes[name]).strftime("%Y-%m-%dT%H:%M")
     if boxes["capacity"] is None:
         boxes["capacity"] = ""
-    return _form(request, event, boxes, state=state, errors=errors)
+    return boxes
 
 
 def _typed(request) -> dict:

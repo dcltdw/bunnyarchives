@@ -4,8 +4,10 @@ import datetime
 import uuid
 
 from django.core import signing
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
-from core.editing import Unreadable, changed, loaded
+from core.editing import Unreadable, changed, loaded, reloaded
 from core.merge import Refused, save_or_keep
 from core.models import AwaitingMerge
 from core.save import SYSTEM, Actor, Create, Delete, Update, save, versions
@@ -88,10 +90,22 @@ class EditingTests(BunnyTestCase):
         update = changed(state, self.stored(), boxes | {"title": "Lunch"})
         self.assertEqual(update.based_on, {"title": shown["title"]})
 
-    def test_a_part_the_form_did_not_show_is_left_alone(self):
+    def test_a_part_the_form_did_not_show_is_a_mistake_in_the_program(self):
+        """Dropping it would lose what was typed, and say nothing."""
         state, boxes = self.form()
-        update = changed(state, self.stored(), boxes | {"allergy": "none", "title": "Dinner"})
-        self.assertEqual(update.values, {"title": "Dinner"})
+        with self.assertRaises(ValueError) as refused:
+            changed(state, self.stored(), boxes | {"allergy": "made-up secret"})
+        self.assertIn("allergy", str(refused.exception))
+        self.assertNotIn("made-up secret", str(refused.exception))
+        self.assertEqual(self.stored().allergy, "made-up nuts")
+
+    def test_loading_takes_no_write_lock(self):
+        """Opening a form mustn't make everyone who is saving wait."""
+        record = self.stored()
+        with CaptureQueriesContext(connection) as queries:
+            loaded(record, PARTS)
+        # One query, which sees the values and their versions at one moment.
+        self.assertEqual([q["sql"].split()[0] for q in queries], ["SELECT"])
 
     def test_times_and_dates_are_compared_as_such(self):
         moment = datetime.datetime(2027, 1, 2, 23, 4, tzinfo=datetime.UTC)
@@ -121,6 +135,42 @@ class EditingTests(BunnyTestCase):
         save(Update(self.note, {"title": "Dinner"}, versions(self.note)), by=SYSTEM)
         loaded(stale, PARTS)
         self.assertEqual(stale.title, "Dinner")
+
+    def test_reloading_says_whether_anything_shown_has_changed(self):
+        state, _ = self.form()
+        self.assertFalse(reloaded(state, self.stored(), ("body",))[1])
+        self.send(self.form(), ada, title="Dinner")
+        self.assertTrue(reloaded(state, self.stored(), ("body",))[1])
+
+    def test_a_form_shown_again_takes_what_was_not_typed_in_as_it_is_now(self):
+        state, boxes = self.form()
+        stale = self.stored()
+        self.send(self.form(), ada, title="Dinner", status="old")
+        state, _ = reloaded(state, stale, ("body",))
+        self.assertEqual((stale.title, stale.status), ("Dinner", "old"))  # to fill the boxes from
+        now = {name: getattr(stale, name) for name in PARTS}
+        update = changed(state, self.stored(), now | {"body": "Stew"})
+        self.assertEqual(update.values, {"body": "Stew"})
+        self.assertNotIsInstance(save_or_keep(update, by=bea), Refused)
+
+    def test_a_box_typed_in_is_still_a_change_after_the_form_is_shown_again(self):
+        """And still one made to what was shown when it was typed in."""
+        state, boxes = self.form()
+        self.send(self.form(), ada, title="Dinner")
+        state, _ = reloaded(state, self.stored(), ("title",))
+        update = changed(state, self.stored(), boxes | {"title": "Lunch"})
+        self.assertIsInstance(save_or_keep(update, by=bea), Refused)
+        self.assertEqual(self.stored().title, "Dinner")
+
+    def test_only_a_state_of_this_record_is_reloaded(self):
+        state, _ = self.form()
+        other = Note(title="Other")
+        save(Create(other), by=SYSTEM)
+        for sent, record in (("", self.note), (state, other)):
+            with self.assertRaises(Unreadable):
+                reloaded(sent, record, ())
+        with self.assertRaises(ValueError):
+            reloaded(state, self.stored(), ("allergy",))
 
     def test_an_altered_state_or_another_records_is_unreadable(self):
         state, boxes = self.form()

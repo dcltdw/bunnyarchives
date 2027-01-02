@@ -17,20 +17,28 @@ _UNSEEN_MARKS = frozenset(
 )
 
 
+def check_line(value, what):
+    """Refuse what would break out of its line, or turn the direction of writing round.
+
+    `what` begins the message, such as "A name".
+    """
+    # Zl and Zp are the line and paragraph separators, which break a line too.
+    if any(unicodedata.category(character) in ("Cc", "Zl", "Zp") for character in value):
+        raise ValidationError(
+            f"{what} can't have tabs, line breaks or other control characters in it."
+        )
+    if _TURN_WRITING_ROUND.intersection(value):
+        raise ValidationError(
+            f"{what} can't have characters that turn the direction of writing round."
+        )
+
+
 def check_name(value):
     """Refuse a name that would be altered, would mislead or can't be seen.
 
     Other hidden characters are left alone, as some names are spelled with them.
     """
-    # Zl and Zp are the line and paragraph separators, which break a line too.
-    if any(unicodedata.category(character) in ("Cc", "Zl", "Zp") for character in value):
-        raise ValidationError(
-            "A name can't have tabs, line breaks or other control characters in it."
-        )
-    if _TURN_WRITING_ROUND.intersection(value):
-        raise ValidationError(
-            "A name can't have characters that turn the direction of writing round."
-        )
+    check_line(value, "A name")
     # Letters, numbers, punctuation and symbols can be seen.
     if not any(
         unicodedata.category(character)[0] in "LNPS" and character not in _SHOW_AS_BLANK

@@ -62,6 +62,9 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "bunnyarchives.settings")
 
 application = LimitedRequests(get_asgi_application())
 
+from core.access import check_declared  # noqa: E402  (only once Django is set up)
+
 # Django would load the pages at the first request. Loaded now, a mistake in who may see one
 # (see core.access.declare and core.pages) stops the site from starting.
 get_resolver().url_patterns
+check_declared()  # a rule for a part there isn't would be passed over

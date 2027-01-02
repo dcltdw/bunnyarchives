@@ -23,6 +23,7 @@ class RuleTests(BunnyTestCase):
 
     def test_what_an_event_may_be(self):
         good = {"name": "Spring Gathering", "starts_at": STARTS, "ends_at": STARTS + HOUR}
+        control = "The place can't have tabs, line breaks or other control characters in it."
         for wrong, message in (
             ({"name": ""}, "The event needs a name."),
             ({"name": "   "}, "The event needs a name."),
@@ -30,6 +31,13 @@ class RuleTests(BunnyTestCase):
             (
                 {"name": "Spring\nGathering"},
                 "A name can't have tabs, line breaks or other control characters in it.",
+            ),
+            ({"place": "The\nmill"}, control),
+            ({"place": "The\tmill"}, control),
+            ({"place": "The\u2028mill"}, control),
+            (
+                {"place": "The \u202emill"},
+                "The place can't have characters that turn the direction of writing round.",
             ),
             ({"ends_at": STARTS}, "The event has to end after it starts."),
             ({"ends_at": STARTS - HOUR}, "The event has to end after it starts."),
@@ -46,7 +54,14 @@ class RuleTests(BunnyTestCase):
             with self.subTest(wrong):
                 self.assert_refused(message, Create(Event(**good | wrong)))
         self.assertFalse(Event.all_objects.exists())
-        for right in ({}, {"capacity": 1}, {"capacity": 10_000}, {"capacity": None}):
+        for right in (
+            {},
+            {"place": ""},
+            {"place": "The old mill, by the ford"},
+            {"capacity": 1},
+            {"capacity": 10_000},
+            {"capacity": None},
+        ):
             with self.subTest(right):
                 save(Create(Event(**good | right)), by=SYSTEM)
         for name, value in (

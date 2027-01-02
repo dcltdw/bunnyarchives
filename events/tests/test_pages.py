@@ -4,8 +4,10 @@ import datetime
 import html
 import re
 import uuid
+from zoneinfo import ZoneInfo
 
 from django.test import Client
+from django.utils import timezone
 
 from core import ops
 from core.grants import take_away
@@ -225,6 +227,18 @@ class FormTests(PageTestCase):
                     )
         self.assertFalse(Event.all_objects.exists())
 
+    def test_a_missing_name_is_said_along_with_everything_else(self):
+        for name in ("", "   "):
+            response = self.send_new(name=name, starts_at="", capacity="many")
+            for message in (
+                "The event needs a name.",
+                "Start: give a date and a time.",
+                "Capacity: give a whole number, or leave it empty.",
+            ):
+                self.assertContains(response, f"<li>{message}</li>")
+            self.assertEqual(boxes(response)["name"], name)
+        self.assertFalse(Event.all_objects.exists())
+
     def test_the_place_the_description_and_the_capacity_may_be_left_empty(self):
         self.send_new(place="", description="", capacity="")
         made = Event.objects.get()
@@ -247,8 +261,6 @@ class FormTests(PageTestCase):
         made = Event.objects.get()
         self.assertEqual(made.starts_at, datetime.datetime(2035, 3, 3, 15, tzinfo=datetime.UTC))
         self.assertEqual(made.ends_at, datetime.datetime(2035, 3, 3, 23, 30, tzinfo=datetime.UTC))
-        for address in (self.address(made), "/events/"):
-            self.assertContains(self.client.get(address), "Saturday 3 March 2035, 10:00 EST")
         form = self.open_form(self.client, made)
         self.assertEqual(
             (form["starts_at"], form["ends_at"]), ("2035-03-03T10:00", "2035-03-03T18:30")
@@ -256,6 +268,34 @@ class FormTests(PageTestCase):
         before = versions(made)
         self.assertContains(self.send(self.client, made, form), "You didn&#x27;t change anything.")
         self.assertEqual(versions(made), before)
+
+    def test_the_date_and_the_zone_are_said_once_when_both_ends_share_them(self):
+        ops.change("time-zone", "America/New_York", by=SYSTEM)
+        for starts, ends, shown in (
+            ("2035-03-03T10:00", "2035-03-03T18:30", "Saturday 3 March 2035, 10:00 to 18:30 EST"),
+            (
+                "2035-03-02T18:00",
+                "2035-03-04T14:00",
+                "Friday 2 March 2035, 18:00 EST to Sunday 4 March 2035, 14:00 EST",
+            ),
+            (  # the clocks go forward between them
+                "2035-03-11T01:00",
+                "2035-03-11T05:00",
+                "Sunday 11 March 2035, 01:00 EST to Sunday 11 March 2035, 05:00 EDT",
+            ),
+        ):
+            with self.subTest(shown):
+                name = f"Moot of {starts}"
+                self.send_new(name=name, starts_at=starts, ends_at=ends)
+                made = Event.objects.get(name=name)
+                for address in (self.address(made), "/events/"):
+                    page = self.client.get(address).content.decode()
+                    words = " ".join(re.sub(r"<[^>]*>", "", page).split())
+                    self.assertIn(shown, words)
+                    for at, typed in ((made.starts_at, starts), (made.ends_at, ends)):
+                        machine = timezone.localtime(at, ZoneInfo("America/New_York"))
+                        self.assertTrue(machine.isoformat().startswith(typed))
+                        self.assertIn(f'<time datetime="{machine.isoformat()}">', page)
 
     def test_a_time_a_clock_change_skips_or_repeats_is_refused(self):
         ops.change("time-zone", "America/New_York", by=SYSTEM)
@@ -279,6 +319,38 @@ class FormTests(PageTestCase):
         self.assertEqual(boxes(response)["starts_at"], "2035-03-03T10:00")  # 15:00 UTC
         self.assertEqual(Event.objects.count(), 1)
         self.assertEqual((stored(made).place, stored(made).starts_at), ("", STARTS))
+
+    def test_a_zone_change_keeps_what_was_typed_except_the_times(self):
+        made = event(place="The mill", capacity=40)
+        edit = self.open_form(self.client, made)
+        save(Update(made, {"place": "The ford"}, versions(made)), by=SYSTEM)  # someone else
+        ops.change("time-zone", "America/New_York", by=SYSTEM)
+        typed = {"description": "Bring a cup.", "capacity": "many", "name": ""}
+        response = self.send(self.client, made, edit, starts_at="2035-03-03T16:00", **typed)
+        self.assertContains(response, "The time zone has changed")
+        shown = boxes(response)
+        for name, value in typed.items():
+            self.assertEqual(shown[name], value)
+        self.assertEqual(shown["place"], "The ford")  # not typed in, so as it is now
+        self.assertEqual(shown["starts_at"], "2035-03-03T10:00")  # what is stored, in the new zone
+        self.assertEqual(shown["ends_at"], "2035-03-03T18:00")
+        self.assertEqual(shown["zone"], "America/New_York")
+        response = self.send(self.client, made, shown, name="Early Spring", capacity="50")
+        self.assertRedirects(response, self.address(made), fetch_redirect_response=False)
+        now = stored(made)
+        self.assertEqual(
+            (now.name, now.place, now.description, now.capacity, now.starts_at),
+            ("Early Spring", "The ford", "Bring a cup.", 50, STARTS),
+        )
+        self.assertFalse(AwaitingMerge.objects.exists())
+
+    def test_a_zone_change_and_a_form_that_cannot_be_read_shows_what_is_stored(self):
+        made = event()
+        edit = self.open_form(self.client, made)
+        ops.change("time-zone", "America/New_York", by=SYSTEM)
+        response = self.send(self.client, made, edit, state="altered", place="The barn")
+        self.assertContains(response, "This form couldn&#x27;t be read")
+        self.assertEqual(boxes(response)["place"], "")
 
 
 class PublishAndDeleteTests(PageTestCase):
@@ -382,6 +454,37 @@ class EditTogetherTests(PageTestCase):
         self.assertContains(shown, "3 March 2035, 12:00 EST")  # theirs
         self.assertContains(shown, "3 March 2035, 11:00 EST")  # stored
         self.assertContains(self.bea.get("/awaiting-merge/"), "Event: start")
+
+    def test_an_error_about_what_someone_else_changed_shows_it_as_it_is_now(self):
+        one, two = self.open_form(self.ada, self.made), self.open_form(self.bea, self.made)
+        self.send(self.ada, self.made, one, starts_at="2035-03-03T22:00")
+        response = self.send(self.bea, self.made, two, ends_at="2035-03-03T21:00")
+        self.assertContains(response, "The event has to end after it starts.")
+        self.assertContains(response, "This event has changed since you opened this form")
+        shown = boxes(response)
+        self.assertEqual(
+            (shown["starts_at"], shown["ends_at"], shown["capacity"]),
+            ("2035-03-03T22:00", "2035-03-03T21:00", "40"),
+        )
+        response = self.send(self.bea, self.made, shown, starts_at="2035-03-03T20:00")
+        self.assertRedirects(response, self.address(self.made), fetch_redirect_response=False)
+        now = stored(self.made)
+        self.assertEqual((now.starts_at.hour, now.ends_at.hour), (20, 21))
+        self.assertFalse(AwaitingMerge.objects.exists())
+
+    def test_what_was_typed_is_still_a_change_after_such_an_error(self):
+        one, two = self.open_form(self.ada, self.made), self.open_form(self.bea, self.made)
+        self.send(self.ada, self.made, one, starts_at="2035-03-03T22:00")
+        shown = boxes(self.send(self.bea, self.made, two, ends_at="2035-03-03T21:00"))
+        again = self.send(self.bea, self.made, shown)
+        self.assertContains(again, "The event has to end after it starts.")
+        self.assertNotContains(again, "This event has changed")  # it hasn't, since this form
+        three = self.open_form(self.ada, self.made)
+        self.send(self.ada, self.made, three, starts_at="2035-03-03T15:00")
+        response = self.send(self.bea, self.made, boxes(again))
+        self.assertRedirects(response, self.address(self.made), fetch_redirect_response=False)
+        now = stored(self.made)
+        self.assertEqual((now.starts_at.hour, now.ends_at.hour), (15, 21))
 
     def test_an_untouched_box_is_left_as_it_is_however_it_was_saved(self):
         """Nothing is trimmed on the way through the form."""

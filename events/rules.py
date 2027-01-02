@@ -6,7 +6,7 @@ Who may change one is for the page to ask.
 from django.core.exceptions import ValidationError
 from django.db.models import QuerySet
 
-from core.names import check_name
+from core.names import check_line, check_name
 from core.save import Delete, Refusal, after_save
 from core.status import COMMITTED, DRAFT, ISSUED, WORKING
 from events.models import Event
@@ -18,6 +18,7 @@ STEPS = {DRAFT: {WORKING}}
 LARGEST_CAPACITY = 10_000
 # A mistyped year is refused, and so is one too near the ends of what can be shown in a zone.
 YEARS = range(2000, 3000)
+NEEDS_NAME = "The event needs a name."
 WRONG_CAPACITY = "The capacity is from 1 to 10,000, or empty for no limit."
 WRONG_YEAR = f"Give a year from {YEARS[0]} to {YEARS[-1]}."
 
@@ -39,11 +40,12 @@ def started_between(after, until) -> bool:
 
 def _check_values(event):
     if not event.name.strip():
-        raise Refusal("The event needs a name.")
+        raise Refusal(NEEDS_NAME)
     if event.name != event.name.strip():
         raise Refusal("The event's name can't start or end with a space.")
     try:
         check_name(event.name)
+        check_line(event.place, "The place")  # which may be empty
     except ValidationError as error:
         raise Refusal(error.messages[0]) from None
     for time in (event.starts_at, event.ends_at):

@@ -258,6 +258,22 @@ def declare(action: str, rule: Rule, what: str) -> None:
     _declared[action] = (rule, what)
 
 
+def check_declared():
+    """Refuse a rule for reading one part that there isn't.
+
+    `refused_reading` would never ask it, so a misspelt one would let the part through. To be
+    called once every rule is declared: see bunnyarchives/asgi.py.
+    """
+    kinds = all_kinds()
+    for action in _declared:
+        kind, verb = action.split(".")
+        part = verb.removeprefix("read_")
+        if part == verb:
+            continue
+        if kind not in kinds or part not in {"medical", "contact", *kinds[kind].parts}:
+            raise ValueError(f"{action} is a rule for reading a part, but there is no such part.")
+
+
 def may(viewer: Viewer, action: str, record=None) -> Decision:
     """Whether `viewer` may do `action`, to `record` if it is about one, and why."""
     rule, what = _declared.get(action, (None, None))

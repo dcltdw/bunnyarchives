@@ -10,8 +10,8 @@ Repo created at: 2026-08-20T20:04:31Z
 So far there is only the setup wizard, a front page, signing in (with a code from an authenticator
 app for those who need one), changing your password, screens for Roles and for who holds which Roles
 and tags, a list of people and accounts set up by staff, root mode and its log, policies and server
-settings, events, and a list of your edits awaiting merge. You need a Mac or Linux computer with Python 3.15,
-and these commands typed in a terminal, in this folder.
+settings, events, and a list of your edits awaiting merge. You need a Mac or Linux computer with
+Python 3.15, and these commands typed in a terminal, in this folder.
 
 1. Install the packages it needs, kept apart from the rest of your computer:
 

@@ -1,11 +1,14 @@
 """core.access: the rules, and the one function that answers every permission question."""
 
+import importlib
 import uuid
 from types import SimpleNamespace
 from unittest import mock
 
 from django.test import SimpleTestCase
+from django.urls import get_resolver
 
+from bunnyarchives import asgi
 from core import access
 from core.access import (
     AllOf,
@@ -17,6 +20,7 @@ from core.access import (
     RootMode,
     SignedIn,
     Viewer,
+    check_declared,
     declare,
     may,
     refused_reading,
@@ -272,3 +276,26 @@ class StatusRuleTests(AccessTestCase):
         self.assertEqual(refused_reading(viewer(), "note", "title").action, "note.read_title")
         self.assertIsNone(refused_reading(viewer("Staff"), "note", "title"))
         self.assertIsNone(refused_reading(viewer(), "note", "body"))
+
+
+class PartRuleTests(AccessTestCase):
+    """A misspelt rule for reading one part is never asked, so the part is let through."""
+
+    def test_a_rule_for_a_part_there_is_not_is_refused(self):
+        for action in ("note.read_titel", "nothing.read_title", "nothing.read_contact"):
+            with self.subTest(action), mock.patch.dict(access._declared):
+                declare(action, SignedIn(), "read it")
+                with self.assertRaises(ValueError) as refused:
+                    check_declared()
+                self.assertIn(action, str(refused.exception))
+
+    def test_the_sites_own_rules_and_those_for_parts_there_are_pass(self):
+        get_resolver().url_patterns  # which declares the site's own
+        for part in ("title", "medical", "contact"):
+            declare(f"note.read_{part}", SignedIn(), "read it")
+        check_declared()
+
+    def test_the_program_does_not_start_with_one(self):
+        declare("note.read_titel", SignedIn(), "read it")
+        with self.assertRaises(ValueError):
+            importlib.reload(asgi)

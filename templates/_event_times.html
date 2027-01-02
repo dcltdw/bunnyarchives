@@ -1,1 +1,7 @@
-{% load times %}<time datetime="{{ event.starts_at|date:'c' }}">{{ event.starts_at|with_zone:"l j F Y, H:i" }}</time> to <time datetime="{{ event.ends_at|date:'c' }}">{{ event.ends_at|with_zone:"l j F Y, H:i" }}</time>
+{% load times %}{% if event.starts_at|on_one_day:event.ends_at %}
+<time datetime="{{ event.starts_at|date:'c' }}">{{ event.starts_at|date:"l j F Y, H:i" }}</time>
+to <time datetime="{{ event.ends_at|date:'c' }}">{{ event.ends_at|with_zone:"H:i" }}</time>
+{% else %}
+<time datetime="{{ event.starts_at|date:'c' }}">{{ event.starts_at|with_zone:"l j F Y, H:i" }}</time>
+to <time datetime="{{ event.ends_at|date:'c' }}">{{ event.ends_at|with_zone:"l j F Y, H:i" }}</time>
+{% endif %}

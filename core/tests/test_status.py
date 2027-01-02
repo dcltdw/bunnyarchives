@@ -40,6 +40,12 @@ class StatusTests(BunnyTestCase):
         self.assertEqual(done.changes, ())
         self.assertEqual(versions(self.story), before)
 
+    def test_a_record_that_is_there_already_is_brought_up_to_date(self):
+        stale = self.stored()
+        move(self.story, WORKING, SYSTEM, allowed=STEPS)
+        move(stale, WORKING, SYSTEM, allowed=STEPS)
+        self.assertEqual(stale.status, WORKING)
+
     def test_the_step_is_taken_from_what_is_stored(self):
         """Not from what the caller read a while ago."""
         old = self.stored()

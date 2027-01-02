@@ -32,6 +32,7 @@ def move(record, to: str, by: Actor, *, allowed: dict[str, set[str]]) -> Saved:
         if stored.deleted:
             raise Refusal("This has been deleted, so its status can't change.")
         if stored.status == to:
+            record.status = to  # the caller's may be from before it got there
             return save(by=by)
         if to not in allowed.get(stored.status, ()):
             was, wanted = STATUSES[stored.status], STATUSES.get(to, to)
