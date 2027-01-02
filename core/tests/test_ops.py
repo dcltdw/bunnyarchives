@@ -76,6 +76,36 @@ class ValueTests(BunnyTestCase):
         for value in ("", "Library", "midnight"):
             self.assert_refused("colours", value, "Choose one of the sets of colours on the list.")
 
+    def test_there_is_no_address_for_email_until_one_is_set(self):
+        self.assertEqual((get("email-address"), get("email-name")), ("", ""))
+        change("email-address", "post@example.org", by=ada)
+        change("email-name", "The Long Game", by=ada)
+        self.assertEqual(
+            (get("email-address"), get("email-name")), ("post@example.org", "The Long Game")
+        )
+        for name in ("email-address", "email-name"):
+            change(name, "", by=ada)  # and it can be taken away again
+            self.assertEqual(get(name), "")
+
+    def test_an_address_for_email_that_would_not_do_is_refused(self):
+        for value in (
+            "post", "post@", "@example.org", " post@example.org", "post@example.org\n",
+            "Post <post@example.org>", "a@example.org,b@example.org", '"a b"@example.org',
+            "p\u00f6st@example.org", "post@ex\u00e4mple.org", "x" * 190 + "@example.org", None,
+        ):
+            self.assert_refused("email-address", value, "isn't an email address")
+
+    def test_a_bad_name_for_email_is_refused(self):
+        for value, message in (
+            ("   ", "start or end with a space"),
+            ("Ada ", "start or end with a space"),
+            ("Ada\r\nBcc: x", "line breaks"),
+            ("\u202eadA", "direction of writing"),
+            ("x" * 61, "60 characters"),
+            (None, ""),
+        ):
+            self.assert_refused("email-name", value, message)
+
     def test_the_rules_hold_however_a_setting_is_saved(self):
         with self.assertRaises(Refusal):
             save(Create(OpsParameter(name="time-zone", value="Nowhere")), by=ada)
@@ -122,11 +152,11 @@ class OpsScreenTests(ScreenTestCase):
         self.made_at = datetime.datetime(2026, 7, 1, 12, tzinfo=datetime.UTC)
 
     def forms(self):
-        """What each form was loaded with: the site's name, the time zone, then the colours."""
+        """What each form was loaded with, in the order of SETTINGS."""
         return STATE.findall(self.client.get(PAGE).content.decode())
 
     def send(self, name, value, state=None):
-        state = state or self.forms()[["site-name", "time-zone", "colours"].index(name)]
+        state = state or self.forms()[list(ops.SETTINGS).index(name)]
         return self.client.post(PAGE, {"setting": name, "state": state, "value": value})
 
     def test_each_setting_is_changed_by_its_own_form(self):
@@ -134,6 +164,8 @@ class OpsScreenTests(ScreenTestCase):
             ("site-name", "Winter & Co"),
             ("time-zone", "Europe/Paris"),
             ("colours", "library"),
+            ("email-address", "post@example.org"),
+            ("email-name", "The Long Game"),
         ):
             with self.subTest(name):
                 self.assertRedirects(
@@ -145,6 +177,8 @@ class OpsScreenTests(ScreenTestCase):
         self.assertContains(page, 'value="Winter &amp; Co"')
         self.assertContains(page, '<option value="Europe/Paris" selected>')
         self.assertContains(page, '<option value="library" selected>Library</option>')
+        self.assertContains(page, 'value="post@example.org"')
+        self.assertContains(page, 'value="The Long Game"')
 
     def test_the_page_says_that_passwords_and_keys_dont_belong_there(self):
         self.assertContains(self.client.get(PAGE), "Passwords and keys don&#x27;t belong here")
