@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+
+{% block title %}Documents – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Documents</h1>
+  {% if saved %}<p class="saved" role="status">The change was saved.</p>{% endif %}
+  {% if groups is not None %}<p><a href="{% url 'new_document' %}">Write a document</a></p>{% endif %}
+  <h2>Your documents</h2>
+  {% for character, held in yours %}
+    <h3><bdi>{{ character.name }}</bdi>{% if character.npc %} (NPC){% endif %}</h3>
+    <ul>
+      {% for each in held %}
+        <li><a href="{% url 'show_document' each.document_id %}"><bdi>{{ each.document.title }}</bdi></a></li>
+      {% endfor %}
+    </ul>
+  {% empty %}
+    <p>None of your characters holds a document yet.</p>
+  {% endfor %}
+  {% if groups is not None %}
+    <h2>All documents</h2>
+    {% for words, documents in groups %}
+      <h3>{{ words }}</h3>
+      <ul>
+        {% for document in documents %}
+          <li><a href="{% url 'show_document' document.pk %}"><bdi>{{ document.title }}</bdi></a></li>
+        {% endfor %}
+      </ul>
+    {% endfor %}
+    {% if superseded %}
+      <details>
+        <summary>Superseded ({{ superseded|length }}): replaced by a newer one</summary>
+        <ul>
+          {% for document in superseded %}
+            <li><a href="{% url 'show_document' document.pk %}"><bdi>{{ document.title }}</bdi></a></li>
+          {% endfor %}
+        </ul>
+      </details>
+    {% endif %}
+    {% if not groups and not superseded %}<p>No documents have been written.</p>{% endif %}
+  {% endif %}
+{% endblock %}

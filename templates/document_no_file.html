@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+
+{% block title %}The PDF wasn't sent – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>The PDF wasn't sent</h1>
+  <p class="error" role="alert">{{ message }}</p>
+  <p><a href="{{ back }}">Go back</a></p>
+{% endblock %}

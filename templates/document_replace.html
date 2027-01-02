@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+
+{% block title %}Replace {{ document.title }} – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Replace “<bdi>{{ document.title }}</bdi>”</h1>
+  <p><a href="{% url 'show_document' document.pk %}">Back to the document</a></p>
+  {% if errors %}
+    <ul class="errorlist" role="alert">
+      {% for error in errors %}<li>{{ error }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+  {% if why %}
+    <p>{{ why }}</p>
+  {% else %}
+    <p>Write the new one as a document of its own and commit it. Then choose it here: everyone who has this one gets the new one instead.</p>
+    {% if choices %}
+      <form method="post" action="{{ request.path }}">
+        {% csrf_token %}
+        <input type="hidden" name="seen" value="{{ seen }}">
+        <fieldset>
+          <legend>Committed documents</legend>
+          {% for each in choices %}
+            <label class="check"><input type="radio" name="new" value="{{ each.pk }}"> <span><bdi>{{ each.title }}</bdi></span></label>
+          {% endfor %}
+        </fieldset>
+        <p><button type="submit">Choose</button></p>
+      </form>
+    {% else %}
+      <p>No committed document is waiting to be issued.</p>
+    {% endif %}
+  {% endif %}
+{% endblock %}

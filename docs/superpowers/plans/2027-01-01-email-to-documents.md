@@ -115,7 +115,8 @@ For dcltdw to check while reviewing.
 | `events/` | 5 | `models.py`, `rules.py`, `views.py` |
 | `characters/` | 6, 7, 8 | `models.py`, `catalog.py`, `sheets.py`, `standing.py`, `views/` |
 | `files/` | 9 | `models.py`, `store.py`, `router.py`, `uploads.py` |
-| `writing/` | 10 | `models.py`, `documents.py`, `views.py` |
+| `writing/` | 10 | `models.py`, `documents.py`, `rules.py`, `access.py`, `versions.py`, `uploading.py`, `views.py` |
+| `files/held.py` | 10 | A file being sent is held once |
 | `people/links.py`, `people/asking.py` | 12, 13 | Single-use links; limits on asking for email |
 | `deploy/` | 4, 9 | A timer for sending; the 20 MB limit for one address |
 
@@ -555,6 +556,33 @@ who may give a custom skill and who may approve are checked as anything is saved
   `replace/`, and POST-only `share/`, `commit/`, `reopen/`, `take-back/` and `delete/`. Issue picks characters
   from a list, those who are Active first.
 - [ ] **Step 4:** Run everything. Open a PDF on a page 375 pixels wide. Finish the task.
+
+**Decided while building:**
+
+- Every step on a document takes `Staff` as well as its own tag, and a Draft is its owner's only while
+  they are staff.
+- `writing/rules.py` checks who makes each change, however it is saved, as well as what a document and an
+  issuance may be.
+- Only an Issued document that hasn't been replaced is replaced, by a Committed one, and only if someone
+  holds it. A replaced document is not issued again while its replacement stands.
+- Taking a document back takes every earlier version the character was given too, so that none comes back
+  if the later one is deleted.
+- If a deleted replacement is restored, whoever was issued the old one meanwhile is issued the new one by
+  the program. It can't be restored once another document has replaced the same one.
+- A file is read only from signed-in staff or a holder of root: `bunnyarchives/asgi.py` asks before the
+  body is read.
+- Of the upload address's 21 MB, `deploy/Caddyfile` collects only the first 64 KB (`limits.COLLECTED`), not
+  all of it as step 2 says: collected whole, anyone could fill the server's memory. The program answers one who
+  may not send a file as its headers arrive, and Caddy then gives up that connection. Only a `POST` to the
+  address as written takes more than 2 MB: one with `//` or `/../` in it doesn't.
+- A page shown again after an error says if the PDF or the words have changed since it was opened.
+- The PDF of a superseded document is saved under a name that starts with `SUPERSEDED`.
+- A form may have 5,000 fields, not Django's 1,000, as the page that issues has a box for every character.
+- `files/held.py` holds a PDF that is being sent once for all who are being sent it, and no more than
+  200 MB of different ones, past which a reader is told to wait.
+- Caddy's limit on how long a request may take to arrive is for the whole server, so the upload address has
+  no longer one. The page says that a slow connection may fail.
+- An edit awaiting merge that holds a PDF offers it as a download (`core.merge.add_file_part`).
 
 ---
 

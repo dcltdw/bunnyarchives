@@ -17,7 +17,13 @@
   {% elif not stored %}
     <p>There is nothing stored now to compare with.</p>
   {% endif %}
-  {% if lines %}
+  {% if a_file %}
+    {% if not file %}
+      <p>{% if theirs %}They{% else %}You{% endif %} took the file off.</p>
+    {% elif not item.settled %}{# once dealt with, the file is no longer kept for it #}
+      <p><a href="{{ file }}">Download the file {% if theirs %}they{% else %}you{% endif %} sent</a></p>
+    {% endif %}
+  {% elif lines %}
     <table class="diff">
       <caption>Each line says whether it is {% if theirs %}theirs (what they entered){% else %}yours{% endif %}, current (stored now) or the same in both.</caption>
       <thead><tr><th scope="col">Whose</th><th scope="col">Line</th></tr></thead>

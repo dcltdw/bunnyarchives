@@ -19,6 +19,7 @@ MENUS = (
             ("event_list", "Events", None, False),
             ("character_list", "Characters", None, False),
             ("npc_list", "NPCs", "Staff", False),
+            ("document_list", "Documents", None, False),
             ("skill_list", "Skills", None, False),
         ),
     ),

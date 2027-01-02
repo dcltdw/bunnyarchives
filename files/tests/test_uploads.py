@@ -28,7 +28,7 @@ def form(size: int) -> bytes:
     return encode_multipart(BOUNDARY, {"file": SimpleUploadedFile("made-up.pdf", b"x" * size)})
 
 
-async def _ask(app, path, body, announced=True, method="POST"):
+async def _ask(app, path, body, announced=True, method="POST", cookie=""):
     waiting, sent = in_pieces(body) or [b""], []
     answered = asyncio.Event()
 
@@ -47,6 +47,8 @@ async def _ask(app, path, body, announced=True, method="POST"):
     headers = [(b"host", b"localhost"), (b"content-type", MULTIPART_CONTENT.encode())]
     if announced:
         headers.append((b"content-length", str(len(body)).encode()))
+    if cookie:
+        headers.append((b"cookie", cookie.encode()))
     scope = {
         "type": "http",
         "asgi": {"version": "3.0"},
@@ -104,8 +106,18 @@ class LimitTests(SimpleTestCase):
         self.assertEqual(settings.FILE_UPLOAD_HANDLERS, ["files.uploads.InMemory"])
 
 
+def anyone_may_send():
+    """The program as it is, but without asking who is sending: that is for
+    writing/tests/test_pdf.py.
+    """
+    return mock.patch.object(application, "may_send_large", None)
+
+
 @override_settings(ROOT_URLCONF="files.tests.pages")
 class UploadTests(BunnyTransactionTestCase):
+    def setUp(self):
+        self.enterContext(anyone_may_send())
+
     def sent(self, path, size, **how):
         with watching() as written:
             status, body = ask(path, form(size), **how)
@@ -292,7 +304,7 @@ class FewAtATimeTests(SimpleTestCase):
         self.run_them(steps)
 
     def test_django_is_told_no_more_of_one_that_has_no_place(self):
-        with mock.patch.object(application, "large", limits.LARGE_AT_ONCE):
+        with anyone_may_send(), mock.patch.object(application, "large", limits.LARGE_AT_ONCE):
             status, body = ask(UPLOAD, b"a" * 3_000_000, announced=False)
             self.assertEqual((status, body.decode()), (503, limits.BUSY))
             self.assertEqual(application.large, limits.LARGE_AT_ONCE)  # none given up twice

@@ -5,7 +5,7 @@ from django.shortcuts import redirect, render
 
 from core import ops, policies
 from core.access import Owner, SignedIn, declare, refused_reading
-from core.merge import current_record, diff, settle
+from core.merge import current_record, diff, file_part, settle
 from core.models import AwaitingMerge
 from core.pages import page, require
 from core.records import all_kinds
@@ -42,6 +42,8 @@ def awaiting_item(request, item_id):
         "refused": refused,
         "stored": record is not None,
     }
+    if address := file_part(item):  # an ID says nothing to anyone
+        context |= {"lines": [], "a_file": True, "file": item.submitted and address(item)}
     return render(request, "awaiting_item.html", context)
 
 

@@ -1,0 +1,5 @@
+{% if has %}
+  <p><bdi>{{ character.name }}</bdi>{% if character.npc %} (NPC){% endif %}, <bdi>{{ character.owner.name|default:"No name given" }}</bdi>. Has it already.</p>
+{% else %}
+  <label class="check"><input type="checkbox" name="character" value="{{ character.pk }}"> <span><bdi>{{ character.name }}</bdi>{% if character.npc %} (NPC){% endif %}, <bdi>{{ character.owner.name|default:"No name given" }}</bdi></span></label>
+{% endif %}

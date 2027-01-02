@@ -21,16 +21,14 @@
 	}
 }
 
-# How one request goes on to the program. The size given is the most that may be sent.
+# How one request goes on to the program. The size given is the most that may be sent, and
+# the block says how much of it Caddy collects before it tells uvicorn.
 (program) {
 	request_body {
 		max_size {args[0]}
 	}
 	reverse_proxy 127.0.0.1:{$BUNNY_PORT:8000} {
-		# Caddy collects a whole form before it tells uvicorn. uvicorn takes 200 requests
-		# at once (serve.sh), so forms still on their way must not count among them, or one
-		# computer sending slowly would shut everyone else out.
-		request_buffers {args[0]}
+		{block}
 		transport http {
 			# Less than the 5 seconds uvicorn keeps one, so that a form is never sent down
 			# a connection that uvicorn is just closing.
@@ -45,15 +43,27 @@
 	import {$BUNNY_CADDY_TLS:/etc/caddy/bunny-tls.con?}
 
 	# Where a document's file is sent: the one address that takes more than 2 MB. It is
-	# written as in bunnyarchives/limits.py, which the program goes by. One difference: Caddy
-	# tidies a path before it matches it, so /documents//<id>/file/ is let through here, and the
-	# program, which takes the path as it was sent, turns it down over 2 MB. Nothing is there.
-	@upload path_regexp ^/documents/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/file/$
-	handle @upload {
-		import program 21MB
+	# written as in bunnyarchives/limits.py, which the program goes by, and is matched with the
+	# path as it was sent, as the program matches it: one with // or /../ in it is not this one.
+	@upload {
+		method POST
+		vars_regexp {http.request.uri.path} ^/documents/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/file/$
 	}
+	# Collecting 21 MB from anyone who cared to send it would fill the server's memory, so of a
+	# file Caddy collects only the start. The program then asks who is sending it, and answers
+	# at once anyone who may not (bunnyarchives/asgi.py).
+	handle @upload {
+		import program 21MB {
+			request_buffers 64KB
+		}
+	}
+	# Of everything else Caddy collects the whole form first. uvicorn takes 200 requests at
+	# once (serve.sh), so forms still on their way must not count among them, or one computer
+	# sending slowly would shut everyone else out.
 	handle {
-		import program 2MB
+		import program 2MB {
+			request_buffers 2MB
+		}
 	}
 	# A form over that, refused by the lines above or while being collected, is told why: a
 	# photo straight from a phone is often over it.

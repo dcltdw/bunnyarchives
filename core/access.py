@@ -160,6 +160,28 @@ class InStatus(Rule):
         return f"its status being {' or '.join(STATUSES[each] for each in self.statuses)}"
 
 
+class OrNone(Rule):
+    """`rule` of a record. Of none at all, `without`: an edit awaiting merge may be about one
+    that is deleted.
+    """
+
+    def __init__(self, rule, without):
+        self.rule, self.without = rule, without
+
+    def tags(self):
+        return self.rule.tags()
+
+    def check(self):
+        self.rule.check()
+        self.without.check()
+
+    def judge(self, viewer, record):
+        return (self.without if record is None else self.rule).judge(viewer, record)
+
+    def takes(self):
+        return self.rule.takes()
+
+
 class RootMode(Rule):
     """Root mode only, which `may` allows before it looks at any rule."""
 

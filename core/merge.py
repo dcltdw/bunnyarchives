@@ -12,6 +12,7 @@ import difflib
 import json
 import uuid
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from django.db import models, transaction
@@ -26,6 +27,22 @@ from core.values import _cleaned, _same, to_log
 # The most work difflib may do for one diff, counted as lines looked at plus pairs of equal
 # lines compared. Without a limit, repeated lines such as blank ones can make it take minutes.
 MATCHING_BUDGET = 5_000_000
+
+# The parts that name an uploaded file: (kind, part) -> where one that was kept is downloaded.
+_file_parts: dict[tuple[str, str], Callable[[AwaitingMerge], str]] = {}
+
+
+def add_file_part(kind: str, part: str, address: Callable[[AwaitingMerge], str]) -> None:
+    """Say that a part names an uploaded file, so that an edit of it awaiting merge is offered
+    to be downloaded, not shown as an ID. The app that has the part says so as it starts, and
+    `address` gives where the file is, to whoever may read the edit.
+    """
+    _file_parts[kind, part] = address
+
+
+def file_part(awaiting: AwaitingMerge) -> Callable[[AwaitingMerge], str] | None:
+    """The `address` of the part this edit was to, if that names a file."""
+    return _file_parts.get((awaiting.record_kind, awaiting.part))
 
 
 @dataclass(frozen=True)

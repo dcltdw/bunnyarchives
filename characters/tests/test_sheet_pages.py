@@ -761,6 +761,40 @@ class NewAndEditTests(SheetPageTestCase):
                 self.assertContains(response, "Find a boat.")
         self.assertFalse(Character.objects.filter(owner=self.other.person).exists())
 
+    def test_an_edit_with_no_name_says_that_the_sheet_has_changed_meanwhile(self):
+        theirs = boxes(self.staff.get(address(self.mine, "edit/")))
+        self.staff.post(address(self.mine, "edit/"), theirs | {"background": "One.\nTwo."})
+        form = boxes(self.player.get(address(self.mine, "edit/")))
+        theirs = boxes(self.staff.get(address(self.mine, "edit/")))
+        self.staff.post(address(self.mine, "edit/"), theirs | {"background": "Staff's."})
+        # As a browser sends an untouched box of two lines.
+        sent = form | {"name": "", "background": "One.\r\nTwo."}
+        response = self.player.post(address(self.mine, "edit/"), sent)
+        self.assertContains(response, "The character needs a name.")
+        self.assertContains(response, "This sheet has changed since you opened this form")
+        again = boxes(response)
+        self.assertEqual((again["name"], again["background"]), ("", "Staff's."))
+        self.player.post(address(self.mine, "edit/"), again | {"name": "Wren"})
+        found = stored(self.mine)
+        self.assertEqual((found.name, found.background), ("Wren", "Staff's."))
+        self.assertFalse(AwaitingMerge.objects.exists())
+
+    def test_what_was_typed_there_is_still_kept_as_awaiting_merge_when_sent_late(self):
+        form = boxes(self.player.get(address(self.mine, "edit/")))
+        theirs = boxes(self.staff.get(address(self.mine, "edit/")))
+        self.staff.post(address(self.mine, "edit/"), theirs | {"background": "Staff's."})
+        sent = form | {"name": "", "background": "Mine."}
+        again = boxes(self.player.post(address(self.mine, "edit/"), sent))
+        self.assertEqual(again["background"], "Mine.")
+        self.player.post(address(self.mine, "edit/"), again | {"name": "Wren"})
+        self.assertEqual(stored(self.mine).background, "Staff's.")
+        self.assertEqual(AwaitingMerge.objects.get(part="background").submitted, "Mine.")
+
+    def test_an_edit_with_no_name_of_an_unchanged_sheet_says_no_more(self):
+        form = boxes(self.player.get(address(self.mine, "edit/")))
+        response = self.player.post(address(self.mine, "edit/"), form | {"name": ""})
+        self.assertNotContains(response, "since you opened this form")
+
     def test_no_more_speculative_characters_than_the_policy_allows(self):
         for name in ("Two", "Three"):
             self.new_character(self.player, {"name": name})

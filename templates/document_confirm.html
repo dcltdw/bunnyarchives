@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+
+{% block title %}{{ heading }} – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>{{ heading }}</h1>
+  {% if errors %}
+    <ul class="errorlist" role="alert">
+      {% for error in errors %}<li>{{ error }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+  {% for sentence in says %}<p>{{ sentence }}</p>{% endfor %}
+  {% if names %}
+    <ul>
+      {% for character in names %}
+        <li><bdi>{{ character.name }}</bdi>{% if character.npc %} (NPC){% endif %}</li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+  {% if document %}
+    <h2><bdi>{{ document.title }}</bdi></h2>
+    {% include "_document_body.html" %}
+  {% endif %}
+  <form method="post" action="{{ request.path }}" data-read-first>
+    {% csrf_token %}
+    {% for name, value in hidden %}<input type="hidden" name="{{ name }}" value="{{ value }}">
+    {% endfor %}
+    <p><button type="submit">{{ button }}</button> <a href="{{ back }}">Cancel</a></p>
+  </form>
+{% endblock %}

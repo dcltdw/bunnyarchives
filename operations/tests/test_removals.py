@@ -48,6 +48,7 @@ from core.save import (
     save,
     versions,
 )
+from core.status import COMMITTED
 from core.testing import BunnyTestCase, BunnyTransactionTestCase
 from events.models import Event
 from first_run.models import SetupState
@@ -58,6 +59,8 @@ from people.models import Authenticator, Person
 from people.temporary import reset_sign_in
 from people.tests.helpers import make_person
 from people.tests.test_access_screens import Screens, person_at
+from writing import documents
+from writing.models import Document, Issuance
 
 EMAIL, NAME = "made-up-person@example.org", "Made Up Person"
 NOWHERE = "http://127.0.0.1:9"
@@ -281,6 +284,12 @@ class NotingTests(Elsewhere, BunnyTestCase):
         save(Create(skill), by=SYSTEM)
         return HeldSkill(character=self.a_character(), skill=skill)
 
+    def an_issuance(self):
+        made = Document(title="Made Up Letter", text="Made up.", status=COMMITTED)
+        save(Create(made), by=SYSTEM)
+        documents.issue(made, [self.a_character()], by=SYSTEM)
+        return Issuance.objects.get(document=made)
+
     def test_every_record_type_that_can_be_deleted_is_covered(self):
         now = timezone.now()
         makers = {
@@ -304,6 +313,8 @@ class NotingTests(Elsewhere, BunnyTestCase):
             "character": self.a_character,
             "staff_notes": lambda: StaffNotes.objects.get(character=self.a_character()),
             "held_skill": self.a_held_skill,
+            "document": lambda: Document(title="Made Up Notice"),
+            "issuance": self.an_issuance,
             "person": lambda: self.person,  # last: the others belong to them
         }
         whose = {
@@ -314,6 +325,7 @@ class NotingTests(Elsewhere, BunnyTestCase):
             "character": self.person.pk,
             "staff_notes": self.person.pk,
             "held_skill": self.person.pk,
+            "issuance": self.person.pk,
         }
         ours = {
             kind

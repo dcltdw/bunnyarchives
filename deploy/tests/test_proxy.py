@@ -28,7 +28,9 @@ from pathlib import Path
 from unittest import mock
 
 from django.conf import settings
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase
+from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 
 from deploy.tests.browser import RIGHT, SIGNED_IN_ONLY, WRONG, Browser, check_signing_in
 
@@ -45,13 +47,16 @@ FORGES = "forges@example.org"
 STRIPS = "strips@example.org"
 COOKIES = "cookies@example.org"
 LOGGED = "logged@example.org"
+STAFF = "staff@example.org"  # given the Staff tag, and so may send a file
 
 # A body one byte over the 2 MB the Caddyfile allows, to be sent without saying how long it is.
 # Only one byte over, so that nothing is left to send when it is refused.
 OVER_THE_LIMIT = [b"a" * 100_000] * 20 + [b"a"]
 TOO_BIG = b"That was too big to send. The most is 2 MB. Go back and choose a smaller file."
 # The one address that takes more (bunnyarchives/limits.py), and what it says over that.
-UPLOAD = "/documents/01234567-89ab-cdef-0123-456789abcdef/file/"
+DOCUMENT = "/documents/01234567-89ab-cdef-0123-456789abcdef/"
+UPLOAD = f"{DOCUMENT}file/"
+NOT_A_SENDER = b"You aren't signed in as someone who can send a file here."
 TOO_BIG_TO_UPLOAD = (
     b"That was too big to send. The most is 20 MB. Go back and choose a smaller file."
 )
@@ -59,15 +64,25 @@ TOO_BIG_TO_UPLOAD = (
 # Run on the servers' own database once it is migrated.
 PREPARE = """
 import sys
+import uuid
 import django
 django.setup()
 from django.contrib.auth.hashers import make_password
 from core.save import SYSTEM, Create, save
+from core.grants import give
+from core.status import WORKING
 from first_run.testing import set_up_site
 from people.models import Person
+from writing.models import Document
 set_up_site()
 for email in sys.argv[2:]:
-    save(Create(Person(email=email, password=make_password(sys.argv[1]))), by=SYSTEM)
+    person = Person(email=email, password=make_password(sys.argv[1]))
+    save(Create(person), by=SYSTEM)
+    if email.startswith("staff@"):
+        give(person.pk, tag="Staff", by=SYSTEM)
+        its_id = uuid.UUID("01234567-89ab-cdef-0123-456789abcdef")
+        made = Document(pk=its_id, title="Made up", status=WORKING)
+        save(Create(made), by=SYSTEM)
 """
 
 
@@ -268,7 +283,7 @@ class ProxyTests(SimpleTestCase):
         folder = tempfile.TemporaryDirectory(prefix="bunnyarchives-proxy-")
         cls.addClassCleanup(folder.cleanup)
         cls.site = Site(caddy, folder.name)
-        cls.site.prepare([SIGNS_IN, LOCKS, FORGES, STRIPS, COOKIES, LOGGED])
+        cls.site.prepare([SIGNS_IN, LOCKS, FORGES, STRIPS, COOKIES, LOGGED, STAFF])
         cls.addClassCleanup(cls.site.stop)
         cls.site.start()
 
@@ -417,7 +432,10 @@ class ProxyTests(SimpleTestCase):
         connection.endheaders()
         answer = connection.getresponse()
         self.assertEqual((answer.status, answer.read()), (413, TOO_BIG_TO_UPLOAD))
-        response = self.browser().request(
+        # From staff: from anyone else the program says no while Caddy is still taking it in.
+        staff = self.browser()
+        self.assert_signed_in(staff.sign_in(STAFF))
+        response = staff.request(
             "POST",
             f"{UPLOAD}?size=unannounced",
             iter([b"a" * 1_000_000] * 21 + [b"a"]),
@@ -425,12 +443,7 @@ class ProxyTests(SimpleTestCase):
             encode_chunked=True,
         )
         self.assertEqual((response.status, response.body), (413, TOO_BIG_TO_UPLOAD))
-        # One well over 2 MB reaches the program, which has no such page yet, or wants a
-        # CSRF token: either way it was not refused for its size.
-        response = self.browser().request("POST", f"{UPLOAD}?size=big", b"a" * 20_000_000, form)
-        self.assertIn(response.status, (403, 404))
         added = self.site.uvicorn_log.read_text().removeprefix(before)
-        self.assertIn("size=big", added)
         self.assertNotIn("size=too-big", added)
         self.assertNotIn("size=unannounced", added)
         # An address that only looks like it takes no more than any other.
@@ -441,6 +454,93 @@ class ProxyTests(SimpleTestCase):
         other.putheader("Content-Length", "2100000")
         other.endheaders()
         answer = other.getresponse()
+        self.assertEqual((answer.status, answer.read()), (413, TOO_BIG))
+
+    def test_staff_send_a_file_of_20_mb_through_both_and_get_it_back(self):
+        browser = self.browser()
+        self.assert_signed_in(browser.sign_in(STAFF))
+        page = browser.request("GET", f"{DOCUMENT}edit/").body.decode()
+        pdf = (b"%PDF-1.4\n" + b" " * 20_000_000)[:20_000_000]
+        fields = {
+            name: re.search(f'name="{name}" value="([^"]*)"', page).group(1)
+            for name in ("csrfmiddlewaretoken", "file_state")
+        }
+        body = encode_multipart(BOUNDARY, fields | {"pdf": SimpleUploadedFile("x.pdf", pdf)})
+        port = self.site.https_port
+        headers = {"Content-Type": MULTIPART_CONTENT, "Origin": f"https://localhost:{port}"}
+        response = browser.request("POST", UPLOAD, body, headers)
+        self.assertEqual((response.status, response.headers["Location"]), (302, DOCUMENT))
+        got = browser.request("GET", UPLOAD)
+        self.assertEqual((got.status, got.headers["Content-Type"]), (200, "application/pdf"))
+        self.assertTrue(got.body == pdf, f"{len(got.body):,} bytes came back")
+
+    def half_sent(self, path, length, sent, method="POST"):
+        """A form on its way to `path`: `length` bytes are announced and `sent` of them sent."""
+        connection = self.browser().connection()
+        self.addCleanup(connection.close)
+        connection.putrequest(method, path)
+        connection.putheader("Content-Type", "application/x-www-form-urlencoded")
+        connection.putheader("Content-Length", str(length))
+        connection.endheaders()
+        try:
+            connection.send(b"a" * sent)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # refused already: the answer says why
+        connection.sock.settimeout(15)
+        return connection
+
+    def test_a_file_from_someone_signed_out_is_refused_before_it_has_all_come(self):
+        # Over HTTP/2, as a browser sends it, and at a speed at which 20 MB takes 200 seconds.
+        curl = need("curl")
+        with tempfile.NamedTemporaryFile() as file:
+            file.write(b"a" * 20_000_000)
+            file.flush()
+            done = subprocess.run(
+                [
+                    curl, "--silent", "--insecure", "--http2", "--limit-rate", "100k",
+                    "--max-time", "30", "--header", "Content-Type: application/pdf",
+                    "--data-binary", f"@{file.name}",
+                    "--write-out", "\n%{http_version} %{http_code} %{size_upload}",
+                    f"https://localhost:{self.site.https_port}{UPLOAD}?from=nobody",
+                ],
+                capture_output=True,
+            )
+        body, _, said = done.stdout.rpartition(b"\n")
+        version, status, sent = said.split()
+        self.assertEqual((version, status), (b"2", b"403"), done.stderr)
+        self.assertIn(NOT_A_SENDER, body)
+        self.assertLess(int(sent), 1_000_000)
+        self.assertIn("from=nobody", self.site.uvicorn_log.read_text())
+
+    def test_unfinished_uploads_do_not_shut_others_out(self):
+        # What Caddy has collected of an upload is little, so it hands some on unfinished.
+        # Each that is refused has to be let go of, or 200 of them would be all uvicorn takes.
+        allow_open_files(self, 1024)
+        for length, sent in ((1000, 1), (200_000, 70_000), (20_000_000, 100_000)):
+            with self.subTest(length=length):
+                before = self.site.uvicorn_log.read_text()
+                held = [self.half_sent(UPLOAD, length, sent) for _ in range(210)]
+                time.sleep(1)
+                self.assertEqual(self.browser().request("GET", "/up/").status, 200)
+                # And uvicorn never had 200 at once, which it says as it turns one away.
+                added = self.site.uvicorn_log.read_text().removeprefix(before)
+                self.assertNotIn("Exceeded concurrency limit", added)
+                for connection in held:
+                    connection.close()
+                time.sleep(1)
+
+    def test_an_address_written_oddly_takes_no_more_than_any_other(self):
+        for path in (
+            f"/{UPLOAD}",
+            UPLOAD.replace("/documents/", "/documents//"),
+            UPLOAD.replace("file/", "x/../file/"),
+        ):
+            with self.subTest(path):
+                answer = self.half_sent(path, 2_100_000, 1).getresponse()
+                self.assertEqual((answer.status, answer.read()), (413, TOO_BIG))
+
+    def test_only_a_post_to_the_upload_address_takes_more(self):
+        answer = self.half_sent(UPLOAD, 2_100_000, 1, method="GET").getresponse()
         self.assertEqual((answer.status, answer.read()), (413, TOO_BIG))
 
     def test_unfinished_forms_do_not_shut_others_out(self):
@@ -520,10 +620,12 @@ class CaddyfileTests(SimpleTestCase):
         self.assertIn('"max_size": 2000000', text)
         # A whole form is collected before uvicorn hears of it, and it has 2 minutes to come.
         self.assertIn('"request_buffers": 2000000', text)
-        # And the one address that takes a file, which is matched by its path.
+        # And the one address that takes a file, which is matched by its path as it was sent.
+        # Only the start of a file is collected: asgi.py asks who sends it before the rest.
         self.assertIn('"max_size": 21000000', text)
-        self.assertIn('"request_buffers": 21000000', text)
-        self.assertIn('"path_regexp"', text)
+        self.assertIn('"request_buffers": 64000', text)
+        self.assertNotIn('"request_buffers": 21000000', text)
+        self.assertIn('"vars_regexp"', text)
         self.assertEqual(server["read_timeout"], 120 * 10**9)
         self.assertIn('"dial": "127.0.0.1:8000"', text)
         self.assertNotIn('"internal"', text)  # a certificate every browser accepts

@@ -11,6 +11,7 @@ urlpatterns = [
     path("", include("people.urls")),
     path("", include("events.urls")),
     path("", include("characters.urls")),
+    path("", include("writing.urls")),
     path("", include("first_run.urls")),
     path("", include("operations.urls")),
 ]

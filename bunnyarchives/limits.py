@@ -2,8 +2,8 @@
 
 import re
 
-# Caddy's max_size and request_buffers say the same (deploy/Caddyfile), and tests hold the two
-# together.
+# Caddy's max_size says the same (deploy/Caddyfile), as does its request_buffers where nothing
+# bigger is taken, and tests hold the two together.
 USUAL = 2_000_000
 # The addresses that take a bigger file, and the most it may be. There is one: where a
 # document's file is sent.
@@ -19,6 +19,14 @@ LARGE_AT_ONCE = 2
 BUSY = (
     "Other large files are being sent just now. Wait a minute, then go back and send yours "
     "again."
+)
+# Of a file on its way, what Caddy collects before it hands the request on (deploy/Caddyfile).
+# A larger one comes to the program unfinished, which asks who sends it before reading any.
+COLLECTED = 64_000
+# What one who may not send a large file is told, before it is read.
+NOT_A_SENDER = (
+    "You aren't signed in as someone who can send a file here. Sign in, then go back and send "
+    "it again."
 )
 
 
