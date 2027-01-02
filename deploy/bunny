@@ -1285,7 +1285,7 @@ cmd_status() {
         settled "$commit" ||
             say "Some of what this version needs isn't installed. Run: sudo bunny update $commit"
         if [[ -s $(database) && ! -s $(files_database) ]]; then
-            say "The database of uploaded files is missing, at $(files_database), so no backup can be made. To put it back: sudo bunny restore --replace, as \"Restoring\" in docs/running/restore.md says."
+            say "The database of uploaded files is missing, at $(files_database), so no backup can be made. Tell whoever writes the program before doing anything: a restore puts it back, and loses newer work. See \"The two databases\" in docs/running/server.md."
             return 1
         fi
         if [[ $site != active || $web != active ]]; then

@@ -419,7 +419,9 @@ class BunnyTests(BunnyTestCase):
         done = self.bunny("main status")
         self.assertNotEqual(done.returncode, 0, done.output)
         self.assertIn("The database of uploaded files is missing", done.output)
-        self.assertIn("sudo bunny restore --replace", done.output)
+        # A restore loses newer work, so it isn't for them to start by themselves.
+        self.assertIn("Tell whoever writes the program before doing anything", done.output)
+        self.assertNotIn("sudo bunny restore", done.output)
 
     def test_a_database_change_that_dies_is_undone_wal_and_all(self):
         done = self.bunny('main update "$NEW"', NEW_CHANGE=DIES)
@@ -2420,6 +2422,7 @@ class InstallTests(BunnyTestCase):
         done = self.install(OLD)
         self.assertNotEqual(done.returncode, 0)
         self.assertFalse(self.database.exists())
+        self.assert_says_what_can_be_done(done)
 
     def test_uploaded_files_without_a_main_database_are_not_a_new_server(self):
         self.not_installed()
@@ -2428,6 +2431,13 @@ class InstallTests(BunnyTestCase):
         self.assertNotEqual(done.returncode, 0, done.output)
         self.assertIn("database of uploaded files", done.output)
         self.assertFalse(self.database.exists())
+        self.assert_says_what_can_be_done(done)
+
+    def assert_says_what_can_be_done(self, done):
+        """No version is installed here, so there is no "bunny restore" to run."""
+        self.assertNotIn("restore it first", done.output)
+        for part in ("Tell whoever writes the program", "build a new server"):
+            self.assertIn(part, done.output)
 
     def records_of_backups(self):
         folder = self.data / "backup"

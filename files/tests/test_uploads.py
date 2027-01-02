@@ -81,6 +81,9 @@ class LimitTests(SimpleTestCase):
             f"{UPLOAD}more/",
             f"/elsewhere{UPLOAD}",
             "/documents/not-a-document/file/",
+            # Caddy tidies this one into the upload address (deploy/Caddyfile); the program
+            # doesn't, and no page is there.
+            UPLOAD.replace("/documents/", "/documents//"),
         ):
             with self.subTest(path):
                 self.assertEqual(limits.most_file_bytes(path), SMALL)

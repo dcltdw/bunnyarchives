@@ -45,7 +45,9 @@
 	import {$BUNNY_CADDY_TLS:/etc/caddy/bunny-tls.con?}
 
 	# Where a document's file is sent: the one address that takes more than 2 MB. It is
-	# written as in bunnyarchives/limits.py, which the program goes by.
+	# written as in bunnyarchives/limits.py, which the program goes by. One difference: Caddy
+	# tidies a path before it matches it, so /documents//<id>/file/ is let through here, and the
+	# program, which takes the path as it was sent, turns it down over 2 MB. Nothing is there.
 	@upload path_regexp ^/documents/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/file/$
 	handle @upload {
 		import program 21MB

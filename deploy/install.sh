@@ -149,6 +149,8 @@ install_main() { # commit, address
     [[ -z $named || $named == "$address" ]] ||
         die "$SITE_ENV has the address $named, not $address. Give that one, or change BUNNY_SITE_ADDRESS and BUNNY_HOSTS there first. Nothing was done."
     installed=
+    # For what is found where no version is installed, so that there is no "bunny restore".
+    local not_here="Tell whoever writes the program. To have the site back from a backup, build a new server: \"Build a new server\" in docs/running/restore.md."
     if [[ -L $OPT/current ]]; then
         installed=$(current_commit)
         [[ $installed == "$commit" ]] ||
@@ -156,10 +158,10 @@ install_main() { # commit, address
         [[ -s $(database) ]] ||
             die "There is no database at $(database). A new, empty one was not made: restore it first. Nothing was done."
     elif [[ ! -s $(database) ]] && compgen -G "$DATA/before-update/*.sqlite3" >/dev/null; then
-        die "There are copies of a database in $DATA/before-update, but no database. A new, empty one was not made: restore it first."
+        die "There are copies of a database in $DATA/before-update, but no database. A new, empty one was not made, and nothing was done. $not_here"
     elif [[ ! -s $(database) && -s $(files_database) ]]; then
         # A new main database would name none of them, so the tidy would delete them.
-        die "There is a database of uploaded files at $(files_database), but no main database. A new, empty one was not made: restore it first."
+        die "There is a database of uploaded files at $(files_database), but no main database. A new, empty one was not made, and nothing was done. $not_here"
     fi
 
     install_packages

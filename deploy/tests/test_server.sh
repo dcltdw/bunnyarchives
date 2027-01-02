@@ -306,8 +306,8 @@ keep_a_file() { # what is in it
 # The files kept on the server, in the order of what is in them.
 expect_files() { # as Python prints the list
     expect_answer "$1" "
-from files.models import StoredFile
-print('ANSWER', sorted(bytes(data) for data in StoredFile.objects.values_list('data', flat=True)))
+from files.models import FileBytes
+print('ANSWER', sorted(bytes(data) for data in FileBytes.objects.values_list('data', flat=True)))
 "
 }
 
@@ -590,7 +590,8 @@ make_commits() {
     git_ push --quiet "$SERVED" "$BASE:refs/heads/main" "$FIRST:refs/heads/first"
 }
 
-# For "upgrade": main holds the version before, then this one, then one after it.
+# For "upgrade": main holds the version before, then this one, then a try that fails and is taken
+# out again, then one after it.
 make_upgrade_commits() {
     local before=${BUNNY_BEFORE:-origin/main}
     mkdir -p "$SRC" "$WORK/before"
@@ -602,6 +603,7 @@ make_upgrade_commits() {
     git -c safe.directory="$REPO_ROOT" -C "$REPO_ROOT" archive HEAD | tar -x -C "$SRC"
     echo this >"$SRC/servertest-this.txt"
     THIS=$(commit "this version")
+    BROKEN=$(broken "/up/ fails" break_the_health_page)
     echo later >"$SRC/servertest-later.txt"
     LATER=$(commit "one after it")
     git -c init.defaultBranch=main init --quiet --bare "$SERVED"
@@ -936,7 +938,7 @@ backups_run_by_themselves() { # how many are stored already, if any
     pass "backed up"
 }
 
-# The newest backup can be had back, opens, and holds these three, the settings as they are.
+# The newest backup can be had back, opens, and holds these four, the settings as they are.
 newest_backup_is_good() {
     expect_answer "['Caddyfile', 'bunnyarchives-files.sqlite3', 'bunnyarchives.sqlite3', 'site.env'] True" "
 import shutil, tempfile
@@ -1385,6 +1387,8 @@ upgrade_from_main() {
     add_person ada@example.org
     stop_automatic_updates
     local data out before stored had_backups=1 had_health=1 had_removals=1 had_mail=1 reports
+    local had_files=1 name='' copy='' now said
+    [[ -e $FILES_DB ]] || had_files=
     data=$(data_now)
     [[ -e /etc/systemd/system/bunnyarchives-backup.timer ]] || had_backups=
     [[ -e /etc/systemd/system/bunnyarchives-health.timer ]] || had_health=
@@ -1395,11 +1399,27 @@ upgrade_from_main() {
         hold_the_backups
         out=$(timeout 600 bunny backup 2>&1) || fail "bunny backup failed before the update: $out"
         grep -qF "Backed up" <<<"$out" || fail "the version before made no backup: $out"
+        # A copy of the backups as they are now, to restore from once this version is on.
+        now=$(date -u +%Y%m%d-%H%M)
+        name=as-of-$now-made-$now
+        copy=$(dirname "$BACKUPS")/$name
+        rm -rf -- "$copy"
+        cp -a -- "$BACKUPS" "$copy"
+        printf '{"as_of": "%s"}' "$(date -u +%Y-%m-%dT%H:%M:00+00:00)" >"$copy/copy-is-whole"
+        chmod 644 "$copy/copy-is-whole"
     fi
 
-    step "Update it to this version, with the bunny it has"
-    git_ push --quiet "$SERVED" "$THIS:refs/heads/main"
+    step "An update to this version that fails goes back to the one before, with its data"
+    git_ push --quiet "$SERVED" "$BROKEN:refs/heads/main"
     chmod -R go+rX "$SERVED"
+    update_fails "$BROKEN" "old version is running again"
+    expect_running "$BASE"
+    expect_same_data "$data"
+    # Made before the try failed, and left: the version before takes no notice of it.
+    [[ -s $FILES_DB ]] || fail "the try made no $FILES_DB"
+    expect_private_data
+
+    step "Update it to this version, with the bunny it has"
     update_works "$THIS"
     # Counted at once: the timer, just started, makes its first a minute later.
     stored=$(stored_backups)
@@ -1430,11 +1450,33 @@ from operations.backup import fetch, newest_copies
 folder = Path(tempfile.mkdtemp(prefix='servertest-', dir='$DATA'))
 fetch(next(newest_copies()), folder)
 opened = open_file(folder / 'bunnyarchives-files.sqlite3', 'database')
-print('ANSWER', [bytes(data) for (data,) in opened.execute('SELECT data FROM files_storedfile')])
+print('ANSWER', [bytes(data) for (data,) in opened.execute('SELECT data FROM files_filebytes')])
 opened.close()
 shutil.rmtree(folder)
 "
     expect_private_data
+
+    if [[ -n $had_backups ]]; then
+        step "The backup that the version before made is restored with this one"
+        hold_the_backups
+        restore_works --from "$name" --replace
+        grep -qF "the copy $name" "$WORK/restore.log" || fail "it didn't say it used the copy"
+        said="That backup is from before the site kept files"
+        [[ -z $had_files ]] || said="The uploaded files here are moved aside too"
+        grep -qF "$said" "$WORK/restore.log" || fail "it didn't say: $said"
+        # The accounts it had, and every database change of this version made to it.
+        expect_same_data "$data"
+        expect_files "[]" # the one kept since is set aside with its database
+        compgen -G "$DATA/before-restore/*/bunnyarchives-files.sqlite3" >/dev/null ||
+            fail "the database of uploaded files wasn't set aside"
+        sound
+        expect_private_data
+        expect_closed
+        timeout 600 bunny open || fail "bunny open failed"
+        out=$(timeout 600 bunny backup 2>&1) || fail "bunny backup failed after the restore: $out"
+        grep -qF "Backed up" <<<"$out" || fail "backups didn't begin again: $out"
+        rm -rf -- "$copy"
+    fi
 
     step "And its health is reported, with nothing done by hand"
     [[ -n $had_health ]] || echo "The version before reported no health: it starts now."
