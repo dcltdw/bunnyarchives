@@ -174,7 +174,8 @@ class WhoMayTests(SheetPageTestCase):
     def test_signed_out_is_sent_to_sign_in(self):
         client = Client()
         missing = Character(pk=uuid.uuid4())
-        for url in (LIST, f"{LIST}new/", *(address(r, t) for r in (self.mine, missing) for t in UNDER)):
+        under = [address(r, t) for r in (self.mine, missing) for t in UNDER]
+        for url in (LIST, f"{LIST}new/", *under):
             for response in (client.get(url), client.post(url, {"confirm": "1"})):
                 with self.subTest(url):
                     self.assertEqual(response.status_code, 302)
@@ -296,7 +297,8 @@ class ApprovalPageTests(SheetPageTestCase):
         # What was typed is still in its box, and the page now carries what it shows.
         self.assertContains(response, "A year, please.")
         again = {"seen": boxes(response)["seen"], "answer": "approve"}
-        self.assertRedirects(self.approver.post(address(self.mine, "approval/"), again), address(self.mine))
+        response = self.approver.post(address(self.mine, "approval/"), again)
+        self.assertRedirects(response, address(self.mine))
 
     def test_an_altered_page_approves_nothing(self):
         submitted(self.mine)
@@ -434,7 +436,8 @@ class ApprovalPageTests(SheetPageTestCase):
             self.player.post(address(self.mine, "submit/")),
         ):
             self.assertContains(response, already)
-        self.assertEqual((stored(self.mine).approval, stored(self.mine).approved_at), ("approved", at))
+        found = stored(self.mine)
+        self.assertEqual((found.approval, found.approved_at), ("approved", at))
         self.assertEqual(Email.objects.count(), 1)
 
     def test_one_not_submitted_has_nothing_to_answer(self):
@@ -442,7 +445,8 @@ class ApprovalPageTests(SheetPageTestCase):
             self.approver.get(address(self.mine, "approval/")),
             "This character isn&#x27;t waiting for approval.",
         )
-        self.assertNotContains(self.approver.get(address(self.mine)), address(self.mine, "approval/"))
+        shown = self.approver.get(address(self.mine))
+        self.assertNotContains(shown, address(self.mine, "approval/"))
 
     def test_the_largest_sheet_can_be_saved_and_approved(self):
         """Every box full of characters that take the most room and don't pack small, sent as a
@@ -544,7 +548,7 @@ class StaffNotesTests(SheetPageTestCase):
             self.assertEqual((line.before, line.after), (None, None), line.part)
         reader = self.holding("RootLogReader", email="ros@example.org")
         shown = reader.get("/root-log/")
-        # That a record of staff notes changed may be seen, and no more: not whose.
+        # That a record of staff notes changed may be seen, with no value naming the character.
         text = words(shown)
         self.assertIn(f"staff notes {notes.pk}, text", text)
         for secret in ("Secretly", "miller", "Ran away", "Came back"):  # "heir" is in "their"
@@ -688,6 +692,19 @@ class NewAndEditTests(SheetPageTestCase):
         self.assertContains(response, "This character has been deleted.")
         self.assertEqual(Character.objects.filter(owner=self.other.person).count(), 0)
 
+    def test_what_was_typed_is_kept_when_the_character_made_has_been_deleted(self):
+        form = self.new_form(self.other)
+        self.new_character(self.other, {"name": "Wren"}, form)
+        sheets.delete(Character.objects.get(name="Wren"), by=acting(self.other.person))
+        typed = {"name": "Ash", "background": "Typed after going back."}
+        response = self.new_character(self.other, typed, form)
+        self.assertContains(response, "The character made from this form has been deleted")
+        self.assertEqual(boxes(response)["background"], "Typed after going back.")
+        self.assertFalse(Character.objects.filter(owner=self.other.person).exists())
+        # Sent once more, from the page that said so, it is made.
+        self.new_character(self.other, {}, boxes(response))
+        self.assertEqual(Character.objects.get(owner=self.other.person).name, "Ash")
+
     def test_another_persons_form_opens_and_changes_nothing(self):
         theirs = self.new_form(self.other)
         # Before they have sent it, and after.
@@ -704,7 +721,8 @@ class NewAndEditTests(SheetPageTestCase):
     def test_a_form_without_what_it_was_given_makes_nothing(self):
         form = self.new_form(self.other)
         # The last is an ID alone, as someone would put in who hadn't been given one.
-        for sent in ({}, {"state": ""}, {"state": form["state"] + "x"}, {"state": str(self.mine.pk)}):
+        altered = form["state"] + "x"
+        for sent in ({}, {"state": ""}, {"state": altered}, {"state": str(self.mine.pk)}):
             with self.subTest(sent):
                 response = self.other.post(f"{LIST}new/", {"name": "Wren"} | sent)
                 self.assertContains(response, "This form couldn&#x27;t be read")
@@ -916,7 +934,8 @@ class SkillPageTests(SheetPageTestCase):
             self.assertIn("Walk on coals.", words(shown))
             self.assertIn("Custom skill.", words(shown))
             self.assertNotContains(shown, f"/skills/{self.fire.pk}/")
-            self.assertContains(self.staff.get(address(self.mine, then)), f"/skills/{self.fire.pk}/")
+            shown = self.staff.get(address(self.mine, then))
+            self.assertContains(shown, f"/skills/{self.fire.pk}/")
         self.assertEqual(self.player.get(f"/skills/{self.fire.pk}/").status_code, 404)
 
     def test_a_deleted_skill_is_left_out(self):

@@ -42,6 +42,10 @@ MADE_ALREADY = (
     "A character has been made from this form already, so what is here wasn't saved. Send it "
     "again to make another."
 )
+DELETED_SINCE = (
+    "The character made from this form has been deleted, so what is here wasn't saved. Send it "
+    "again to make another."
+)
 _NEW = "characters.new"  # the salt of what the form for a new character carries
 
 
@@ -156,11 +160,11 @@ def new_character(request):
     except Refusal as refusal:
         return again([str(refusal)])
     if made:  # this form has been sent before
-        if made.deleted:
-            return nothing_changed(request, sheets.DELETED, reverse("character_list"))
         # With something else in the boxes, as after the Back button, it mustn't be lost.
         if any(getattr(made, name) != value for name, value in form.cleaned_data.items()):
-            return again([MADE_ALREADY], _new_state(viewer))
+            return again([DELETED_SINCE if made.deleted else MADE_ALREADY], _new_state(viewer))
+        if made.deleted:
+            return nothing_changed(request, sheets.DELETED, reverse("character_list"))
     note_saved(request)
     return redirect("show_character", new)
 
