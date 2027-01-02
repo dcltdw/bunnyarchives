@@ -134,6 +134,7 @@ class EventForm(forms.Form):
 
 PARTS = tuple(EventForm.base_fields)  # the parts the edit form shows
 TIMES = ("starts_at", "ends_at")  # those whose boxes mean something only in one zone
+OTHERS = tuple(name for name in PARTS if name not in TIMES)
 
 
 @page("event.list")
@@ -240,15 +241,16 @@ def _edit_posted(request, event):
     valid = form.is_valid()
     if request.POST.get("zone") != _zone():
         # The times can't be read. Keep what was typed in the other boxes.
-        read = {name: value for name, value in form.cleaned_data.items() if name not in TIMES}
+        read = {name: value for name, value in form.cleaned_data.items() if name in OTHERS}
         try:
             update = changed(state, event, read)
-            unread = set(PARTS) - set(TIMES) - set(read)  # what can't be read was typed in
+            unread = set(OTHERS) - set(read)  # what can't be read was typed in
             kept = unread | set(update.values if update else ())
-            new_state, _ = reloaded(state, event, kept)
+            new_state, _ = reloaded(state, event, PARTS, kept)
+            _, moved = reloaded(state, event, OTHERS, ())  # of the times, it says already
         except Unreadable:
             return afresh(UNREADABLE)
-        return partly(new_state, kept, [TIMES_RELOADED])
+        return partly(new_state, kept, [TIMES_RELOADED, *([MOVED] if moved else ())])
     if not valid:
         return again(form.messages())
     try:
@@ -261,7 +263,7 @@ def _edit_posted(request, event):
         done = save_or_keep(update, by=request.viewer.actor())
     except Refusal as refusal:
         # What it says may be about a box that now shows something other than is stored.
-        new_state, moved = reloaded(state, event, update.values)
+        new_state, moved = reloaded(state, event, PARTS, update.values)
         if moved:
             return partly(new_state, update.values, [str(refusal), MOVED])
         return again([str(refusal)])

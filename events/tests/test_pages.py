@@ -10,6 +10,7 @@ from django.test import Client
 from django.utils import timezone
 
 from core import ops
+from core.editing import loaded
 from core.grants import take_away
 from core.models import AwaitingMerge, Change, Grant
 from core.save import SYSTEM, Delete, Update, save, versions
@@ -111,7 +112,8 @@ class WhoMayTests(PageTestCase):
         self.assertNotContains(listed, "/events/new/")
         shown = client.get(self.address(self.live))
         self.assertContains(shown, "The old mill")
-        self.assertNotContains(shown, "75")
+        # Only what is shown: a random token in a form can hold any two digits.
+        self.assertNotIn("75", re.sub(r"<[^>]*>", "", shown.content.decode()))
         self.assertNotContains(shown, "Capacity")
         for what in ("edit/", "publish/", "delete/"):
             self.assertNotContains(shown, self.address(self.live, what))
@@ -316,6 +318,7 @@ class FormTests(PageTestCase):
         self.assertEqual(boxes(response)["zone"], "America/New_York")
         response = self.send(self.client, made, edit, place="The barn")
         self.assertContains(response, "The time zone has changed")
+        self.assertNotContains(response, "This event has changed")
         self.assertEqual(boxes(response)["starts_at"], "2035-03-03T10:00")  # 15:00 UTC
         self.assertEqual(Event.objects.count(), 1)
         self.assertEqual((stored(made).place, stored(made).starts_at), ("", STARTS))
@@ -328,6 +331,7 @@ class FormTests(PageTestCase):
         typed = {"description": "Bring a cup.", "capacity": "many", "name": ""}
         response = self.send(self.client, made, edit, starts_at="2035-03-03T16:00", **typed)
         self.assertContains(response, "The time zone has changed")
+        self.assertContains(response, "This event has changed since you opened this form")
         shown = boxes(response)
         for name, value in typed.items():
             self.assertEqual(shown[name], value)
@@ -343,6 +347,26 @@ class FormTests(PageTestCase):
             ("Early Spring", "The ford", "Bring a cup.", 50, STARTS),
         )
         self.assertFalse(AwaitingMerge.objects.exists())
+
+    def test_a_zone_change_says_nothing_more_if_only_the_times_have_changed(self):
+        """Of those, it has already said what they show."""
+        made = event()
+        edit = self.open_form(self.client, made)
+        save(Update(made, {"starts_at": STARTS + HOUR}, versions(made)), by=SYSTEM)
+        ops.change("time-zone", "America/New_York", by=SYSTEM)
+        response = self.send(self.client, made, edit)
+        self.assertContains(response, "The time zone has changed")
+        self.assertNotContains(response, "This event has changed")
+        self.assertEqual(boxes(response)["starts_at"], "2035-03-03T11:00")
+
+    def test_a_form_whose_state_lacks_a_box_is_answered_politely(self):
+        """As one opened before an update that added the box."""
+        made = event()
+        form = self.open_form(self.client, made)
+        form["state"] = loaded(stored(made), ("name", "starts_at", "ends_at"))
+        response = self.send(self.client, made, form, place="The barn")
+        self.assertContains(response, "This form couldn&#x27;t be read")
+        self.assertEqual(stored(made).place, "")
 
     def test_a_zone_change_and_a_form_that_cannot_be_read_shows_what_is_stored(self):
         made = event()

@@ -90,10 +90,12 @@ class EditingTests(BunnyTestCase):
         update = changed(state, self.stored(), boxes | {"title": "Lunch"})
         self.assertEqual(update.based_on, {"title": shown["title"]})
 
-    def test_a_part_the_form_did_not_show_is_a_mistake_in_the_program(self):
-        """Dropping it would lose what was typed, and say nothing."""
+    def test_a_box_the_state_lacks_makes_the_form_unreadable(self):
+        """Dropping it would lose what was typed, and say nothing. It happens honestly: an update
+        adds a box, or a tag is gained, while the form is open.
+        """
         state, boxes = self.form()
-        with self.assertRaises(ValueError) as refused:
+        with self.assertRaises(Unreadable) as refused:
             changed(state, self.stored(), boxes | {"allergy": "made-up secret"})
         self.assertIn("allergy", str(refused.exception))
         self.assertNotIn("made-up secret", str(refused.exception))
@@ -138,15 +140,15 @@ class EditingTests(BunnyTestCase):
 
     def test_reloading_says_whether_anything_shown_has_changed(self):
         state, _ = self.form()
-        self.assertFalse(reloaded(state, self.stored(), ("body",))[1])
+        self.assertFalse(reloaded(state, self.stored(), PARTS, ("body",))[1])
         self.send(self.form(), ada, title="Dinner")
-        self.assertTrue(reloaded(state, self.stored(), ("body",))[1])
+        self.assertTrue(reloaded(state, self.stored(), PARTS, ("body",))[1])
 
     def test_a_form_shown_again_takes_what_was_not_typed_in_as_it_is_now(self):
         state, boxes = self.form()
         stale = self.stored()
         self.send(self.form(), ada, title="Dinner", status="old")
-        state, _ = reloaded(state, stale, ("body",))
+        state, _ = reloaded(state, stale, PARTS, ("body",))
         self.assertEqual((stale.title, stale.status), ("Dinner", "old"))  # to fill the boxes from
         now = {name: getattr(stale, name) for name in PARTS}
         update = changed(state, self.stored(), now | {"body": "Stew"})
@@ -157,7 +159,7 @@ class EditingTests(BunnyTestCase):
         """And still one made to what was shown when it was typed in."""
         state, boxes = self.form()
         self.send(self.form(), ada, title="Dinner")
-        state, _ = reloaded(state, self.stored(), ("title",))
+        state, _ = reloaded(state, self.stored(), PARTS, ("title",))
         update = changed(state, self.stored(), boxes | {"title": "Lunch"})
         self.assertIsInstance(save_or_keep(update, by=bea), Refused)
         self.assertEqual(self.stored().title, "Dinner")
@@ -168,9 +170,34 @@ class EditingTests(BunnyTestCase):
         save(Create(other), by=SYSTEM)
         for sent, record in (("", self.note), (state, other)):
             with self.assertRaises(Unreadable):
-                reloaded(sent, record, ())
-        with self.assertRaises(ValueError):
-            reloaded(state, self.stored(), ("allergy",))
+                reloaded(sent, record, PARTS, ())
+
+    def holds(self, state):
+        """What anyone can read in a state: it is signed, not hidden."""
+        return signing.loads(state, salt="core.editing")["parts"]
+
+    def test_a_form_shown_again_holds_nothing_the_viewer_may_no_longer_see(self):
+        state = loaded(self.stored(), ("title", "allergy"))
+        note = self.stored()
+        save(Update(note, {"allergy": "made-up shellfish"}, versions(note)), by=SYSTEM)
+        self.assertIsNone(changed(state, self.stored(), {"title": "Supper"}))
+        new, moved = reloaded(state, self.stored(), ("title",), ())
+        self.assertEqual(list(self.holds(new)), ["title"])
+        self.assertNotIn("made-up", str(self.holds(new)))
+        self.assertFalse(moved)  # which would say that it had changed
+
+    def test_a_part_the_form_newly_shows_is_taken_as_it_is_now(self):
+        state = loaded(self.stored(), ("title",))
+        new, moved = reloaded(state, self.stored(), ("title", "body"), ("body",))
+        self.assertFalse(moved)  # nothing was shown of it before
+        self.assertEqual(self.holds(new)["body"], self.holds(loaded(self.stored(), PARTS))["body"])
+        self.assertEqual(changed(new, self.stored(), {"body": "Stew"}).values, {"body": "Stew"})
+
+    def test_only_a_box_the_form_shows_can_be_kept(self):
+        state, _ = self.form()
+        with self.assertRaises(ValueError) as refused:
+            reloaded(state, self.stored(), ("title",), ("body",))
+        self.assertIn("body", str(refused.exception))
 
     def test_an_altered_state_or_another_records_is_unreadable(self):
         state, boxes = self.form()

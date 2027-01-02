@@ -5,10 +5,10 @@ on, each based on the version that was shown: an untouched box undoes nobody's c
 edit to one that someone else has changed since is refused, and kept by
 core.merge.save_or_keep. A form sent twice asks for what is stored already, which is no change.
 
-The state is signed, not hidden: give `loaded` only the parts that the form shows. It is not
-permission: it isn't tied to a person and doesn't expire, so a page asks who may edit each
-time it is sent, and reads what was typed with a form that holds only what that viewer may
-edit.
+The state is signed, not hidden: give `loaded`, and `reloaded`, only the parts that the form
+shows to whoever is asking now. It is not permission: it isn't tied to a person and doesn't
+expire, so a page asks who may edit each time it is sent, and reads what was typed with a form
+that holds only what that viewer may edit.
 """
 
 import uuid
@@ -26,7 +26,7 @@ _SALT = "core.editing"
 
 
 class Unreadable(Exception):
-    """The state of a form was altered, or is not this record's."""
+    """The state of a form was altered, is not this record's, or lacks a box that was sent."""
 
 
 def loaded(record: Record, parts: tuple[str, ...]) -> str:
@@ -42,11 +42,13 @@ def changed(state: str, record: Record, typed: dict) -> Update | None:
     """An Update of the parts that `typed` has changed from what `state` says was shown.
 
     Each is based on the version that was shown. None if nothing was changed. `typed` may
-    leave out parts of the state, but may not have one that the state lacks: that is a
-    mistake in the program. Raises Unreadable if `state` was altered or is for another record.
+    leave out parts of the state. Raises Unreadable if `state` was altered, is for another
+    record, or lacks a part that `typed` has, as it may if a box has been added to the form
+    since it was opened, by an update or by a tag the viewer has gained.
     """
     shown = _read(state, record)
-    _check_shown(typed, shown)
+    if unshown := sorted(set(typed) - set(shown)):
+        raise Unreadable(f"The form's state has no part called {', '.join(unshown)}.")
     values, based_on = {}, {}
     for name, (value, version) in shown.items():
         if name not in typed:
@@ -61,26 +63,31 @@ def changed(state: str, record: Record, typed: dict) -> Update | None:
     return Update(record, values, based_on) if values else None
 
 
-def reloaded(state: str, record: Record, keep: Collection[str]) -> tuple[str, bool]:
+def reloaded(
+    state: str, record: Record, parts: Collection[str], keep: Collection[str]
+) -> tuple[str, bool]:
     """For a form that is shown again: a new state, and whether what it shows has changed.
 
-    `keep` names the parts whose boxes stay as they were typed. The state goes on holding
-    what was shown for those, so that sending again still changes them, and someone else's
-    change to one is still noticed. Every other part is taken as it is now: `record` is
-    brought up to date, so fill those boxes from it.
+    `parts` are those the form shows now, to whoever is asking now, and the new state holds no
+    others: one they may no longer see is dropped, whatever `state` held of it. `keep` names
+    those of `parts` whose boxes stay as they were typed. The state goes on holding what was
+    shown for those, so that sending again still changes them, and someone else's change to
+    one is still noticed. Every other part, and any that `state` lacks, is taken as it is now:
+    `record` is brought up to date, so fill those boxes from it.
 
-    The second answer is whether any part differs from what `state` showed. Raises Unreadable
-    as `changed` does.
+    The second answer is whether any of `parts` differs from what `state` showed of it. Raises
+    Unreadable if `state` was altered or is for another record.
     """
     shown = _read(state, record)
-    _check_shown(keep, shown)
-    now = _shown_now(record, tuple(shown))
+    if outside := sorted(set(keep) - set(parts)):
+        raise ValueError(f"The form doesn't show {', '.join(outside)}, so can't keep it.")
+    now = _shown_now(record, tuple(parts))
     moved = False
-    for name in shown:
+    for name in now.keys() & shown.keys():
         field = record._meta.get_field(name)
         before, after = (from_log(field, each[name][0]) for each in (shown, now))
         moved = moved or not _same(field, before, after)
-    return _signed(record, now | {name: shown[name] for name in keep}), moved
+    return _signed(record, now | {name: shown[name] for name in keep if name in shown}), moved
 
 
 def _shown_now(record, parts) -> dict:
@@ -121,8 +128,3 @@ def _read(state, record) -> dict:
     if (read["kind"], read["id"]) != (record.kind, str(record.pk)):
         raise Unreadable
     return read["parts"]
-
-
-def _check_shown(names, shown):
-    if unshown := sorted(set(names) - set(shown)):
-        raise ValueError(f"The form's state has no part called {', '.join(unshown)}.")
