@@ -346,10 +346,9 @@ These are environment variables, set with `export` like the one above.
 
 A real server has [Caddy](https://caddyserver.com), a web server, in front of the program. Caddy
 gets the `https` certificate, sends plain `http` visitors to `https`, answers only to the site's
-own address, and refuses anything larger than 2 MB, saying why. The program refuses that itself
-too, so that it is also so where there is no Caddy. Caddy takes in the whole of a form before it
-passes it to the program, and gives a visitor 2 minutes to send one, so that slow ones don't shut
-others out. Setting up a whole server isn't written yet. These are the two parts that run on it:
+own address, and refuses anything larger than 2 MB, saying why. The program refuses it too,
+for when there is no Caddy. Caddy takes in the whole of a form before it passes it to the program,
+and gives a visitor 2 minutes to send one, so that slow ones don't shut others out. Setting up a whole server isn't written yet. These are the two parts that run on it:
 
 - `deploy/serve.sh` starts the program, on port 8000, reachable only from the server itself. It
   takes each visitor's address, which the lock on signing in counts, from Caddy and nobody else.

@@ -81,6 +81,7 @@ def _turn(picture: Image.Image) -> Image.Transpose | None:
 
 
 def _copy_of(picture: Image.Image) -> bytes:
+    """A new WebP that holds what the picture looks like, and nothing else."""
     # Shrunk before it is turned and converted, as each of those makes a whole copy.
     if picture.format == "PNG":
         picture.load()  # its note on orientation may come after the picture itself
