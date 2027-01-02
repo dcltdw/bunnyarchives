@@ -126,7 +126,9 @@ with a mistake in it is refused, with the reason. Once the site is set up, the f
 
 A password someone chooses has 12 to 72 characters, and one that is easy to guess is refused:
 common words and patterns, one too like the person's own name or email address, and one that is too
-weak once the words of those are taken out of it. This goes for sign-up and for **Change password**,
+weak once the words of those, the site's name and any years are taken out of it. So
+"Summer2027!!" is refused, and a few unrelated words with a year on the end are not. This goes for
+sign-up and for **Change password**,
 which is also where a temporary password is replaced. Passwords chosen before keep working, longer
 ones included. The temporary ones the program makes aren't affected.
 
