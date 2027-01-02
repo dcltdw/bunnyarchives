@@ -1,9 +1,11 @@
-"""Keeps the secret in a link's address out of logs (see people/links.py).
+"""Keeps the secret in a link's address to the browser and the pages it is for (people/links.py).
 
-The web server writes a line for each request, with its address, and Django one for each page
-that fails. Both are filtered here. Caddy, in front of them on a server, is told the same in
-deploy/Caddyfile, and neither writes the address a visitor came from: the pages that take a
-secret tell the browser to send no more than the site's.
+Out of logs: the web server writes a line for each request, with its address, and Django one for
+each page that fails. Both are filtered here. Caddy, in front of them on a server, is told the
+same in deploy/Caddyfile, and also to leave out the address that a visitor says they came from.
+
+Out of that address: whatever answers at one with a secret, a refusal or an error too, tells the
+browser to send from there no more than which site it was on (OnlyTheSiteAsReferrer).
 
 A new page that takes a secret goes in the list here and in the Caddyfile.
 """
@@ -32,6 +34,23 @@ class _HideSecrets(logging.Filter):
 
 
 _filter = _HideSecrets()
+
+
+class OnlyTheSiteAsReferrer:
+    """The header for those addresses. First in MIDDLEWARE, so that it has the last word on it.
+
+    "no-referrer" would say less still, but a browser then sends "Origin: null" with the page's
+    form, which is refused as coming from another site.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        if _SECRET.search(request.get_full_path()):
+            response["Referrer-Policy"] = "strict-origin"
+        return response
 
 
 def keep_out_of_logs() -> None:

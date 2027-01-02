@@ -620,8 +620,13 @@ class BrokenAnswerTests(SimpleTestCase):
         secret = "not-a-real-secret-" + "x" * 30
         # The pages such links open, one of them written oddly, as a mail program might.
         for path in ("/confirm/", "/sign-up/", "/new-password/", "/Confirm//"):
+            # As when a page at this address is left, by a link or by its own form, should it
+            # have told the browser to send the whole address.
+            referer = f"https://localhost{path}{secret}/"
             with self.assertRaises((OSError, http.client.HTTPException)):
-                Browser(site).request("GET", f"{path}{secret}/")
+                Browser(site).request("GET", f"{path}{secret}/", headers={"Referer": referer})
+            with self.assertRaises((OSError, http.client.HTTPException)):
+                Browser(site).request("GET", "/sign-in/", headers={"Referer": referer})
         site.stop()  # so that all it has to say is written
         log = site.caddy_log.read_text()
         self.assertNotIn(secret, log)

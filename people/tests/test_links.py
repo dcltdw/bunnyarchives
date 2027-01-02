@@ -3,9 +3,10 @@
 import datetime
 import logging
 from io import StringIO
+from unittest import mock
 
 from django.core.management import call_command
-from django.test import override_settings
+from django.test import Client, override_settings
 from django.utils import timezone
 
 from core import tidy
@@ -180,6 +181,49 @@ class TidyTests(BunnyTestCase):
         cleared = tidy.run(now)
         self.assertEqual(set(SecretLink.objects.all()), {recent, live})
         self.assertIn(("Old links sent by email", 1), cleared)
+
+
+class RefererTests(BunnyTestCase):
+    """Whatever answers at an address with a secret in it has the browser send, from that
+    page, no more than which site it was on.
+    """
+
+    PATH = "/confirm/Made-Up_secret1234567890abcdefghijklmnopq/"
+
+    def setUp(self):
+        make_person(ADA, name="Ada")
+
+    def assert_only_the_site(self, response, status):
+        self.assertEqual(
+            (response.status_code, response["Referrer-Policy"]), (status, "strict-origin")
+        )
+
+    def test_the_answer_to_a_form_sent_without_its_token(self):
+        with self.assertLogs("django.security.csrf", "WARNING"):
+            response = Client(enforce_csrf_checks=True).post(self.PATH)
+        self.assert_only_the_site(response, 403)
+
+    def test_the_page_that_says_something_broke(self):
+        client = Client(raise_request_exception=False)
+        with (
+            mock.patch("people.confirming.find", side_effect=RuntimeError("broke")),
+            self.assertLogs("django.request", "ERROR"),
+        ):
+            self.assert_only_the_site(client.get(self.PATH), 500)
+
+    def test_a_redirect_and_the_page_it_leads_to(self):
+        temporary = make_person(BEA, must_change_password=True)
+        self.client.force_login(temporary)
+        session = self.client.session
+        session["signed_in_at"] = timezone.now().timestamp()
+        session["sign_in_stamp"] = temporary.sign_in_stamp
+        session.save()
+        self.assert_only_the_site(self.client.get(self.PATH), 302)
+        # Where an address goes on into another, as after signing in.
+        self.assert_only_the_site(Client().get(f"/sign-in/?next={self.PATH}"), 200)
+
+    def test_other_pages_are_as_they_were(self):
+        self.assertEqual(Client().get("/sign-in/")["Referrer-Policy"], "same-origin")
 
 
 class LogTests(BunnyTestCase):

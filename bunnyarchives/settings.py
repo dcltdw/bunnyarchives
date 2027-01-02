@@ -99,6 +99,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    "people.private_paths.OnlyTheSiteAsReferrer",  # first: it has the last word on a header
     "django.middleware.security.SecurityMiddleware",
     "bunnyarchives.static_files.StaticFiles",
     "core.logo.SendLogo",  # here, as it is sent whoever is asking
