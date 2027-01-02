@@ -1,0 +1,21 @@
+# Sends what waits in the email queue: see mail/sending.py. Nothing is sent as a page is made,
+# so this is what sends every email. The timer beside this runs it every minute, and it does
+# nothing, quietly, when nothing waits or sending isn't set up.
+#
+# An update puts this file in place while the bunny before it is still installed, which may not
+# know "send-mail". Only the timer asks for it, and only the newer bunny enables the timer.
+#
+# Nothing here may start bunnyarchives-keys.service: see bunnyarchives-backup.service. So it is
+# passed over, without failing, when there are no keys.
+[Unit]
+Description=bunnyarchives: send the emails that wait
+After=bunnyarchives-keys.service network-online.target
+Wants=network-online.target
+ConditionPathExists=/run/bunnyarchives-keys/keys.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/bunny send-mail
+# One run stops by itself well inside this. Whatever hangs, this ends it, so that the next can
+# run, and so that an update isn't kept waiting.
+TimeoutStartSec=2min

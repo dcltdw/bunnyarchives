@@ -16,7 +16,8 @@
 #   sudo bunny tidy                 clear what is past its time (a timer does it each day)
 #
 # The units also run "bunny keys", "bunny retry-keys", "bunny recover --before-start",
-# "bunny may-serve", "bunny tidy" and "bunny send-removals", and an update runs "bunny settle".
+# "bunny may-serve", "bunny tidy", "bunny send-removals" and "bunny send-mail", and an update runs
+# "bunny settle".
 #
 # An update that fails puts the old version and the data back itself. One that is cut off, by a
 # power cut or by being killed, can't. So before it changes the database it writes a note
@@ -1236,6 +1237,18 @@ cmd_send_removals() {
     be_bunny "$(release_python "$release")" manage.py send_removals
 }
 
+# Sends what waits in the email queue (mail/sending.py). A timer runs it each minute, and it
+# takes the same care as cmd_send_removals.
+cmd_send_mail() {
+    check_settings
+    take_data_lock -s 0 || return 0 # an update has the database: the next minute will do
+    [[ ! -e $(marker) && ! -e $(restore_note) ]] || return 0
+    local release
+    release=$(release_dir "$(current_commit)")
+    cd "$release"
+    be_bunny "$(release_python "$release")" manage.py send_mail
+}
+
 cmd_status() {
     local commit site web updating=
     recover_if_cut_off
@@ -1350,7 +1363,7 @@ main() {
     umask 022 # versions are read by bunny, whatever the shell that ran this had
     cd /
     case ${1:-} in
-    update | manage | status | recover | backup | restore | open | may-serve | tidy | send-removals | keys | retry-keys | settle)
+    update | manage | status | recover | backup | restore | open | may-serve | tidy | send-removals | send-mail | keys | retry-keys | settle)
         need_root "$@"
         ;;
     esac
@@ -1365,6 +1378,7 @@ main() {
     may-serve) cmd_may_serve ;;
     tidy) cmd_tidy ;;
     send-removals) cmd_send_removals ;;
+    send-mail) cmd_send_mail ;;
     backup) cmd_backup "${2:-}" ;;
     restore) cmd_restore "${@:2}" ;;
     open) cmd_open ;;
