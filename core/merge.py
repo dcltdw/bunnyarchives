@@ -7,6 +7,7 @@ core.save.save. No exception raised here may quote a value.
 """
 
 import bisect
+import datetime
 import difflib
 import json
 import uuid
@@ -14,10 +15,12 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from django.db import models, transaction
+from django.utils import timezone
 
 from core.models import AwaitingMerge
 from core.records import PartKind, Record, all_kinds
 from core.save import Actor, Create, Saved, StaleEdit, Update, save
+from core.templatetags.times import with_zone
 from core.values import _cleaned, _same, to_log
 
 # The most work difflib may do for one diff, counted as lines looked at plus pairs of equal
@@ -142,7 +145,7 @@ def diff(awaiting: AwaitingMerge, *, current: Record | None) -> list[DiffLine]:
     if current is not None:
         if (current.kind, current.pk) != (awaiting.record_kind, awaiting.record_id):
             raise ValueError("That is not the record this edit was to.")
-    stored, is_json = None, False
+    stored, entered, is_json = None, awaiting.submitted, False
     record_type = all_kinds().get(awaiting.record_kind)
     part = record_type.parts.get(awaiting.part) if record_type else None
     if part is not None and part.kind is not PartKind.CREDENTIAL:
@@ -150,7 +153,17 @@ def diff(awaiting: AwaitingMerge, *, current: Record | None) -> list[DiffLine]:
         is_json = isinstance(model_field, models.JSONField)
         if current is not None and not current.deleted:
             stored = to_log(model_field, getattr(current, model_field.attname))
-    return _compare(_lines(stored, is_json), _lines(awaiting.submitted, is_json))
+        if isinstance(model_field, models.DateTimeField):
+            stored, entered = _time_shown(stored), _time_shown(entered)
+    return _compare(_lines(stored, is_json), _lines(entered, is_json))
+
+
+def _time_shown(value):
+    """A time, as the change log keeps it, as a page shows it: not in UTC, as it is stored."""
+    if value is None:
+        return None
+    time = timezone.localtime(datetime.datetime.fromisoformat(value))
+    return with_zone(time, "j F Y, H:i")
 
 
 def _lines(value, is_json):

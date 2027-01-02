@@ -1,4 +1,4 @@
-{% load static %}<!doctype html>
+{% load static header %}<!doctype html>
 <html lang="en" data-colours="{{ colours }}">
 <head>
   <meta charset="utf-8">
@@ -59,45 +59,19 @@
         </ul>
       </details>
       {% if not request.code_due %}
-        {# A menu's condition is that of any of its links, and the nav's is that of either menu. #}
-        {% if request.viewer.root_mode or "Staff" in request.viewer.active or "AccountManager" in request.viewer.active or "TagAdmin" in request.viewer.active or "PolicyAdmin" in request.viewer.active or "OpsAdmin" in request.viewer.active or "RootLogReader" in request.viewer.active and not setup_banner %}
+        {% header_menus as menus %}
+        {% if menus %}
           <nav aria-label="Site">
-            {% if request.viewer.root_mode or "Staff" in request.viewer.active or "AccountManager" in request.viewer.active or "TagAdmin" in request.viewer.active %}
+            {% for menu, links in menus %}
               <details name="menu">
-                <summary>People</summary>
+                <summary>{{ menu }}</summary>
                 <ul class="menu">
-                  {% if request.viewer.root_mode or "Staff" in request.viewer.active %}
-                    <li><a href="{% url 'people_list' %}">People</a></li>
-                  {% endif %}
-                  {% if request.viewer.root_mode or "AccountManager" in request.viewer.active %}
-                    <li><a href="{% url 'add_account' %}">Add an account</a></li>
-                  {% endif %}
-                  {% if request.viewer.root_mode or "TagAdmin" in request.viewer.active %}
-                    <li><a href="{% url 'role_list' %}">Roles</a></li>
-                    <li><a href="{% url 'access_list' %}">People's access</a></li>
-                  {% endif %}
+                  {% for address, words in links %}
+                    <li><a href="{{ address }}">{{ words }}</a></li>
+                  {% endfor %}
                 </ul>
               </details>
-            {% endif %}
-            {% if request.viewer.root_mode or "PolicyAdmin" in request.viewer.active or "OpsAdmin" in request.viewer.active or "Staff" in request.viewer.active and not setup_banner or "RootLogReader" in request.viewer.active and not setup_banner %}
-              <details name="menu">
-                <summary>Site</summary>
-                <ul class="menu">
-                  {% if request.viewer.root_mode or "PolicyAdmin" in request.viewer.active %}
-                    <li><a href="{% url 'policy_list' %}">Policies</a></li>
-                  {% endif %}
-                  {% if request.viewer.root_mode or "OpsAdmin" in request.viewer.active %}
-                    <li><a href="{% url 'server_settings' %}">Server settings</a></li>
-                  {% endif %}
-                  {% if not setup_banner %}{% if request.viewer.root_mode or "Staff" in request.viewer.active %}
-                    <li><a href="{% url 'email_list' %}">Email</a></li>
-                  {% endif %}{% endif %}
-                  {% if not setup_banner %}{% if request.viewer.root_mode or "RootLogReader" in request.viewer.active %}
-                    <li><a href="{% url 'root_log' %}">Root log</a></li>
-                  {% endif %}{% endif %}
-                </ul>
-              </details>
-            {% endif %}
+            {% endfor %}
           </nav>
         {% endif %}
       {% endif %}

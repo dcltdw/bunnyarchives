@@ -46,6 +46,7 @@ from core.save import (
     versions,
 )
 from core.testing import BunnyTestCase, BunnyTransactionTestCase
+from events.models import Event
 from first_run.models import SetupState
 from operations import removals, storage
 from operations.models import Removal
@@ -58,6 +59,8 @@ from people.tests.test_access_screens import Screens, person_at
 EMAIL, NAME = "made-up-person@example.org", "Made Up Person"
 NOWHERE = "http://127.0.0.1:9"
 BUCKET = "made-up-bunnyarchives-removals"
+STARTS = datetime.datetime(2035, 3, 3, 15, tzinfo=datetime.UTC)
+ENDS = STARTS + datetime.timedelta(hours=8)
 
 
 class Elsewhere:
@@ -283,6 +286,7 @@ class NotingTests(Elsewhere, BunnyTestCase):
             "ops_parameter": lambda: OpsParameter(name="site-name", value="Made Up"),
             "setup_state": lambda: SetupState.objects.get(),
             "site_logo": lambda: SiteLogo(picture="bWFkZSB1cA=="),
+            "event": lambda: Event(name="Made Up Night", starts_at=STARTS, ends_at=ENDS),
             "person": lambda: self.person,  # last: the others belong to them
         }
         whose = {

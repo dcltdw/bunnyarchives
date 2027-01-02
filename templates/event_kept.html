@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block title %}Nothing was changed – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Nothing was changed</h1>
+  <p class="error" role="alert">Someone else changed or deleted this event after you loaded the form, so none of your change was applied.</p>
+  <p>What you entered is kept for you. Compare it with what is stored:</p>
+  <ul>
+    {% for item, part in items %}
+      <li><a href="{% url 'awaiting_item' item.pk %}">Event: {{ part }}</a></li>
+    {% endfor %}
+  </ul>
+  <p>You can find these later under <a href="{% url 'awaiting_list' %}">My edits awaiting merge</a>.</p>
+  {% if event %}
+    <h2>The event as it is now</h2>
+    <p><strong>{{ event.name }}</strong></p>
+    {% include "_event.html" %}
+    <p><a href="{% url 'show_event' event.pk %}">Back to the event</a></p>
+  {% else %}
+    <p><a href="{% url 'event_list' %}">All events</a></p>
+  {% endif %}
+{% endblock %}

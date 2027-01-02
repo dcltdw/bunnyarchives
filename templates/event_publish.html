@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+
+{% block title %}Publish an event – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Publish “{{ event.name }}”?</h1>
+  <p><strong>Players see it at once.</strong> You can still change it afterwards, but it can't be made a Draft again, or deleted.</p>
+  {% include "_event.html" %}
+  <form method="post" action="{{ request.path }}" data-read-first>
+    {% csrf_token %}
+    <input type="hidden" name="confirm" value="1">
+    <p><button type="submit">Publish this event</button> <a href="{% url 'show_event' event.pk %}">Cancel</a></p>
+  </form>
+{% endblock %}

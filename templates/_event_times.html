@@ -1,0 +1,7 @@
+{% load times %}{% with format="l j F Y, H:i" %}{% if event.starts_at|on_one_day:event.ends_at %}
+<time datetime="{{ event.starts_at|date:'c' }}">{{ event.starts_at|date:format }}</time>
+to <time datetime="{{ event.ends_at|date:'c' }}">{{ event.ends_at|with_zone:"H:i" }}</time>
+{% else %}
+<time datetime="{{ event.starts_at|date:'c' }}">{{ event.starts_at|with_zone:format }}</time>
+to <time datetime="{{ event.ends_at|date:'c' }}">{{ event.ends_at|with_zone:format }}</time>
+{% endif %}{% endwith %}

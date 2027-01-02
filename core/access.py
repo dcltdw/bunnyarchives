@@ -12,6 +12,7 @@ from enum import Enum, auto
 
 from core.records import all_kinds
 from core.save import Actor
+from core.status import STATUSES
 from core.tags import TAGS
 
 _ACTION = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*")
@@ -38,6 +39,8 @@ class Because(Enum):
     TAGS = auto()
     OWNER = auto()
     SIGNED_IN = auto()
+    STATUS = auto()
+    WRONG_STATUS = auto()
     MISSING_TAGS = auto()  # also when only root mode would do
     NOT_OWNER = auto()
     NOT_SIGNED_IN = auto()
@@ -135,6 +138,26 @@ class SignedIn(Rule):
         return "being signed in"
 
 
+class InStatus(Rule):
+    """The record's status is one of these (§23). Of a rule with no record, never."""
+
+    def __init__(self, *statuses):
+        self.statuses = statuses
+
+    def check(self):
+        if not self.statuses or not set(self.statuses) <= STATUSES.keys():
+            raise ValueError(f"InStatus needs one or more statuses, not {self.statuses!r}.")
+
+    def judge(self, viewer, record):
+        status = getattr(record, "status", None)
+        if status in self.statuses:
+            return True, Because.STATUS, f"its status is {STATUSES[status]}"
+        return False, Because.WRONG_STATUS, ""
+
+    def takes(self):
+        return f"its status being {' or '.join(STATUSES[each] for each in self.statuses)}"
+
+
 class RootMode(Rule):
     """Root mode only, which `may` allows before it looks at any rule."""
 
@@ -186,6 +209,31 @@ class AnyOf(Rule):
         return ", or ".join(rule.takes() for rule in self.rules)
 
 
+class AllOf(Rule):
+    """Every one of these rules."""
+
+    def __init__(self, *rules):
+        self.rules = rules
+
+    def tags(self):
+        return tuple(dict.fromkeys(tag for rule in self.rules for tag in rule.tags()))
+
+    def check(self):
+        if not self.rules:
+            raise ValueError("AllOf needs at least one rule.")
+        for rule in self.rules:
+            _check_rule(rule)
+
+    def judge(self, viewer, record):
+        verdicts = [rule.judge(viewer, record) for rule in self.rules]
+        if refused := next((verdict for verdict in verdicts if not verdict[0]), None):
+            return refused
+        return True, verdicts[0][1], " and ".join(why for _, _, why in verdicts)
+
+    def takes(self):
+        return " and ".join(rule.takes() for rule in self.rules)
+
+
 def _check_rule(rule):
     if not isinstance(rule, Rule):
         raise TypeError(f"Not a rule: {rule!r}")
@@ -208,6 +256,22 @@ def declare(action: str, rule: Rule, what: str) -> None:
     if not isinstance(what, str) or not what.strip():
         raise ValueError(f"Say in plain words what {action} is.")
     _declared[action] = (rule, what)
+
+
+def check_declared():
+    """Refuse a rule for reading one part that there isn't.
+
+    `refused_reading` would never ask it, so a misspelt one would let the part through. To be
+    called once every rule is declared: see bunnyarchives/asgi.py.
+    """
+    kinds = all_kinds()
+    for action in _declared:
+        kind, verb = action.split(".")
+        part = verb.removeprefix("read_")
+        if part == verb:
+            continue
+        if kind not in kinds or part not in {"medical", "contact", *kinds[kind].parts}:
+            raise ValueError(f"{action} is a rule for reading a part, but there is no such part.")
 
 
 def may(viewer: Viewer, action: str, record=None) -> Decision:
@@ -245,7 +309,8 @@ def refused_reading(viewer: Viewer, kind: str, part_name: str, record=None) -> D
     """Why `viewer` may not read one part of a record of this kind. None if they may.
 
     That takes "<kind>.read", and also "<kind>.read_medical" for a medical part and
-    "<kind>.read_contact" for a contact one. Without a rule, nobody may.
+    "<kind>.read_contact" for a contact one. Without a rule, nobody may. A part that has a
+    rule of its own, "<kind>.read_<part>", takes that too.
     """
     record_type = all_kinds().get(kind)
     part = record_type.parts.get(part_name) if record_type else None
@@ -254,5 +319,7 @@ def refused_reading(viewer: Viewer, kind: str, part_name: str, record=None) -> D
         verbs.append("read_medical")
     if part and part.contact:
         verbs.append("read_contact")
+    if part and f"{kind}.read_{part_name}" in _declared:
+        verbs.append(f"read_{part_name}")
     decisions = (may(viewer, f"{kind}.{verb}", record) for verb in verbs)
     return next((decision for decision in decisions if not decision.allowed), None)

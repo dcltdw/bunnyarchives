@@ -9,6 +9,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from unittest import mock
+from zoneinfo import ZoneInfo
 
 from django.db import connection
 from django.utils import timezone
@@ -370,6 +371,25 @@ class DiffTests(MergeTestCase):
         for part, found in expected.items():
             with self.subTest(part):
                 self.assertEqual(lines(full_diff(kept[part])), found)
+
+    def test_diff_of_a_time_is_in_the_zone_pages_show_times_in(self):
+        stored = datetime.datetime(2027, 3, 6, 15, 30, tzinfo=datetime.UTC)
+        sample = Sample(moment=stored)
+        save(Create(sample), by=ada)
+        # As save_or_keep would keep it. A time is a state here, which is never stale, so by hand.
+        kept = AwaitingMerge(
+            owner_id=bea.person_id,
+            record_kind="sample",
+            record_id=sample.pk,
+            part="moment",
+            submitted="2027-03-06T17:00:00+00:00",
+            refused_action_id=uuid.uuid4(),
+        )
+        with timezone.override(ZoneInfo("America/New_York")):
+            self.assertEqual(
+                lines(diff(kept, current=sample)),
+                [("current", "6 March 2027, 10:30 EST"), ("yours", "6 March 2027, 12:00 EST")],
+            )
 
     def test_diff_once_purged(self):
         kept = self.kept_body("theirs", "mine")

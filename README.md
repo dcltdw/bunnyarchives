@@ -10,8 +10,8 @@ Repo created at: 2026-08-20T20:04:31Z
 So far there is only the setup wizard, a front page, signing in (with a code from an authenticator
 app for those who need one), changing your password, screens for Roles and for who holds which Roles
 and tags, a list of people and accounts set up by staff, root mode and its log, policies and server
-settings, and a list of your edits awaiting merge. You need a Mac or Linux computer with Python 3.15,
-and these commands typed in a terminal, in this folder.
+settings, events, and a list of your edits awaiting merge. You need a Mac or Linux computer with
+Python 3.15, and these commands typed in a terminal, in this folder.
 
 1. Install the packages it needs, kept apart from the rest of your computer:
 
@@ -289,6 +289,25 @@ give(ada.pk, tag='OpsAdmin', by=SYSTEM)
   changed it and when, but not what the picture was.
 - If someone else changes the same setting while you have its form open, yours is kept under
   **My edits awaiting merge** and theirs stays.
+
+### Events
+
+**Events**, in the **Campaign** menu, is open to everyone signed in. Give your account the
+`EventCreator` tag, on **People's access**, to add one.
+
+- An event has a name, a start and an end, and may have a place, a short description for players
+  and a capacity: how many players there is room for. Leave it empty for no limit.
+- It starts as a **Draft**. Players can't see it: to them its page is not there. Staff (the `Staff`
+  tag) and holders of `EventCreator` see Drafts and the capacity. Players never see the capacity.
+- **Publish** shows it to everyone signed in, at once. A published event can still be changed, and
+  its dates corrected, but it can't be made a Draft again or deleted. Nobody is emailed.
+- Only a Draft can be deleted. Publishing and deleting each ask you to confirm first.
+- Times are typed and shown in the time zone on **Server settings**. One that a clock change skips,
+  or that comes twice, is refused: choose another.
+- If someone else changes the same box while you have the form open, yours is kept under
+  **My edits awaiting merge** and theirs stays. Boxes you didn't touch change nothing.
+
+Registration, check-in and closing an event are later pieces.
 
 ### Email
 

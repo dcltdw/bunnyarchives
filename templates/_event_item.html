@@ -1,0 +1,6 @@
+<section class="item">
+  <h3><a href="{% url 'show_event' event.pk %}">{{ event.name }}</a></h3>
+  {% if event.status == "draft" %}<p><strong>Draft</strong></p>{% endif %}
+  <p>{% include "_event_times.html" %}</p>
+  {% if event.place %}<p>{{ event.place }}</p>{% endif %}
+</section>

@@ -13,6 +13,13 @@ starts a fresh one.
 
 ### Added
 
+- Events. **Events** in a new **Campaign** menu lists those coming up and those past, for anyone
+  signed in. With `EventCreator` you add one (name, start, end, place, a short description and a
+  capacity), change it, publish it and, while it is still a Draft, delete it. Players see an event
+  only once it is published, and never its capacity; staff see Drafts and the capacity too. Times
+  are typed and shown in the campaign's time zone. If someone else changes the same box while you
+  have the form open, yours is kept under **My edits awaiting merge** and theirs stays. Run
+  `sudo bunny update` as usual; on your own computer, run `python manage.py migrate`.
 - An email queue. Nothing the site does needs email yet, apart from telling someone that an edit
   of theirs wasn't saved; approvals of characters, confirming an address and forgotten passwords
   will. Emails wait in a queue that the server works through each minute, and **Email** in the

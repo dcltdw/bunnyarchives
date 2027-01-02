@@ -1,7 +1,7 @@
 """Times as pages show them."""
 
 from django import template
-from django.utils import formats
+from django.utils import formats, timezone
 
 register = template.Library()
 
@@ -16,3 +16,10 @@ def with_zone(time, form):
     if not time:
         return ""
     return f"{formats.date_format(time, form)} {time.strftime('%Z')}"
+
+
+@register.filter(expects_localtime=True)
+def on_one_day(start, end):
+    """Whether two times are on one day, with one name for the zone, so each is said once."""
+    end = timezone.localtime(end)
+    return (start.date(), start.strftime("%Z")) == (end.date(), end.strftime("%Z"))

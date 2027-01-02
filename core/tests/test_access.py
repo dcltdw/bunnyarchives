@@ -1,22 +1,29 @@
 """core.access: the rules, and the one function that answers every permission question."""
 
+import importlib
 import uuid
 from types import SimpleNamespace
 from unittest import mock
 
 from django.test import SimpleTestCase
+from django.urls import get_resolver
 
+from bunnyarchives import asgi
 from core import access
 from core.access import (
+    AllOf,
     AnyOf,
     Because,
+    InStatus,
     NeedsTags,
     Owner,
     RootMode,
     SignedIn,
     Viewer,
+    check_declared,
     declare,
     may,
+    refused_reading,
 )
 from core.save import Actor
 from core.tags import TAGS
@@ -209,3 +216,86 @@ class DeclareTests(AccessTestCase):
         for what in ("", "  ", None):
             with self.subTest(what=what), self.assertRaises(ValueError):
                 declare("test.words", SignedIn(), what)
+
+
+def with_status(status):
+    return SimpleNamespace(status=status)
+
+
+class StatusRuleTests(AccessTestCase):
+    def test_in_status_looks_at_the_records_status(self):
+        declare("test.read", InStatus("working", "committed"), "read it")
+        for status, allowed in (("working", True), ("committed", True), ("draft", False)):
+            with self.subTest(status):
+                self.assertIs(may(viewer(), "test.read", with_status(status)).allowed, allowed)
+        self.assertFalse(may(viewer(), "test.read").allowed)  # no record to look at
+        self.assertEqual(
+            may(viewer(), "test.read", with_status("working")).explanation,
+            "You may read it, because its status is Working.",
+        )
+        self.assertEqual(
+            may(viewer(), "test.read", with_status("draft")).explanation,
+            "You may not read it. It takes its status being Working or Committed.",
+        )
+
+    def test_in_status_needs_statuses_there_are(self):
+        for rule in (InStatus(), InStatus("published")):
+            with self.subTest(rule.statuses), self.assertRaises(ValueError):
+                declare("test.read", rule, "read it")
+
+    def test_all_of_needs_every_rule(self):
+        declare("test.read", AllOf(NeedsTags("CheckIn"), InStatus("working")), "read it")
+        working, draft = with_status("working"), with_status("draft")
+        decision = may(viewer("CheckIn"), "test.read", working)
+        self.assertEqual((decision.allowed, decision.because), (True, Because.TAGS))
+        self.assertEqual(
+            decision.explanation,
+            "You may read it, because you hold CheckIn and its status is Working.",
+        )
+        self.assertEqual(decision.needed, ("CheckIn",))
+        self.assertFalse(may(viewer("CheckIn"), "test.read", draft).allowed)
+        self.assertFalse(may(viewer(), "test.read", working).allowed)
+        self.assertEqual(
+            may(viewer(), "test.read", draft).explanation,
+            "You may not read it. It takes the tag CheckIn and its status being Working. "
+            "You don't hold CheckIn.",
+        )
+
+    def test_all_of_is_checked_as_it_is_declared(self):
+        with self.assertRaises(ValueError):
+            declare("test.read", AllOf(), "read it")
+        with self.assertRaises(ValueError):
+            declare("test.read", AllOf(NeedsTags("NoSuchTag")), "read it")
+        with self.assertRaises(TypeError):
+            declare("test.read", AllOf("Staff"), "read it")
+
+    def test_one_part_may_have_a_rule_of_its_own(self):
+        declare("note.read", SignedIn(), "read a note")
+        self.assertIsNone(refused_reading(viewer(), "note", "title"))
+        declare("note.read_title", NeedsTags("Staff"), "see a note's title")
+        self.assertEqual(refused_reading(viewer(), "note", "title").action, "note.read_title")
+        self.assertIsNone(refused_reading(viewer("Staff"), "note", "title"))
+        self.assertIsNone(refused_reading(viewer(), "note", "body"))
+
+
+class PartRuleTests(AccessTestCase):
+    """A misspelt rule for reading one part is never asked, so the part is let through."""
+
+    def test_a_rule_for_a_part_there_is_not_is_refused(self):
+        for action in ("note.read_titel", "nothing.read_title", "nothing.read_contact"):
+            with self.subTest(action), mock.patch.dict(access._declared):
+                declare(action, SignedIn(), "read it")
+                with self.assertRaises(ValueError) as refused:
+                    check_declared()
+                self.assertIn(action, str(refused.exception))
+
+    def test_the_sites_own_rules_and_those_for_parts_there_are_pass(self):
+        get_resolver().url_patterns  # which declares the site's own
+        for part in ("title", "medical", "contact"):
+            declare(f"note.read_{part}", SignedIn(), "read it")
+        check_declared()
+
+    def test_the_program_does_not_start_with_one(self):
+        declare("note.read_titel", SignedIn(), "read it")
+        with self.assertRaises(ValueError):
+            importlib.reload(asgi)
