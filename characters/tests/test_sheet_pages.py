@@ -68,11 +68,19 @@ def notes_of(made):
 def without_signatures(response):
     """The page with what is signed taken out, and what it signed, to compare two by."""
     page = page_of(response)
-    signed = [
-        signing.loads(value, salt=f"core.editing{'.asked' if name == 'seen' else ''}")
-        for name, value in SIGNED.findall(page)
-    ]
+    signed = [_signed_part(name, value) for name, value in SIGNED.findall(page)]
     return response.status_code, SIGNED.sub(r'name="\1"', page), signed
+
+
+def _signed_part(name, value):
+    """What a signed box holds. Of a new character's, whom it is for: the ID is new each time."""
+    if name == "seen":
+        return signing.loads(value, salt="core.editing.asked")
+    try:
+        return signing.loads(value, salt="core.editing")
+    except signing.BadSignature:
+        person, _ = signing.loads(value, salt="characters.new")
+        return person
 
 
 class SheetPageTestCase(SkillTestCase):
@@ -585,6 +593,75 @@ class StaffNotesTests(SheetPageTestCase):
 
 
 class NewAndEditTests(SheetPageTestCase):
+    def new_form(self, client):
+        return boxes(client.get(f"{LIST}new/"))
+
+    def new_character(self, client, typed, form=None):
+        """Fill in the form to make a character, or one loaded before, and send it."""
+        return client.post(f"{LIST}new/", (form or self.new_form(client)) | typed)
+
+    def mine_are(self, client):
+        found = Character.all_objects.filter(owner=client.person)
+        return sorted(found.values_list("name", flat=True))
+
+    def test_the_form_sent_twice_makes_one_character(self):
+        self.new_character(self.player, {"name": "Two"})
+        form = self.new_form(self.player)
+        typed = {"name": " Three ", "background": "A long\r\nstory."}  # the last the cap allows
+        first = self.new_character(self.player, typed, form)
+        second = self.new_character(self.player, typed, form)
+        made = Character.objects.get(name="Three")
+        for response in (first, second):
+            self.assertRedirects(response, address(made), fetch_redirect_response=False)
+        self.assertEqual(self.mine_are(self.player), ["Robin", "Three", "Two"])
+        self.assertEqual(StaffNotes.all_objects.filter(character=made).count(), 1)
+
+    def test_the_form_sent_again_with_other_things_typed_keeps_them(self):
+        """As after the Back button. Nothing is lost, and nothing of the first is changed."""
+        form = self.new_form(self.other)
+        self.new_character(self.other, {"name": "Wren", "background": "First."}, form)
+        response = self.new_character(
+            self.other, {"name": "Ash", "background": "Second."}, form
+        )
+        self.assertContains(response, "A character has been made from this form already")
+        self.assertEqual(boxes(response)["background"], "Second.")
+        self.assertEqual(self.mine_are(self.other), ["Wren"])
+        self.assertEqual(Character.objects.get(name="Wren").background, "First.")
+        # Sent once more, from the page that said so, it is a second character.
+        self.new_character(self.other, {}, boxes(response))
+        self.assertEqual(self.mine_are(self.other), ["Ash", "Wren"])
+
+    def test_the_form_sent_again_after_the_character_is_deleted_makes_nothing(self):
+        form = self.new_form(self.other)
+        self.new_character(self.other, {"name": "Wren"}, form)
+        sheets.delete(Character.objects.get(name="Wren"), by=acting(self.other.person))
+        response = self.new_character(self.other, {"name": "Wren"}, form)
+        self.assertContains(response, "This character has been deleted.")
+        self.assertEqual(Character.objects.filter(owner=self.other.person).count(), 0)
+
+    def test_another_persons_form_opens_and_changes_nothing(self):
+        theirs = self.new_form(self.other)
+        # Before they have sent it, and after.
+        for when in ("before", "after"):
+            with self.subTest(when):
+                response = self.new_character(self.player, {"name": "Taken"}, theirs)
+                self.assertContains(response, "This form couldn&#x27;t be read")
+                self.assertEqual(boxes(response)["name"], "Taken")
+                self.assertEqual(self.mine_are(self.player), ["Robin"])
+                if when == "before":
+                    self.new_character(self.other, {"name": "Wren"}, theirs)
+        self.assertEqual(self.mine_are(self.other), ["Wren"])
+
+    def test_a_form_without_what_it_was_given_makes_nothing(self):
+        form = self.new_form(self.other)
+        # The last is an ID alone, as someone would put in who hadn't been given one.
+        for sent in ({}, {"state": ""}, {"state": form["state"] + "x"}, {"state": str(self.mine.pk)}):
+            with self.subTest(sent):
+                response = self.other.post(f"{LIST}new/", {"name": "Wren"} | sent)
+                self.assertContains(response, "This form couldn&#x27;t be read")
+        self.assertEqual(self.mine_are(self.other), [])
+        self.assertEqual(stored(self.mine).name, "Robin")
+
     def test_making_a_character(self):
         form = boxes(self.other.get(f"{LIST}new/"))
         typed = {"name": "  Wren  ", "pronouns": "she/her", "background": "One\r\nTwo"}
@@ -612,15 +689,15 @@ class NewAndEditTests(SheetPageTestCase):
         ):
             with self.subTest(list(typed)):
                 sent = {"name": "Wren", "short_term_goals": "Find a boat."} | typed
-                response = self.other.post(f"{LIST}new/", sent)
+                response = self.new_character(self.other, sent)
                 self.assertContains(response, message)
                 self.assertContains(response, "Find a boat.")
         self.assertFalse(Character.objects.filter(owner=self.other.person).exists())
 
     def test_no_more_speculative_characters_than_the_policy_allows(self):
         for name in ("Two", "Three"):
-            self.player.post(f"{LIST}new/", {"name": name})
-        response = self.player.post(f"{LIST}new/", {"name": "Four", "background": "Kept."})
+            self.new_character(self.player, {"name": name})
+        response = self.new_character(self.player, {"name": "Four", "background": "Kept."})
         self.assertContains(
             response, "A player can have 3 speculative characters at most, so no new one was made."
         )

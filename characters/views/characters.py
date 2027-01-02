@@ -1,11 +1,15 @@
 """Characters: the list, one sheet, making and changing one, and deleting (§6).
 
-Deleting asks first. The edit form carries, signed, what it was loaded with, so that an edit
+Deleting asks first. The form for a new character carries, signed, the ID it will have, so that
+sending it twice makes one. The edit form carries, signed, what it was loaded with, so that an edit
 to a box that someone else has changed since is kept as Awaiting Merge (§12). It holds the
 parts of the sheet alone, which are the same for the player and for staff.
 """
 
+import uuid
+
 from django import forms
+from django.core import signing
 from django.db.models.functions import Lower
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -32,6 +36,12 @@ MOVED = (
     "This sheet has changed since you opened this form, so the boxes you didn't change now "
     "show what is stored."
 )
+NEW_UNREADABLE = "This form couldn't be read, so no character was made. Here is what you typed."
+MADE_ALREADY = (
+    "A character has been made from this form already, so what is here wasn't saved. Send it "
+    "again to make another."
+)
+_NEW = "characters.new"  # the salt of what the form for a new character carries
 
 
 def _box(part, label, **options):
@@ -125,22 +135,47 @@ def _sheet(request, character) -> dict:
 
 @page("character.create")
 def new_character(request):
+    viewer = request.viewer
     if request.method != "POST":
-        return _form(request, None, {})
+        return _form(request, None, {}, state=_new_state(viewer))
+    state = request.POST.get("state", "")
 
-    def again(errors):
-        return _form(request, None, _typed(request), errors=errors)
+    def again(errors, state=state):
+        return _form(request, None, _typed(request), state=state, errors=errors)
 
+    new = _new_id(viewer, state)
+    if new is None:
+        return again([NEW_UNREADABLE], _new_state(viewer))
     form = SheetForm(request.POST)
     if not form.is_valid():
         return again(form.messages())
-    character = Character(owner_id=request.viewer.person_id, **form.cleaned_data)
+    character = Character(pk=new, owner_id=viewer.person_id, **form.cleaned_data)
     try:
-        sheets.create(character, by=request.viewer.actor())
+        made = sheets.create_once(character, by=viewer.actor())
     except Refusal as refusal:
         return again([str(refusal)])
+    if made:  # this form has been sent before
+        if made.deleted:
+            return nothing_changed(request, sheets.DELETED, reverse("character_list"))
+        # With something else in the boxes, as after the Back button, it mustn't be lost.
+        if any(getattr(made, name) != value for name, value in form.cleaned_data.items()):
+            return again([MADE_ALREADY], _new_state(viewer))
     note_saved(request)
-    return redirect("show_character", character.pk)
+    return redirect("show_character", new)
+
+
+def _new_state(viewer) -> str:
+    """What the form for a new character carries: its ID, and for whom it was chosen."""
+    return signing.dumps([str(viewer.person_id), str(uuid.uuid4())], salt=_NEW)
+
+
+def _new_id(viewer, state) -> uuid.UUID | None:
+    """The ID the form was given, or None if this person wasn't given it."""
+    try:
+        person, new = signing.loads(state, salt=_NEW)
+    except signing.BadSignature:
+        return None
+    return uuid.UUID(new) if person == str(viewer.person_id) else None
 
 
 @page("character.list")

@@ -545,6 +545,38 @@ class TwoAtOnceTests(Sheet, BunnyTransactionTestCase):
         self.assertEqual(names(self.mine), ["Swimming"])
 
 
+    def test_one_form_sent_twice_at_once_makes_one_character(self):
+        """As from a double click that gets through. The second waits for the first."""
+        new = uuid.uuid4()
+        answers = []
+
+        def make():
+            return sheets.create_once(
+                Character(pk=new, owner=self.player, name="Ash"), by=acting(self.player)
+            )
+
+        def the_other():
+            try:
+                answers.append(make())
+            finally:
+                connection.close()
+
+        thread = threading.Thread(target=the_other)
+        real = sheets.save
+
+        def then_the_other(*ops, **kwargs):
+            if threading.current_thread() is not thread and not thread.ident:
+                thread.start()
+                thread.join(timeout=1)  # it gets as far as waiting for the write lock
+            return real(*ops, **kwargs)
+
+        with mock.patch.object(sheets, "save", then_the_other):
+            self.assertIsNone(make())
+        thread.join(timeout=20)
+        self.assertEqual([found.pk for found in answers], [new])
+        self.assertEqual(Character.objects.filter(name="Ash").count(), 1)
+
+
 class CharacterTests(Sheet, BunnyTestCase):
     def test_what_a_character_may_be(self):
         control = "tabs, line breaks or other control characters in it."

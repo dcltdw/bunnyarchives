@@ -56,6 +56,19 @@ def create(character: Character, by) -> Saved:
     return save(Create(character), Create(StaffNotes(character=character)), by=by)
 
 
+def create_once(character: Character, by) -> Character | None:
+    """Make a character, unless the one with its ID has been made: then that one is returned.
+
+    For a form that may be sent twice, whose ID was chosen as it was shown. Raises Refusal.
+    """
+    # The write lock is taken as this starts, so of two sent at once the second finds it made.
+    with transaction.atomic():
+        made = Character.all_objects.filter(pk=character.pk).first()
+        if made is None:
+            create(character, by)
+        return made
+
+
 def delete(character: Character, by) -> Saved:
     """Delete a speculative character, and with it its skills and staff notes."""
     with transaction.atomic():
