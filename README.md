@@ -273,7 +273,7 @@ give(ada.pk, tag='OpsAdmin', by=SYSTEM)
 
 - **Policies** are the campaign's own settings: required waivers, audit logging, how long the change
   log is kept, how many people may hold root, the rulebook edition, new player registration, and
-  four about characters (see **Characters** below). Apart from opening a new site, nothing asks for
+  five about characters (see **Characters** below). Apart from opening a new site, nothing asks for
   the waivers or the rulebook edition yet.
 - **Root tag count min/max** has to suit whoever holds root at the time, once the site is open.
 - **Server settings** are the site's name, the time zone that pages show times in, the colours and
@@ -367,13 +367,50 @@ and can make one. Staff (the `Staff` tag) see everyone's too, those awaiting app
 - If someone else changes the same box while you have the form open, yours is kept under
   **My edits awaiting merge** and theirs stays.
 
-Making a character active or retired, NPC pages and printing are later pieces.
+#### Active and retired
+
+- Approval leaves a character speculative. Its player presses **Make active** when they want to
+  play it. A player has one active character at a time.
+- **Retire** takes a character out of play, as when it has died. If its player retired it, they
+  can **Bring back** the character, which makes it active again, once no other of theirs is.
+- A `CharacterApprover` (with `Staff`) can retire one too. The player is emailed, and only an
+  approver can bring it back.
+- Retiring and bringing back leave the approval and the locked skills as they were. A character
+  that has been played never becomes speculative again.
+
+#### NPCs
+
+Staff have **NPCs** in the **Campaign** menu.
+
+- Only staff see an NPC: no list or count has it, and to anyone else its addresses are answered
+  like ones with nothing at them. Only staff can make one or hand one over. Whoever makes it owns
+  it, and stops seeing it if they stop being staff.
+- An NPC needs no approval, nothing on it locks, and the skill cap doesn't apply to it. Staff move
+  it to any standing, and any number can be active.
+- **Hand over** gives it to another member of staff. A PC never becomes an NPC, or the other way
+  round: make a new character.
+- If its owner's account is deleted, it goes too, and is listed under **NPCs** until someone hands
+  it over, which brings it back.
+- The root log, which a player may be given to read, keeps no value of any character, NPC or not,
+  nor of its skills or staff notes, and doesn't say which part of a character was changed. So
+  nothing in it says that a character is an NPC. One exception: handing over the NPC of a deleted
+  account, in root mode, writes a delete, a change and a restore together, which happens to no PC.
+
+#### Printing
+
+**Print this sheet** shows the sheet as it will print: use your browser's Print. It always has the
+player's name, the character's name, an event's date and the skills. The date is the next event's,
+unless you choose another published event, and there is none if no event is published. The
+**Character-print extra fields** policy adds pronouns, background, long-term goals, short-term
+goals or open notes. Staff notes are never printed. The printed pages are black on white, without
+the site's header. If your browser still puts the date or the page's address at the edges, turn
+off headers and footers in its print window.
 
 ### Email
 
-Emails wait in a queue, and are sent a few at a time. So far there are three: to someone whose edit
+Emails wait in a queue, and are sent a few at a time. So far there are four: to someone whose edit
 wasn't saved because another person had changed the same thing first, and to a player whose
-character was approved, or needs changes before it can be.
+character was approved, needs changes before it can be, or was retired by a `CharacterApprover`.
 
 Nothing is sent until the program is told how (`BUNNY_MAIL`, under **Settings**) and there is an
 address on **Server settings** for emails to come from. Until then they wait, and one that has

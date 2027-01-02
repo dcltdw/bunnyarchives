@@ -23,6 +23,18 @@ CUSTOM_SKILLS_COUNT = policies.switch(
     says="With this on, a custom skill takes one of a character’s places, and staff can’t "
     "give one to a character that is at the cap.",
 )
+PRINT_FIELDS = policies.choices(
+    "P7", "Character-print extra fields",
+    [
+        ("pronouns", "Pronouns"),
+        ("background", "Background"),
+        ("long_term_goals", "Long-term goals"),
+        ("short_term_goals", "Short-term goals"),
+        ("notes", "Open notes"),
+    ],
+    says="What a printed character sheet has besides the player’s name, the character’s name, "
+    "the event’s date and the skills, which are always on it. Staff notes are never printed.",
+)
 
 
 def add():
@@ -32,5 +44,6 @@ def add():
         ("speculative-cap", SPECULATIVE_CAP),
         ("players-change-skills", PLAYERS_CHANGE_SKILLS),
         ("custom-skills-count", CUSTOM_SKILLS_COUNT),
+        ("character-print-fields", PRINT_FIELDS),
     ):
         policies.add(key, policy)

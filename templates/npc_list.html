@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+
+{% block title %}NPCs – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>NPCs</h1>
+  {% if saved %}<p class="saved" role="status">The change was saved.</p>{% endif %}
+  <p>Only staff see these.</p>
+  <p><a href="{% url 'new_npc' %}">Make an NPC</a></p>
+  <p><a href="{% url 'character_list' %}">All characters</a></p>
+  <ul>
+    {% for npc, standing in npcs %}
+      <li><a href="{% url 'show_character' npc.pk %}"><bdi>{{ npc.name }}</bdi></a>. Owner: <bdi>{{ npc.owner.name|default:"No name given" }}</bdi>. {{ standing }}.</li>
+    {% empty %}
+      <li>There are no NPCs yet.</li>
+    {% endfor %}
+  </ul>
+  {% if orphans %}
+    <h2>NPCs whose owner's account was deleted</h2>
+    <p>These were deleted along with the account. Handing one over brings it back.</p>
+    {% for orphan in orphans %}
+      <form method="post" action="{% url 'hand_over_npc' orphan.npc.pk %}" class="item">
+        {% csrf_token %}
+        <input type="hidden" name="seen" value="{{ orphan.seen }}">
+        <p><strong><bdi>{{ orphan.npc.name }}</bdi></strong></p>
+        <div class="field">
+          <label for="owner-{{ orphan.npc.pk }}">New owner of <bdi>{{ orphan.npc.name }}</bdi></label>
+          <select id="owner-{{ orphan.npc.pk }}" name="owner">
+            <option value="">Choose a staff member</option>
+            {% for value, words in staff %}<option value="{{ value }}">{{ words }}</option>{% endfor %}
+          </select>
+        </div>
+        <p><button type="submit">Hand over<span class="unseen"> <bdi>{{ orphan.npc.name }}</bdi></span></button></p>
+      </form>
+    {% endfor %}
+  {% endif %}
+{% endblock %}

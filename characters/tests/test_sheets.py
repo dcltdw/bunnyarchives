@@ -5,19 +5,19 @@ import os
 import subprocess
 import sys
 import tempfile
-import threading
 import uuid
 from unittest import mock
 
 from django.conf import settings
-from django.db import connection
 from django.utils import timezone
 
-from characters import catalog, sheets
+from characters import catalog, sheets, standing
 from characters.models import Character, HeldSkill, Skill, StaffNotes
 from characters.sheet_rules import approval_locks
 from characters.tests.helpers import (
+    AtOnce,
     acting,
+    activated,
     approved,
     character,
     committed,
@@ -28,6 +28,7 @@ from characters.tests.helpers import (
     skill_cap,
     submitted,
 )
+from core.grants import give
 from core.policies import change
 from core.save import (
     SYSTEM,
@@ -611,35 +612,7 @@ class NoPageLoadedTests(BunnyTestCase):
         self.assertEqual((done.stdout, done.stderr[-200:]), ("approved\n", ""))
 
 
-class TwoAtOnceTests(Sheet, BunnyTransactionTestCase):
-    def at_once(self, first, second):
-        """Do `first`, and start `second` just as `first` is about to save, as when two people
-        press at once. Returns the answer to `second`: what it returned, or its refusal.
-        """
-        answers = []
-
-        def in_its_turn():
-            try:
-                answers.append(second())
-            except Refusal as refusal:
-                answers.append(str(refusal))
-            finally:
-                connection.close()
-
-        thread = threading.Thread(target=in_its_turn)
-        real = sheets.save
-
-        def then_the_other(*ops, **kwargs):
-            if threading.current_thread() is not thread and not thread.ident:
-                thread.start()
-                thread.join(timeout=1)  # it gets as far as waiting for the write lock
-            return real(*ops, **kwargs)
-
-        with mock.patch.object(sheets, "save", then_the_other):
-            first()
-        thread.join(timeout=20)
-        return answers[0]
-
+class TwoAtOnceTests(AtOnce, Sheet, BunnyTransactionTestCase):
     def test_two_picks_at_once_cannot_pass_the_cap(self):
         """As from two tabs. The second waits for the first, and is then told why."""
         skill_cap(1)
@@ -721,10 +694,12 @@ class CharacterTests(Sheet, BunnyTestCase):
         self.assert_refused(message, save, update(npc, npc=False), by=SYSTEM)
 
     def test_only_a_speculative_character_is_deleted(self):
-        for standing in ("active", "retired"):
-            made = character(self.player, standing.title())
-            save(update(made, standing=standing), by=SYSTEM)
-            with self.subTest(standing):
+        # The retired one first, as a player has one active character at a time.
+        for where in ("retired", "active"):
+            made = activated(character(self.player, where.title()), self.approver)
+            if where == "retired":
+                standing.retire(made, by=acting(self.player))
+            with self.subTest(where):
                 for by in (self.player, self.staff):
                     self.assert_refused(
                         "Only a speculative character can be deleted.",
@@ -749,7 +724,7 @@ class CharacterTests(Sheet, BunnyTestCase):
     def test_deleting_a_person_takes_their_characters_and_restoring_brings_them_back(self):
         """§5: the sheets stay, marked deleted. Also of one that is Active."""
         self.pick(self.swimming)
-        save(update(self.mine, standing="active"), by=SYSTEM)
+        activated(self.mine, self.approver)
         save(Delete(self.player), by=SYSTEM)
         for kind in (Character, HeldSkill, StaffNotes):
             self.assertFalse(kind.objects.exists(), kind)
@@ -776,12 +751,17 @@ class CharacterTests(Sheet, BunnyTestCase):
         )
         sheets.delete(second, by=acting(self.player))  # a deleted one doesn't count
         make("Fourth")
-        save(update(self.mine, standing="active"), by=SYSTEM)  # nor an Active one
+        activated(self.mine, self.approver)  # nor an Active one
         make("Fifth")
-        save(update(third, standing="retired"), by=SYSTEM)  # nor a retired one
+        standing.retire(self.mine, by=acting(self.player))  # nor a retired one
+        activated(third, self.approver)
+        standing.retire(third, by=acting(self.player))
         make("Sixth")
         self.assert_refused(message, make, "Seventh")
-        make("An NPC", npc=True)  # NPCs neither count nor are counted against
+        # NPCs neither count nor are counted against, as they would be for a player who is
+        # also staff.
+        give(self.player.pk, tag="Staff", by=SYSTEM)
+        make("An NPC", npc=True)
         # It is checked only as one is made: lowering it touches nobody.
         change("speculative-cap", 1, by=SYSTEM)
         save(update(Character.objects.get(name="Sixth"), pronouns="they/them"), by=SYSTEM)
@@ -967,7 +947,6 @@ class ApprovalTests(Sheet, BunnyTestCase):
         seen = sheets.fingerprint(self.stored())
         notes = StaffNotes.objects.get(character=self.mine)
         save(update(notes, text="Watch this one."), by=SYSTEM)
-        save(update(self.stored(), standing="active"), by=SYSTEM)
         self.pick(self.swimming, on=character(person("dee@example.org"), "Wren"), by=self.staff)
         self.as_approver(sheets.approve, seen=seen)
         self.assertEqual(self.stored().approval, "approved")

@@ -563,7 +563,7 @@ class _Action:
         with writing():
             Change.objects.bulk_create([change])
             if self.root_id is not None:
-                log_change(change, part, actor_id=self.root_id)
+                log_change(change, record_type, actor_id=self.root_id)
             if (name or own_mark) and not superseded:
                 # A version's time never moves back, or a change made in between would get
                 # in. It would after a late purge, and what follows one in the same action.

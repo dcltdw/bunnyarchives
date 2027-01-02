@@ -152,6 +152,12 @@ class Record(Guarded):
     always_logged: ClassVar[bool] = False
     # The same for some of what happens to a record: "delete", "restore" or "purge".
     always_logged_ops: ClassVar[frozenset[str]] = frozenset()
+    # For a record that fewer may read than may read the root log, whose lines are never
+    # deleted: False keeps every value and deleted mark of it out of that log, and, for the
+    # second, the name of every part too, where a name alone would tell one record of the
+    # kind from another. See core.root_log.
+    values_in_root_log: ClassVar[bool] = True
+    part_names_in_root_log: ClassVar[bool] = True
 
     objects = LiveManager()
     all_objects = GuardedManager()
@@ -164,6 +170,13 @@ class Record(Guarded):
     def __str__(self):
         # Never a name or an email: this ends up in error messages and logs.
         return f"{self.kind} {self.pk}"
+
+    @classmethod
+    def root_log_hides(cls, part: Part | None) -> bool:
+        """Whether the root log holds no value of this part. None: of the record itself."""
+        if not (cls.values_in_root_log and cls.part_names_in_root_log):
+            return True
+        return part is not None and part.named_only_in_root_log
 
     def always_logs_part(self, op: str, part: str, by: uuid.UUID | None) -> bool:
         """Whether the change log line for this part is always logged, whatever P12 says.

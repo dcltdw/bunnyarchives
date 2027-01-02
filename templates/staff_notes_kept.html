@@ -17,6 +17,10 @@
     {% if notes.text %}<p class="message">{{ notes.text }}</p>{% else %}<p>Nothing written.</p>{% endif %}
     <p><a href="{% url 'staff_notes' character.pk %}">Back to the notes</a></p>
   {% else %}
-    <p><a href="{% url 'character_list' %}">All characters</a></p>
+    {% if character.npc %}
+      <p><a href="{% url 'npc_list' %}">All NPCs</a></p>
+    {% else %}
+      <p><a href="{% url 'character_list' %}">All characters</a></p>
+    {% endif %}
   {% endif %}
 {% endblock %}

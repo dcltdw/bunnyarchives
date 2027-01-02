@@ -81,6 +81,9 @@ def _shown(key, value) -> dict:
         if value == policies.FOREVER:
             return {"shown": "Forever"}
         return {"shown": "1 year" if value == 1 else f"{value} years"}
+    if options := policies.POLICIES[key].options:
+        chosen = [called for each, called in options if each in value]
+        return {"shown": ", ".join(chosen) or "None"}
     if isinstance(value, bool):
         return {"shown": "On" if value else "Off"}
     return {"shown": "Not set yet" if value is None else str(value)}  # "0" is shown
@@ -112,6 +115,7 @@ def _form(request, key, boxes, state, errors=()):
         "name": policy.name,
         "says": policy.says,
         "limits": policy.limits,
+        "options": policy.options,
         "state": state,
         "errors": errors,
     } | boxes
@@ -141,6 +145,8 @@ def _stored_boxes(key, loaded) -> dict:
     if key == "audit-retention":
         forever = value == policies.FOREVER
         return {"mode": "forever" if forever else "years", "years": "" if forever else value}
+    if policies.POLICIES[key].options:
+        return {"chosen": value}
     if isinstance(value, bool):
         return {"value": "on" if value else "off"}
     return {"value": "" if value is None else value}
@@ -159,6 +165,8 @@ def _typed_boxes(key, posted, loaded) -> dict:
             for number, (_, known) in enumerate(_waiver_ids(loaded))
         ]
         return {"rows": rows}
+    if policies.POLICIES[key].options:
+        return {"chosen": posted.getlist("value")}
     return {name: posted.get(name, "") for name in ("value", "mode", "years", "min", "max")}
 
 
@@ -195,5 +203,13 @@ def _typed_value(key, posted, loaded):
         return posted.get("value", "")
     if policies.POLICIES[key].limits:
         return _whole_number(posted.get("value", ""))
+    if options := policies.POLICIES[key].options:
+        # In the order they are offered, so that the same choice is the same value. One that
+        # isn't offered is left for the policy to refuse.
+        chosen = posted.getlist("value")
+        offered = [value for value, _ in options]
+        return [value for value in offered if value in chosen] + [
+            value for value in chosen if value not in offered
+        ]
     # A switch. Anything but "on" or "off" is left for the policy to refuse.
     return {"on": True, "off": False}.get(posted.get("value"))

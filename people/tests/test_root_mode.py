@@ -575,6 +575,10 @@ class LookTests(RootModeTestCase):
             "character_skills",
             "staff_notes",
             "character_approval",
+            # The buttons that move a character or hand it over show no page of their own.
+            "npc_list",
+            "new_npc",
+            "print_character",
             # The setup wizard's: on a site that is set up, each is the "not found" page.
             "setup",
             "setup_site",

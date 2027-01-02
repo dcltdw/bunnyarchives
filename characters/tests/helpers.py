@@ -2,14 +2,17 @@
 
 import html
 import re
+import threading
+from unittest import mock
 
+from django.db import connection
 from django.test import Client
 
-from characters import sheets
+from characters import sheets, standing
 from characters.models import Character, HeldSkill, Skill
 from core.grants import give
 from core.policies import change
-from core.save import SYSTEM, Actor, Create, save
+from core.save import SYSTEM, Actor, Create, Refusal, save
 from core.status import COMMITTED, WORKING
 from core.testing import BunnyTestCase
 from events.tests.helpers import signed_in
@@ -62,6 +65,38 @@ def confirmed(client, url, sent=None):
     return client.post(url, boxes(client.post(url, sent)) | sent)
 
 
+class AtOnce:
+    """For a BunnyTransactionTestCase in which two save at the same moment."""
+
+    def at_once(self, first, second, module=sheets):
+        """Do `first`, and start `second` just as `first` is about to save, as when two people
+        press at once. Returns the answer to `second`: what it returned, or its refusal.
+        """
+        answers = []
+
+        def in_its_turn():
+            try:
+                answers.append(second())
+            except Refusal as refusal:
+                answers.append(str(refusal))
+            finally:
+                connection.close()
+
+        thread = threading.Thread(target=in_its_turn)
+        real = module.save
+
+        def then_the_other(*ops, **kwargs):
+            if threading.current_thread() is not thread and not thread.ident:
+                thread.start()
+                thread.join(timeout=1)  # it gets as far as waiting for the write lock
+            return real(*ops, **kwargs)
+
+        with mock.patch.object(module, "save", then_the_other):
+            first()
+        thread.join(timeout=20)
+        return answers[0]
+
+
 class SkillTestCase(BunnyTestCase):
     def holding(self, *tags, email="ada@example.org"):
         client = Client()
@@ -96,6 +131,13 @@ def submitted(made):
 def approved(made, approver):
     submitted(made)
     sheets.approve(made, sheets.fingerprint(made), by=acting(approver))
+    return made
+
+
+def activated(made, approver):
+    """Approved, and made active by its player."""
+    approved(made, approver)
+    standing.activate(made, by=acting(made.owner))
     return made
 
 

@@ -6,6 +6,7 @@
   <h1>Characters</h1>
   {% if saved %}<p class="saved" role="status">The change was saved.</p>{% endif %}
   <p><a href="{% url 'new_character' %}">Make a character</a></p>
+  {% if everyones is not None %}<p><a href="{% url 'npc_list' %}">NPCs</a></p>{% endif %}
   <h2>Your characters</h2>
   <ul>
     {% for item in mine %}

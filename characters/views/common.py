@@ -5,12 +5,15 @@ None of them is given the staff notes: those have a page of their own (staff_not
 
 import uuid
 
+from django.contrib.auth import get_user_model
 from django.http import Http404
+from django.urls import reverse
 
 from characters import sheets
 from characters.models import Character
 from core import policies
 from core.access import may
+from core.grants import tags_by_person
 from core.pages import require
 
 UNCHANGED = "You didn't change anything."
@@ -32,12 +35,29 @@ def seen(request, character_id, *, deleted_too=False) -> Character:
     return character
 
 
+def list_of(npc) -> str:
+    """The list an NPC, or given False a PC, is on."""
+    return reverse("npc_list" if npc else "character_list")
+
+
 def as_id(text) -> uuid.UUID | None:
     """An ID that a form sent, or None if it isn't one."""
     try:
         return uuid.UUID(text)
     except ValueError:
         return None
+
+
+def staff_choices(other_than=None) -> list[tuple]:
+    """Those an NPC may be handed to, as (ID, what to call them), by name."""
+    staff = {pk for pk, tags in tags_by_person().items() if "Staff" in tags}
+    found = get_user_model().objects.filter(pk__in=staff - {other_than})
+    choices = []
+    for each in found:
+        # Two of one name are told apart by the address, or, without one, the account.
+        told_apart = each.email or f"account ending {each.pk.hex[-6:]}"
+        choices.append((each.pk, f"{each.name or 'No name'} ({told_apart})"))
+    return sorted(choices, key=lambda choice: (choice[1].casefold(), str(choice[0])))
 
 
 def over_cap(request, character) -> str:

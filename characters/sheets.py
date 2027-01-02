@@ -142,7 +142,8 @@ def approve(character: Character, seen: str, by) -> Saved:
         by,
         kind=APPROVED_EMAIL,
         subject="Your character was approved",
-        says="{name} has been approved on {site}.\n\nSign in to see the sheet:",
+        says="{name} has been approved on {site}.\n\nSign in to see the sheet. When you want to "
+        "play the character, make it active there:",
     )
 
 

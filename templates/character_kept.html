@@ -19,6 +19,10 @@
     {% include "_sheet_text.html" %}
     <p><a href="{% url 'show_character' character.pk %}">Back to the sheet</a></p>
   {% else %}
-    <p><a href="{% url 'character_list' %}">All characters</a></p>
+    {% if npc %}
+      <p><a href="{% url 'npc_list' %}">All NPCs</a></p>
+    {% else %}
+      <p><a href="{% url 'character_list' %}">All characters</a></p>
+    {% endif %}
   {% endif %}
 {% endblock %}

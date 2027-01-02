@@ -74,6 +74,14 @@
         <label class="check"><input type="radio" name="value" value="on"{% if value == "on" %} checked{% endif %}> <span>On</span></label>
         <label class="check"><input type="radio" name="value" value="off"{% if value == "off" %} checked{% endif %}> <span>Off</span></label>
       </fieldset>
+    {% elif options %}
+      <p>{{ says }}</p>
+      <fieldset>
+        <legend>{{ name }}</legend>
+        {% for value, words in options %}
+          <label class="check"><input type="checkbox" name="value" value="{{ value }}"{% if value in chosen %} checked{% endif %}> <span>{{ words }}</span></label>
+        {% endfor %}
+      </fieldset>
     {% elif limits %}
       <p>{{ says }}</p>
       <div class="field">

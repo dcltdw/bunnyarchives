@@ -22,7 +22,8 @@ _PAINTS = re.compile(
 # All that may be written there: our names, sizes, and words that are no colour of their own.
 _NO_COLOUR = re.compile(
     r"var\(--[a-z-]+\)|-?[\d.]+(?:px|rem|em|%)?"
-    r"|\b(?:solid|double|none|underline|collapse|light|dark|inherit|currentColor|transparent)\b"
+    r"|\b(?:solid|double|none|underline|collapse|light|dark|inherit|currentColor|transparent"
+    r"|clone)\b"
 )
 
 

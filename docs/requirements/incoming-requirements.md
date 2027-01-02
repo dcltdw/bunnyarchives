@@ -542,7 +542,7 @@ Who can do what as shipped. "Staff" means any holder of `Staff`. A Draft can be 
 - **Idle timer: root mode reverts to the user's normal permission set after one hour.**
 - **All root actions are logged. The root action log is append-only — root can neither modify nor delete it.**
 - **People without root can be given a separate tag to read the root log** — e.g., an oversight committee that can review all root actions without being able to take them.
-- **The root log holds no value of what only some may read, such as staff notes**: its lines are never deleted and its reading tag may be a player's, so of staff notes it holds neither the text nor a value naming the character.
+- **The root log holds no value of what only some may read, such as staff notes**: its lines are never deleted and its reading tag may be a player's, so of staff notes it holds neither the text nor a value naming the character, and of a character, its skills or its staff notes no value at all. Of a character it says only which record was made, changed, deleted or restored, never which part, so that an NPC's lines read like a PC's (handing over the NPC of a deleted account is the one exception: it writes a delete, a change and a restore together).
 - **A root-mode user can strip another user's root tag.** Mutual demotion is a **known and accepted risk**.
 
 ### Audit Trail

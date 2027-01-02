@@ -101,6 +101,12 @@ class Character(Record):
         "retired_by_staff": Part(PartKind.STATE),
     }
 
+    # A sheet is its player's and staff's, and an NPC is staff's alone, but the root log may
+    # be any player's to read. Naming no part keeps a change of owner, which only an NPC has,
+    # from reading unlike any other change.
+    values_in_root_log = False
+    part_names_in_root_log = False
+
 
 class StaffNotes(Record):
     """What staff have written about a character, which its player never sees or learns of.
@@ -113,6 +119,7 @@ class StaffNotes(Record):
 
     kind = "staff_notes"
     parent_field = "character"
+    values_in_root_log = False  # as the character's
     # Confidential, both: the root log may be a player's to read, so it holds neither the text
     # nor a value naming the character. Lines written together can still pair the two.
     parts = {
@@ -140,3 +147,5 @@ class HeldSkill(Record):
     kind = "held_skill"
     parent_field = "character"
     parts = {"character": Part(PartKind.STATE), "skill": Part(PartKind.STATE)}
+
+    values_in_root_log = False  # as the character's

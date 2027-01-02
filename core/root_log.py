@@ -5,8 +5,12 @@ and `note_root` adds one when root mode starts or ends. Lines are never cleared 
 can delete one, so a medical, contact or confidential part is named without its values: they
 could otherwise never be removed, after an event say (P24). The tag that reads this log may
 also be given to someone who may not read a confidential one, which is what a part is
-declared as if only some may read it (core.records.Part). The change log has the values, for
-as long as it keeps its line. A password or other credential is in neither.
+declared as if only some may read it (core.records.Part). A whole kind of record may be
+declared so too (core.records.Record.values_in_root_log): then no line about one holds a
+value or a deleted mark. One that also names no part there (part_names_in_root_log) says of
+a change only which record it was, and of a new one has the one line for the record.
+The change log has the values, for as long as it keeps its line. A password or other
+credential is in neither.
 
 While someone in root mode has a request being answered, whatever is saved goes in this log
 under their name, even if the page saved it in another. What they save in their own name is
@@ -21,7 +25,7 @@ from django.utils import timezone
 
 from core.models import Change, RootLogEntry
 from core.place import here
-from core.records import Part, writing
+from core.records import Record, writing
 
 # (thread, person ID) while a request in root mode is being answered. A thread started from
 # there may get a copy of this value, which is why it holds the thread's own number.
@@ -65,13 +69,16 @@ def note_root(actor, what: str) -> None:
     _write(at=now, made_at=now, made_where=here(), actor_id=actor.person_id, what=what)
 
 
-def log_change(change: Change, part: Part | None, *, actor_id) -> None:
+def log_change(change: Change, record_type: type[Record], *, actor_id) -> None:
     """For core.save only: the line for a change made in root mode, as it writes that.
 
-    `part` says what kind of part was changed. None: the line is about the record itself.
     `actor_id` is who was in root mode, which the change needn't name.
     """
-    hidden = part is not None and part.named_only_in_root_log
+    named = record_type.part_names_in_root_log
+    if not named and change.op == "create" and change.part:
+        return  # the line for the record says it: these would only say it again
+    part = record_type.parts.get(change.part)  # None: the line is about the record itself
+    hidden = record_type.root_log_hides(part)
     _write(
         at=change.received_at,
         made_at=change.made_at,
@@ -84,7 +91,7 @@ def log_change(change: Change, part: Part | None, *, actor_id) -> None:
         op=change.op,
         record_kind=change.record_kind,
         record_id=change.record_id,
-        part=change.part,
+        part=change.part if named else "",
         before=None if hidden else change.before,
         after=None if hidden else change.after,
         superseded=change.superseded,

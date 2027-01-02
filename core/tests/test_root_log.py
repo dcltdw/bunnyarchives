@@ -24,7 +24,7 @@ from core.grants import give, root_standing, take_away
 from core.merge import save_or_keep
 from core.middleware import Permissions
 from core.models import Change, RootLogEntry
-from core.records import writing
+from core.records import all_kinds, writing
 from core.root_log import note_root
 from core.save import (
     SYSTEM,
@@ -296,6 +296,26 @@ class SaveTests(BunnyTestCase):
             self.assertEqual((line.made_at, line.made_where), (line.at, "site"))
         with self.assertRaises(ValueError):
             note_root(ada, "change")
+
+
+class KindsKeptOutTests(BunnyTestCase):
+    """Record types that say the log may hold no value of them (core.records.Record)."""
+
+    def test_one_that_names_no_part_shows_no_value_either(self):
+        # Nobody would think to look for values under a line that doesn't say what they are of.
+        with mock.patch.object(Sample, "part_names_in_root_log", False):
+            self.assertTrue(Sample.root_log_hides(None))
+            self.assertTrue(Sample.root_log_hides(Sample.parts["count"]))
+        self.assertFalse(Sample.root_log_hides(None))
+
+    def test_what_belongs_to_one_is_kept_out_with_it(self):
+        for kind, model in all_kinds().items():
+            if model.parent_field is None:
+                continue
+            parent = model._meta.get_field(model.parent_field).related_model
+            if parent.root_log_hides(None):
+                with self.subTest(kind):
+                    self.assertTrue(model.root_log_hides(None))
 
 
 class NetTests(BunnyTestCase):
