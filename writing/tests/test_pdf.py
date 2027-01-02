@@ -32,6 +32,7 @@ from writing.tests.helpers import (
     document,
     issued,
     replaced,
+    sent_by,
     stored,
     words,
 )
@@ -39,6 +40,7 @@ from writing.uploading import file_name
 
 PDF = b"%PDF-1.4\nmade up\n%%EOF\n"
 BIG = 20_000_000
+NOT_A_SENDER = b"You aren't signed in as someone who can send a file here."
 
 
 def a_pdf(size=len(PDF), name="made-up.pdf"):
@@ -116,6 +118,13 @@ class PdfTests(DocumentTestCase):
         self.assertIsNone(stored(made).file_id)
         self.assertEqual(self.ada.get(address(made, "file/")).status_code, 404)
 
+    def test_the_page_says_that_one_taken_off_is_soon_gone_for_good(self):
+        made = document()
+        said = "deletes this one for good about a day later"
+        self.assertNotIn(said, words(self.ada.get(address(made, "edit/"))))
+        send(self.ada, made, a_pdf())
+        self.assertIn(said, words(self.ada.get(address(made, "edit/"))))
+
     def test_a_committed_or_issued_document_takes_no_pdf(self):
         made = document()
         form = upload_form(self.ada, made)
@@ -148,6 +157,10 @@ class PdfTests(DocumentTestCase):
         self.assertNotContains(page, item.submitted)
         self.ada.post(f"/awaiting-merge/{item.pk}/settle/")
         self.assertEqual(self.ada.get(mine).status_code, 404)
+        page = self.ada.get(f"/awaiting-merge/{item.pk}/")
+        self.assertNotContains(page, mine)
+        self.assertNotIn("took the file off", words(page))
+        self.assertIn("You have dealt with this.", words(page))
         self.assertEqual(
             self.ada.get(f"{address(made, 'file/')}?kept=nonsense").status_code, 404
         )
@@ -176,7 +189,16 @@ class PdfTests(DocumentTestCase):
         replaced(stored(made))
         response = self.ada.get(address(made, "file/"))
         self.assertRedirects(response, address(made), fetch_redirect_response=False)
-        self.assertEqual(self.ada.get(address(made, "file/") + "?old=1").content, PDF)
+        response = self.ada.get(address(made, "file/") + "?old=1")
+        self.assertEqual(response.content, PDF)
+        self.assertEqual(
+            response["Content-Disposition"], 'inline; filename="SUPERSEDED Old.pdf"'
+        )
+
+    def test_one_that_is_not_superseded_keeps_its_name_however_it_is_asked_for(self):
+        made = document("New", file_id=store.keep(PDF))
+        response = self.ada.get(address(made, "file/") + "?old=1")
+        self.assertEqual(response["Content-Disposition"], 'inline; filename="New.pdf"')
 
     def test_a_lost_file_is_said_to_be_and_nothing_breaks(self):
         robin = character(self.ada.person, "Robin")
@@ -234,6 +256,70 @@ class PdfTests(DocumentTestCase):
         self.assertFalse(StoredFile.objects.filter(pk=spare).exists())
 
 
+class ChangedMeanwhileTests(DocumentTestCase):
+    """A page shown again after an error says so if the PDF changed since it was opened, as
+    the next one sent would otherwise take the place of one never seen.
+    """
+
+    CHANGED = "The PDF has changed since you opened this form."
+    GONE = "The PDF has been taken off since you opened this form"
+
+    def setUp(self):
+        self.ada = self.holding(*STAFF)
+        self.bea = self.holding(*STAFF, email="bea@example.org")
+
+    def refusals(self, made, form):
+        """Every way the upload comes back with nothing saved: (name, the answer)."""
+        yield "too big", send(self.ada, made, a_pdf(BIG + 1), form)
+        yield "no file", send(self.ada, made, None, form)
+        yield "not a PDF", send(self.ada, made, SimpleUploadedFile("x.pdf", b"<html>"), form)
+        with mock.patch.object(store, "keep", side_effect=DatabaseError("made up")):
+            yield "couldn't be saved", send(self.ada, made, a_pdf(), form)
+
+    def test_one_sent_meanwhile_is_said_to_be_there(self):
+        made = document()
+        form = upload_form(self.ada, made)
+        send(self.bea, made, a_pdf(50))
+        theirs = stored(made).file_id
+        for name, response in self.refusals(made, form):
+            with self.subTest(name):
+                self.assertIn(self.CHANGED, words(response))
+                self.assertContains(response, f'href="{address(made, "file/")}"')
+        self.assertEqual(stored(made).file_id, theirs)
+        # Having been told, they may send theirs from that page.
+        told = send(self.ada, made, None, form)
+        again = {"file_state": sent_by(told)["file_state"][0]}
+        send(self.ada, made, a_pdf(60), again)
+        self.assertNotEqual(stored(made).file_id, theirs)
+
+    def test_one_taken_off_meanwhile_is_said_to_be_gone(self):
+        made = document()
+        send(self.ada, made, a_pdf(50))
+        form = upload_form(self.ada, made)
+        self.bea.post(address(made, "file/"), upload_form(self.bea, made) | {"remove": "1"})
+        for name, response in self.refusals(made, form):
+            with self.subTest(name):
+                self.assertIn(self.GONE, words(response))
+
+    def test_nothing_is_said_when_nothing_has_changed(self):
+        made = document()
+        send(self.ada, made, a_pdf(50))
+        for name, response in self.refusals(made, upload_form(self.ada, made)):
+            with self.subTest(name):
+                self.assertNotIn("since you opened this form", words(response))
+
+    def test_an_edit_of_the_words_that_is_refused_says_so_too(self):
+        made = document()
+        form = boxes(self.ada.get(address(made, "edit/")))
+        send(self.bea, made, a_pdf(50))
+        theirs = stored(made).file_id
+        for name, typed in (("no title", {"title": ""}), ("two lines", {"title": "a\u2028b"})):
+            with self.subTest(name):
+                response = self.ada.post(address(made, "edit/"), form | typed)
+                self.assertIn(self.CHANGED, words(response))
+        self.assertEqual(stored(made).file_id, theirs)
+
+
 class ElsewhereTests(DocumentTestCase):
     def test_a_big_upload_elsewhere_is_still_refused(self):
         made = document()
@@ -274,17 +360,33 @@ class BeforeReadingTests(BunnyTransactionTestCase):
                 with self.subTest(client=bool(client), announced=announced):
                     status, body = self.sent(client, url, announced=announced)
                     self.assertEqual(status, 403)
-                    self.assertIn(b"signed in as staff", body)
+                    self.assertIn(NOT_A_SENDER, body)
         # Staff get as far as the page, which wants its token.
         status, body = self.sent(staff, url)
         self.assertEqual(status, 403)
-        self.assertNotIn(b"signed in as staff", body)
+        self.assertIn(b"<html", body)
+
+    def test_root_is_let_through_for_the_page_to_decide(self):
+        root = self.headers("root", email="r@example.org")
+        status, body = self.sent(root, address(document(), "file/"))
+        self.assertEqual(status, 403)
+        self.assertIn(b"<html", body)  # the page's, which wants its token
+
+    def test_what_caddy_has_not_collected_is_not_read_from_anyone_else(self):
+        # Caddy hands on a larger one as it comes in: reading it would be waiting for it.
+        url = address(document(), "file/")
+        player = self.headers(email="player@example.org")
+        for client in (None, player):
+            with self.subTest(client=bool(client)):
+                status, body = self.sent(client, url, size=limits.COLLECTED + 1)
+                self.assertEqual(status, 403)
+                self.assertIn(NOT_A_SENDER, body)
 
     def test_a_small_one_and_a_download_go_to_the_page(self):
         made = document()
         url = address(made, "file/")
         status, body = self.sent(None, url, size=1000)
-        self.assertNotIn(b"signed in as staff", body)
+        self.assertIn(b"<html", body)
         status, body = ask(url, b"", announced=False, method="GET")
         self.assertEqual(status, 302)
 
@@ -294,7 +396,7 @@ class BeforeReadingTests(BunnyTransactionTestCase):
         url = address(document(), "file/")
         staff.post("/sign-out/")
         status, body = ask(url, b"a" * 3_000_000, cookie=f"sessionid={cookie}")
-        self.assertIn(b"signed in as staff", body)
+        self.assertIn(NOT_A_SENDER, body)
 
     def test_the_program_as_it_is_run_asks(self):
         self.assertIsNotNone(application.may_send_large)

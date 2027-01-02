@@ -126,9 +126,9 @@ def _check_replacement(document, was):
 
 
 def _hand_on(document_id):
-    """A version that was deleted is back: everyone who was given an earlier one meanwhile is
-    issued the one that counts now, so that all who had the old one have the new (§4). One it
-    was taken back from is not given it again.
+    """A version that was deleted is back: everyone who holds an earlier one is issued the one
+    that counts now, if they haven't it, so that all who had the old one have the new (§4).
+    One it was taken back from holds no earlier one, so is not given it.
     """
     versions = Versions()
     family = versions.family(document_id)
@@ -136,15 +136,14 @@ def _hand_on(document_id):
     current = Document.objects.filter(pk=first).first()
     if current is None or current.status != ISSUED:
         return
-    had = set(
-        Issuance.all_objects.filter(document=current).values_list("character_id", flat=True)
-    )
+    # Those they have now: one taken back, and since given the old one again, has none.
+    have = set(Issuance.objects.filter(document=current).values_list("character_id", flat=True))
     older = Issuance.objects.filter(document__in=versions.earlier(current.pk))
     wanted = dict.fromkeys(older.values_list("character_id", flat=True))
     ops = [
         Create(Issuance(document=current, character_id=each))
         for each in wanted
-        if each not in had
+        if each not in have
     ]
     if ops:
         save(*ops, by=SYSTEM)

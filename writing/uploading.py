@@ -15,6 +15,7 @@ from core.grants import tags_of
 # What a file name can't hold on one system or another.
 _NOT_IN_A_NAME = '<>:"/\\|?*'
 _LONGEST_NAME, _MOST_BYTES = 100, 200  # of the name, before ".pdf"
+_SENDERS = {"Staff", "root"}
 
 
 def file_name(title: str) -> str:
@@ -40,7 +41,8 @@ def kept_address(awaiting) -> str:
 
 
 def may_send(headers) -> bool:
-    """Whether these headers come from someone who is signed in and staff.
+    """Whether these headers come from someone who is signed in, and is staff or holds root,
+    who may be in root mode.
 
     Asked before a large file is read, so that nobody else's is (bunnyarchives/asgi.py). The
     page then asks properly who may change the document.
@@ -53,6 +55,6 @@ def may_send(headers) -> bool:
     try:
         session = import_module(settings.SESSION_ENGINE).SessionStore(key)
         person = session.get(SESSION_KEY)
-        return person is not None and "Staff" in tags_of(uuid.UUID(person))
+        return person is not None and not _SENDERS.isdisjoint(tags_of(uuid.UUID(person)))
     finally:
         close_old_connections()

@@ -569,7 +569,15 @@ who may give a custom skill and who may approve are checked as anything is saved
   if the later one is deleted.
 - If a deleted replacement is restored, whoever was issued the old one meanwhile is issued the new one by
   the program. It can't be restored once another document has replaced the same one.
-- A file is read only from signed-in staff: `bunnyarchives/asgi.py` asks before the body is read.
+- A file is read only from signed-in staff or a holder of root: `bunnyarchives/asgi.py` asks before the
+  body is read.
+- Of the upload address's 21 MB, `deploy/Caddyfile` collects only the first 64 KB (`limits.COLLECTED`), not
+  all of it as step 2 says: collected whole, anyone could fill the server's memory. The program answers one who
+  may not send a file as its headers arrive, and Caddy then gives up that connection. Only a `POST` to the
+  address as written takes more than 2 MB: one with `//` or `/../` in it doesn't.
+- A page shown again after an error says if the PDF or the words have changed since it was opened.
+- The PDF of a superseded document is saved under a name that starts with `SUPERSEDED`.
+- A form may have 5,000 fields, not Django's 1,000, as the page that issues has a box for every character.
 - `files/held.py` holds a PDF that is being sent once for all who are being sent it, and no more than
   200 MB of different ones, past which a reader is told to wait.
 - Caddy's limit on how long a request may take to arrive is for the whole server, so the upload address has

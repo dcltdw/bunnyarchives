@@ -142,11 +142,14 @@ it has been seen unused for a day.
 
 **What is taken and given at once**, as each file is held in memory while it is dealt with:
 
-- A file is taken only at one address, where a document's PDF is sent, 20 MB at most, and only from
-  someone signed in as staff: anyone else is turned away before the program reads it. The web
-  server does take it in first, and gives a file 2 minutes to arrive, which for 20 MB needs an
-  upload of about 1.4 Mbit/s.
-- The program deals with two such uploads at once. A third is told to wait a minute.
+- A file is taken only at one address, where a document's PDF is sent, 20 MB at most. The web
+  server collects only the first 64 KB before it passes such a file on, and the program reads the
+  rest only from someone signed in as staff, or holding root: anyone else is turned away, and the
+  file is never gathered in memory. Every other form, 2 MB at most, the web server still collects
+  whole first, so that slow ones don't shut others out.
+- A file has 2 minutes to arrive, which for 20 MB needs an upload of about 1.4 Mbit/s.
+- The program deals with two such uploads at once, each for as long as it takes to arrive. A third
+  is told to wait a minute.
 - Everyone opening the same PDF shares one copy of it in memory, and up to 200 MB of different
   PDFs are being sent at once. Past that, a reader is told to wait a minute. A reader on a slow
   connection holds their file for as long as it takes them.

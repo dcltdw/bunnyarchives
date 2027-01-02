@@ -5,8 +5,11 @@ python -m uvicorn --no-proxy-headers bunnyarchives.asgi:application
 A request is only ever held in memory. Django writes one over FILE_UPLOAD_MAX_MEMORY_SIZE to
 a temporary file, unencrypted, so one over the limit is turned away before Django has that
 much of it. Caddy turns it away too, but the program can run without Caddy. The server has
-little memory, so only limits.LARGE_AT_ONCE large ones are dealt with at a time, and a large
-file is only read from someone who is signed in and may send one.
+little memory, so only limits.LARGE_AT_ONCE large ones are dealt with at a time.
+
+Caddy collects a form before it tells the program of it, but where a file is sent it collects
+only the start (limits.COLLECTED). The rest of that is only read from someone who is signed in
+and may send one: anyone else is answered at once.
 """
 
 import os
@@ -25,7 +28,9 @@ class LimitedRequests:
     """
 
     def __init__(self, application, may_send_large=None):
-        """`may_send_large(headers)`, if given, is asked before a large file is read."""
+        """`may_send_large(headers)`, if given, is asked before a file is read of which Caddy
+        has not collected all.
+        """
         self.application = application
         self.may_send_large = may_send_large
         self.large = 0  # requests over the usual size that are being dealt with now
@@ -41,12 +46,14 @@ class LimitedRequests:
         size = int(announced) if announced.isdigit() else None
         if size is not None and size > most:
             return await _refuse(send, 413, said)
-        # Nobody else's large file is read at all, where one is taken.
+        # Nobody else's file is waited for, where one is taken: Caddy hands it on as it comes,
+        # and gives up that connection once it is answered, so it is no longer one of those
+        # uvicorn takes at once (serve.sh).
         takes_files = limits.most_file_bytes(path) != limits.USUAL
         if self.may_send_large and takes_files and scope["method"] not in ("GET", "HEAD"):
-            if size is None or size > limits.USUAL:
+            if size is None or size > limits.COLLECTED:
                 if not await self.may_send_large(scope["headers"]):
-                    return await _refuse(send, 403, limits.STAFF_ONLY)
+                    return await _refuse(send, 403, limits.NOT_A_SENDER)
         taken, placed, no_place = 0, False, False
 
         def take_a_place():

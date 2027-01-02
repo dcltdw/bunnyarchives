@@ -154,22 +154,32 @@ class RefusingTests(SimpleTestCase):
     def test_caddy_takes_as_much_and_says_the_same(self):
         caddyfile = (settings.BASE_DIR / "deploy" / "Caddyfile").read_text()
         self.assertEqual(limits.most_bytes(UPLOAD), MOST)
-        self.assertIn(f"import program {MOST // 1_000_000}MB\n", caddyfile)
         self.assertIn(f'respond "{limits.too_big(MOST)}" 413\n', caddyfile)
         self.assertEqual(limits.too_big(MOST).encode(), TOO_BIG)
-        # The size given is both what may be sent and what is collected first.
+        # The size given is what may be sent, and all of it is collected first.
         self.assertEqual(caddyfile.count("max_size {args[0]}\n"), 1)
-        self.assertEqual(caddyfile.count("request_buffers {args[0]}\n"), 1)
+        self.assertIn(
+            f"import program {MOST // 1_000_000}MB {{\n\t\t\trequest_buffers "
+            f"{MOST // 1_000_000}MB\n", caddyfile
+        )
 
     def test_caddy_takes_more_at_the_same_address_and_says_so(self):
         caddyfile = (settings.BASE_DIR / "deploy" / "Caddyfile").read_text()
         (most_file,) = limits.LIMITS.values()
-        matcher = f"@upload path_regexp ^{limits.UPLOAD_ADDRESS}$\n"
+        matcher = (
+            "@upload {\n\t\tmethod POST\n\t\tvars_regexp {http.request.uri.path} "
+            f"^{limits.UPLOAD_ADDRESS}$\n\t}}\n"
+        )
         self.assertIn(matcher, caddyfile)
-        self.assertIn(f"import program {limits.LARGEST // 1_000_000}MB\n", caddyfile)
+        # Of a file, only the start is collected: asgi.py goes by the same figure.
+        self.assertIn(
+            f"import program {limits.LARGEST // 1_000_000}MB {{\n\t\t\trequest_buffers "
+            f"{limits.COLLECTED // 1000}KB\n", caddyfile
+        )
         self.assertIn(f'respond @upload "{limits.too_big(most_file)}" 413\n', caddyfile)
         # And Caddy takes no other size anywhere.
-        self.assertEqual(sorted(re.findall(r"\b\d+[kMG]B\b(?=\n)", caddyfile)), ["21MB", "2MB"])
+        sizes = set(re.findall(r"\b\d+[kKMG]B\b", caddyfile.partition("(program)")[2]))
+        self.assertEqual(sizes, {"21MB", "2MB", "64KB"})
 
     def test_a_browser_that_goes_away_part_way_gets_no_answer(self):
         self.assertEqual(ask(b"a" * 1_000_000, gone_after=3), (None, 3))

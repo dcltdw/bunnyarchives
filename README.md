@@ -422,7 +422,8 @@ each of their characters holds, retired ones too: its title, its text and its PD
 about who else has it or who wrote it. Staff also see every document, by status.
 
 - A document has a title, and text, a PDF or both. A PDF is 20 MB at most, and is sent as it is:
-  anything hidden inside it goes to the players too.
+  anything hidden inside it goes to the players too. One taken off a document, or replaced by
+  another, is deleted for good about a day later.
 - Any staff write one. It starts as a **Draft**, which only its writer sees. **Share it with staff**
   makes it **Working**, which any staff change.
 - **Commit** (`Committer`) fixes the words and the PDF, and shows you what you are committing.
@@ -433,8 +434,8 @@ about who else has it or who wrote it. Staff also see every document, by status.
 - **Take back** (`DocumentIssuer`) takes it from one character.
 - **Replace it with another** (`DocumentIssuer`): write and commit the new one, then choose it.
   Everyone who had the old one gets the new one in its place, and can't read the old one. Staff
-  reach the old one past a warning, marked **SUPERSEDED**. If the new one is deleted, the old one
-  counts again.
+  reach the old one past a warning, marked **SUPERSEDED**, and its PDF is saved under a name that
+  says so. If the new one is deleted, the old one counts again.
 - **Delete** (`DocumentDeleter`) takes it from everyone. There is no button to bring it back.
 
 Each of those tags is for staff: without `Staff` a document isn't seen at all. Issuing, committing,
@@ -533,9 +534,11 @@ These are environment variables, set with `export` like the one above.
 A real server has [Caddy](https://caddyserver.com), a web server, in front of the program. Caddy
 gets the `https` certificate, sends plain `http` visitors to `https`, answers only to the site's
 own address, and refuses anything larger than 2 MB, saying why. (The one address where a
-document's file will be sent takes 21 MB, for a file of 20 MB.) The program refuses it too,
-for when there is no Caddy. Caddy takes in the whole of a form before it passes it to the program,
-and gives a visitor 2 minutes to send one, so that slow ones don't shut others out. Setting up a whole server isn't written yet. These are the two parts that run on it:
+document's file is sent takes 21 MB, for a file of 20 MB.) The program refuses it too, for when
+there is no Caddy. Caddy takes in the whole of a form before it passes it to the program, and
+gives a visitor 2 minutes to send one, so that slow ones don't shut others out. Of a document's
+file it takes in only the first 64 KB, and the program reads the rest only from someone who may
+send one. Setting up a whole server isn't written yet. These are the two parts that run on it:
 
 - `deploy/serve.sh` starts the program, on port 8000, reachable only from the server itself. It
   takes each visitor's address, which the lock on signing in counts, from Caddy and nobody else.

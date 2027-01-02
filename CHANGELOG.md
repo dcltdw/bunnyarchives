@@ -18,9 +18,10 @@ starts a fresh one.
   to characters, whose players can read them from then on, without any email. One can be taken back
   from a character, or replaced: everyone who had the old one has the new one in its place. An
   issued document is never changed, and a `DocumentDeleter` can delete it. A file sent to a
-  document is read only from signed-in staff, and everyone opening the same PDF at once shares one
-  copy of it in the server's memory. Run `sudo bunny update` as usual; on your own computer, run
-  `python manage.py migrate`.
+  document is read only from signed-in staff or a holder of root, and the web server takes in no
+  more than its first 64 KB before that is checked. Everyone opening the same PDF at once shares
+  one copy of it in the server's memory. Run `sudo bunny update` as usual; on your own computer,
+  run `python manage.py migrate`.
 - A second encrypted database, for uploaded files, so that the main one stays small:
   `bunnyarchives-files.sqlite3`, beside it. Backups hold
   both and a restore puts both back; a backup from before still restores. A file that isn't as it

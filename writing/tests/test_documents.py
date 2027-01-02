@@ -325,6 +325,15 @@ class ReplacingTests(DocumentTestCase):
         self.assertEqual(holds(self.kim), [])
         self.assertEqual(holds(self.robin), ["C"])
 
+    def test_one_taken_back_and_given_again_meanwhile_has_the_new_one_once_restored(self):
+        a = issued("A", to=[self.robin, self.sam])
+        b = replaced(a, "B")
+        delete(b)
+        documents.take_back(issuance(a, self.robin), by=SYSTEM)
+        documents.issue(stored(a), [self.robin], by=SYSTEM)
+        restore(b)
+        self.assertEqual([holds(self.robin), holds(self.sam)], [["B"], ["B"]])
+
     def test_one_that_was_replaced_meanwhile_is_not_restored_beside_the_other(self):
         a, b, c = self.chain()
         delete(c)

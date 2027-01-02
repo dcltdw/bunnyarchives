@@ -262,6 +262,47 @@ class WritingTests(DocumentTestCase):
         self.assertContains(response, "Kept words.")
         self.assertEqual(Document.all_objects.count(), 0)
 
+    def test_an_edit_with_no_title_says_that_the_words_have_changed_meanwhile(self):
+        made = document(text="One.\nTwo.")
+        form = boxes(self.ada.get(address(made, "edit/")))
+        save(Update(stored(made), {"text": "Theirs."}, versions(made)), by=SYSTEM)
+        # As a browser sends an untouched box of two lines.
+        sent = form | {"title": "", "text": "One.\r\nTwo."}
+        response = self.ada.post(address(made, "edit/"), sent)
+        self.assertContains(response, "needs a title")
+        self.assertIn("This document has changed since you opened this form", words(response))
+        again = boxes(response)
+        self.assertEqual((again["title"], again["text"]), ("", "Theirs."))
+        self.ada.post(address(made, "edit/"), again | {"title": "Mine"})
+        self.assertEqual((stored(made).title, stored(made).text), ("Mine", "Theirs."))
+        self.assertFalse(AwaitingMerge.objects.exists())
+
+    def test_what_was_typed_stays_in_its_box_and_is_still_kept_when_sent_late(self):
+        made = document()
+        form = boxes(self.ada.get(address(made, "edit/")))
+        save(Update(stored(made), {"text": "Theirs."}, versions(made)), by=SYSTEM)
+        response = self.ada.post(address(made, "edit/"), form | {"title": "", "text": "Mine."})
+        again = boxes(response)
+        self.assertEqual(again["text"], "Mine.")
+        self.ada.post(address(made, "edit/"), again | {"title": "Titled"})
+        self.assertEqual(stored(made).text, "Theirs.")
+        self.assertEqual(AwaitingMerge.objects.get(part="text").submitted, "Mine.")
+
+    def test_an_edit_with_no_title_of_an_unchanged_one_says_no_more(self):
+        made = document()
+        form = boxes(self.ada.get(address(made, "edit/")))
+        response = self.ada.post(address(made, "edit/"), form | {"title": ""})
+        self.assertNotIn("since you opened this form", words(response))
+
+    def test_an_edit_awaiting_merge_of_a_deleted_one_is_explained_truly(self):
+        made = document()
+        form = boxes(self.ada.get(address(made, "edit/")))
+        save(Delete(made), by=SYSTEM)
+        self.ada.post(address(made, "edit/"), form | {"text": "Mine."})
+        page = self.ada.get(f"/awaiting-merge/{AwaitingMerge.objects.get().pk}/")
+        self.assertIn("There is nothing stored now to compare with.", words(page))
+        self.assertNotIn("What is stored now isn't shown", words(page))
+
     def test_sharing_asks_first(self):
         made = document(status=DRAFT, owner_id=self.ada.person.pk)
         asked = self.ada.post(address(made, "share/"))
@@ -395,6 +436,17 @@ class StepTests(DocumentTestCase):
         response = self.ada.post(address(made, "issue/"), sent_by(asked))
         self.assertContains(response, "has changed since you were shown it")
         self.assertEqual(Issuance.objects.count(), 0)
+
+    def test_more_may_be_ticked_than_django_takes_by_itself(self):
+        robin = self.robin
+        made = committed()
+        form = sent_by(self.ada.get(address(made, "issue/")))
+        sent = form | {"character": [str(robin.pk)] * 1100}
+        asked = self.ada.post(address(made, "issue/"), sent)
+        self.assertContains(asked, "Issue this document?")
+        response = self.ada.post(address(made, "issue/"), sent_by(asked) | sent)
+        self.assertRedirects(response, address(made), fetch_redirect_response=False)
+        self.assertEqual(holds(robin), ["A letter"])
 
     def test_an_uncommitted_one_is_not_offered_to_be_issued(self):
         made = document()

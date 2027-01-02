@@ -20,6 +20,7 @@
     <form method="post" action="{{ request.path }}">
       {% csrf_token %}
       <input type="hidden" name="state" value="{{ state }}">
+      {% if file_state %}<input type="hidden" name="file_state" value="{{ file_state }}">{% endif %}
       <div class="field">
         <label for="title">Title</label>
         <input type="text" id="title" name="title" value="{{ boxes.title }}" maxlength="200" dir="auto">
@@ -42,6 +43,7 @@
       <p>There is no PDF.</p>
     {% endif %}
     <p>A PDF of up to 20 MB, sent as it is: anything hidden inside it goes to the players too. A slow connection may fail, as a file has two minutes to arrive.</p>
+    {% if file %}<p>Sending another, or taking it off, deletes this one for good about a day later.</p>{% endif %}
     <form method="post" action="{% url 'document_file' document.pk %}" enctype="multipart/form-data">
       {% csrf_token %}
       <input type="hidden" name="file_state" value="{{ file_state }}">

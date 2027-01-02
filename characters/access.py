@@ -18,6 +18,7 @@ from core.access import (
     Because,
     InStatus,
     NeedsTags,
+    OrNone,
     Owner,
     Rule,
     SignedIn,
@@ -84,26 +85,6 @@ class _RetiredByStaff(Rule):
         return "one that a character approver retired" if self.by_staff else "one that wasn't"
 
 
-class _OrNone(Rule):
-    """`rule` of a skill. Of none at all, which an edit awaiting merge may be about, `without`."""
-
-    def __init__(self, rule, without):
-        self.rule, self.without = rule, without
-
-    def tags(self):
-        return self.rule.tags()
-
-    def check(self):
-        self.rule.check()
-        self.without.check()
-
-    def judge(self, viewer, record):
-        return (self.without if record is None else self.rule).judge(viewer, record)
-
-    def takes(self):
-        return self.rule.takes()
-
-
 EDITORS = AnyOf(
     AllOf(_IsCustom(False), NeedsTags("CatalogEditor")),
     AllOf(_IsCustom(True), NeedsTags("CustomSkillCreator")),
@@ -116,7 +97,7 @@ STAFF_TAGS = AnyOf(*map(NeedsTags, ("Staff", "CatalogEditor", "CustomSkillCreato
 declare("skill.list", SignedIn(), "see the skills")
 declare(
     "skill.read",
-    _OrNone(
+    OrNone(
         AnyOf(
             AllOf(_IsCustom(False), InStatus(COMMITTED)),
             AllOf(InStatus(WORKING, COMMITTED), STAFF),

@@ -15,6 +15,7 @@ from core.access import (
     Because,
     InStatus,
     NeedsTags,
+    OrNone,
     Owner,
     Rule,
     SignedIn,
@@ -57,7 +58,12 @@ _ISSUER = NeedsTags("Staff", "DocumentIssuer")
 
 declare("document.list", SignedIn(), "see your documents")
 declare("document.list_all", _STAFF, "see the documents staff have written")
-declare("document.read", AnyOf(_WORKINGS, _Holder()), "read this document")
+declare(
+    "document.read",
+    # So that staff are told there is nothing stored, as of a skill.
+    OrNone(AnyOf(_WORKINGS, _Holder()), without=_STAFF),
+    "read this document",
+)
 declare("document.see_workings", _WORKINGS, "see who a document has gone to")
 declare("document.create", _STAFF, "write a document")
 declare("document.edit", _WORKINGS, "change this document")

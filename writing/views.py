@@ -65,10 +65,15 @@ FIXED = {
 }
 NOBODY_CHOSEN = "Choose at least one character."
 NONE_CHOSEN = "Choose a committed document to take its place."
-NOT_COMMITTED = "A document has to be committed before it is issued."
 TOO_BIG = "That file is over 20 MB, so it wasn't saved."
 NOT_A_PDF = "That isn't a PDF, so it wasn't saved."
 NO_FILE = "Choose a PDF to send."
+# Said as a page is shown again, if the PDF isn't the one it showed.
+PDF_CHANGED = (
+    "The PDF has changed since you opened this form. Open the one there now, below, before "
+    "you send another."
+)
+PDF_GONE = "The PDF has been taken off since you opened this form, so there is none now."
 NOT_SAVED = "The PDF couldn't be saved just now. Nothing was changed. Try again in a minute."
 BUSY = "Too many files are being sent just now. Wait a minute, then try again."
 LOST = "This document's PDF has been lost. Ask staff for another copy."
@@ -303,7 +308,12 @@ def _edit_posted(request, document):
     if not form.is_valid():
         if document.deleted:
             return _gone(request)
-        return _edit_form(request, document, form.messages(), _typed(request), state)
+        try:
+            update = changed(state, document, _typed(request))
+        except Unreadable:
+            return _edit_form(request, document, form.messages(), _typed(request), state)
+        typed = update.values if update else ()
+        return _shown_again(request, document, form.messages(), state, typed)
     try:
         update = changed(state, document, form.cleaned_data)
     except Unreadable:
@@ -315,24 +325,33 @@ def _edit_posted(request, document):
     except Refusal as refusal:
         if document.deleted:
             return _gone(request)
-        # What it says may be about a box that now shows something other than is stored.
-        new_state, moved = reloaded(state, document, TEXT_PARTS, update.values)
-        boxes, errors = _typed(request), [str(refusal)]
-        if moved:
-            boxes = _stored(document) | {name: boxes[name] for name in update.values}
-            state, errors = new_state, [*errors, MOVED]
-        return _edit_form(request, document, errors, boxes, state)
+        return _shown_again(request, document, [str(refusal)], state, update.values)
     if isinstance(done, Refused):
         return _kept(request, document, done)
     return _done(request, document)
+
+
+def _shown_again(request, document, errors, state, keep):
+    """The edit page after words that weren't saved: the boxes named in `keep` as typed, and the
+    rest as stored now, if any of it has changed since the form was opened.
+    """
+    # What is wrong may be about a box that now shows something other than is stored.
+    new_state, moved = reloaded(state, document, TEXT_PARTS, keep)
+    boxes = _typed(request)
+    if moved:
+        boxes = _stored(document) | {name: boxes[name] for name in keep}
+        state, errors = new_state, [*errors, MOVED]
+    return _edit_form(request, document, errors, boxes, state)
 
 
 def _edit_form(request, document, errors=(), boxes=None, state=""):
     """The edit page: the words as `boxes` has them, or as stored, and the PDF."""
     if boxes is None:
         state = loaded(document, TEXT_PARTS)  # which brings it up to date, so fill in after
-    file_state = loaded(document, ("file_id",))
+    file_state, since = _file_since(request, document)
     open_ = document.status in (DRAFT, WORKING)
+    if since and open_:
+        errors = [*errors, since]
     # What was typed is shown again even if it has since been committed, so it isn't lost.
     if boxes is None and open_:
         boxes = _stored(document)
@@ -348,13 +367,28 @@ def _edit_form(request, document, errors=(), boxes=None, state=""):
     return render(request, "document_form.html", context)
 
 
+def _file_since(request, document) -> tuple[str, str]:
+    """What the form to send a PDF is to carry, and, if the PDF has changed since the form that
+    was sent was opened, what to say of it: the next one sent from this page would otherwise
+    take the place of one its sender never saw.
+    """
+    try:
+        sent = request.POST.get("file_state", "")
+        state, moved = reloaded(sent, document, ("file_id",), ())
+    except Unreadable:  # as when nothing has been sent
+        return loaded(document, ("file_id",)), ""
+    if not moved:
+        return state, ""
+    return state, PDF_CHANGED if document.file_id else PDF_GONE
+
+
 def _stored(document) -> dict:
     return {name: getattr(document, name) for name in TEXT_PARTS}
 
 
 def _typed(request) -> dict:
-    """What was in the boxes, to show them again."""
-    return {name: request.POST.get(name, "") for name in TEXT_PARTS}
+    """What was in the boxes, to show them again, with line endings as they are stored."""
+    return {name: request.POST.get(name, "").replace("\r\n", "\n") for name in TEXT_PARTS}
 
 
 def _kept(request, edited, refused):
@@ -381,11 +415,14 @@ def document_file(request, document_id):
     if posted:
         require(request, "document.edit", document)
         return _upload(request, document)
-    if "old" not in request.GET and Versions().current(document.pk):
+    superseded = Versions().current(document.pk)
+    if superseded and "old" not in request.GET:
         return redirect("show_document", document.pk)  # which warns first
     if document.file_id is None:
         raise Http404
-    return _send(request, document.file_id, document.title, _back(document))
+    # One that has been saved to a phone still says what it is.
+    title = f"SUPERSEDED {document.title}" if superseded else document.title
+    return _send(request, document.file_id, title, _back(document))
 
 
 def _kept_file(request, document_id, item_id):
@@ -680,7 +717,7 @@ def _issue_picker(request, document, errors=()):
     if Versions().current(document.pk):
         why = documents.REPLACED
     elif document.status not in (COMMITTED, ISSUED):
-        why = NOT_COMMITTED
+        why = documents.NOT_COMMITTED
     context = {"document": document, "errors": errors, "why": why, "seen": shown}
     if not why:
         have = set(
