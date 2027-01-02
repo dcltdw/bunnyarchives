@@ -619,7 +619,8 @@ who may give a custom skill and who may approve are checked as anything is saved
 - zxcvbn passes any three patterns together, such as a name, a surname and a year, or "Summer2027!!".
   So the validator first takes out the words of the name and email address, the site's name and any
   year from 1900 to 2099, and judges what is left. Letters are compared without accents, with
-  look-alikes such as "3" for "e", and with the parts of a name run together or apart.
+  look-alikes such as "3" for "e", and with the parts of a name run together or apart. The site's
+  name is found however its letters are spaced, so that "bunny-archives" is found too.
 - The similarity validator's `max_similarity` is 0.85: at Django's 0.7 it refused good passphrases
   for people with long names.
 - zxcvbn's own messages aren't shown, as some quote `"aaa"` or `"abc"`.

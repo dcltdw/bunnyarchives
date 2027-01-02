@@ -109,7 +109,8 @@ class GuessingStrength:
     def validate(self, password, user=None):
         plain = _plain(password)
         without_theirs = _take_out(plain, _theirs(user))
-        site = _patterns([_words(ops.get("site-name"))])
+        # Letter by letter, so that "bunny-archives" is found as well as the name as it is set.
+        site = _patterns([list("".join(_words(ops.get("site-name"))))])
         left = _take_out(without_theirs, [*site, _YEAR])
         if left == plain:
             left = password  # nothing to take out, so it is judged as typed, accents and all

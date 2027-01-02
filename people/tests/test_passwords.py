@@ -499,6 +499,10 @@ class NewPasswordTests(BunnyTestCase):
                 self.assertEqual(reasons(password), [TOO_EASY])
                 self.assertEqual(reasons(password, them()), [TOO_EASY])
         self.assertEqual(reasons("thimble orchard pelican 2027", them()), [])
+        # Nor with the name, which is one word here, written apart.
+        for password in ("bunny-archives-2027", "Bunny Archives!", "b.u.n.n.y archives"):
+            with self.subTest(password):
+                self.assertEqual(reasons(password), [TOO_EASY])
 
     def test_the_sites_name_is_the_one_that_is_set(self):
         ops.change("site-name", "Tales of the Vale", by=SYSTEM)
