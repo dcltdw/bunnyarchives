@@ -830,8 +830,7 @@ class RootLogTests(StandingPageTestCase):
             with self.subTest(what):
                 self.assertTrue(lines)
                 self.assertEqual(of_npc[what], lines)
-                about = [each for each in lines if "staff notes" not in each]
-                for line in about:
+                for line in lines:
                     self.assertIn("Values not kept in this log.", line)
                     self.assertNotIn("Before", line)
                     self.assertNotIn("After", line)
@@ -851,7 +850,8 @@ class RootLogTests(StandingPageTestCase):
     def test_nothing_of_a_character_is_kept(self):
         """Not only unshown: the lines are never deleted, so nothing is written on them."""
         self.story(npc=False)
-        found = RootLogEntry.objects.filter(record_kind__in=("character", "held_skill"))
+        kinds = ("character", "held_skill", "staff_notes")
+        found = RootLogEntry.objects.filter(record_kind__in=kinds)
         self.assertTrue(found)
         for line in found:
             self.assertEqual((line.before, line.after), (None, None), line.part)

@@ -119,6 +119,7 @@ class StaffNotes(Record):
 
     kind = "staff_notes"
     parent_field = "character"
+    values_in_root_log = False  # as the character's
     # Confidential, both: the root log may be a player's to read, so it holds neither the text
     # nor a value naming the character. Lines written together can still pair the two.
     parts = {
