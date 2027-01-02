@@ -67,9 +67,12 @@ class _Text(forms.CharField):
         return super().to_python(value).replace("\r\n", "\n")
 
 
-def _text(label, longest):
+def _text(label, longest, *, strip=False):
+    """Not trimmed unless asked, so that an untouched box is left as it was saved."""
     at_most = {"max_length": f"{longest:,} characters at most."}
-    return _Text(label=label, required=False, max_length=longest, error_messages=at_most)
+    return _Text(
+        label=label, required=False, max_length=longest, strip=strip, error_messages=at_most
+    )
 
 
 def _time(label):
@@ -87,7 +90,8 @@ _OUT_OF_RANGE = f"from 1 to {LARGEST_CAPACITY:,}, or empty for no limit."
 class EventForm(forms.Form):
     """What the boxes may hold. What an event may be is events.rules's to say."""
 
-    name = _text("Name", _length("name"))
+    # A name can't be saved with a space at either end, so trimming one alters nothing stored.
+    name = _text("Name", _length("name"), strip=True)
     starts_at = _time("Start")
     ends_at = _time("End")
     place = _text("Place", _length("place"))
@@ -230,9 +234,8 @@ def _edit_posted(request, event):
 
 def _kept(request, event_id, refused):
     event = Event.objects.filter(pk=event_id).first()  # None if it was deleted meanwhile
-    context = {
-        "items": [(item, Event._meta.get_field(item.part).verbose_name) for item in refused.awaiting]
-    }
+    parts = [Event._meta.get_field(item.part).verbose_name for item in refused.awaiting]
+    context = {"items": list(zip(refused.awaiting, parts))}
     if event:
         context |= _details(request, event)
     return render(request, "event_kept.html", context)

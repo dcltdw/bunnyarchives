@@ -49,7 +49,9 @@ class EditingTests(BunnyTestCase):
         self.assertIsInstance(self.send(two, bea, title="Lunch"), Refused)
         self.assertEqual(self.stored().title, "Dinner")
         kept = AwaitingMerge.objects.get()
-        self.assertEqual((kept.owner_id, kept.part, kept.submitted), (bea.person_id, "title", "Lunch"))
+        self.assertEqual(
+            (kept.owner_id, kept.part, kept.submitted), (bea.person_id, "title", "Lunch")
+        )
 
     def test_an_untouched_box_changes_nothing_though_someone_else_changed_it(self):
         one, two = self.form(), self.form()
@@ -103,6 +105,15 @@ class EditingTests(BunnyTestCase):
         later = moment + datetime.timedelta(minutes=1)
         update = changed(state, sample, typed | {"moment": later})
         self.assertEqual(update.values, {"moment": later})
+
+    def test_a_link_to_another_record_is_compared_by_what_it_links_to(self):
+        other = Note(title="Other")
+        save(Create(other), by=SYSTEM)
+        sample = Sample(note=self.note)
+        save(Create(sample), by=SYSTEM)
+        state = loaded(sample, ("note",))
+        self.assertIsNone(changed(state, sample, {"note": self.note}))
+        self.assertEqual(changed(state, sample, {"note": other}).values, {"note": other.pk})
 
     def test_loading_brings_the_record_up_to_date(self):
         """So that what the form shows is what the state says it showed."""

@@ -62,12 +62,13 @@ def _check_status(status, was):
     """`was` is the stored status before this save, or None if the event is new."""
     if status == ISSUED:
         raise Refusal("An event is never Issued.")
-    if was is None or status == was or status in STEPS.get(was, ()):
+    if was is None or status == was:
         return
     if status == DRAFT:
         raise Refusal("A published event can't be made a Draft again.")
-    if was == DRAFT:
+    if was == DRAFT and status not in STEPS[DRAFT]:
         raise Refusal("A Draft event can only be published.")
+    # Between Working and Committed, closing and reopening, is for that later piece to rule on.
 
 
 def _statuses(ops):

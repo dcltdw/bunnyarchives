@@ -383,6 +383,18 @@ class EditTogetherTests(PageTestCase):
         self.assertContains(shown, "3 March 2035, 11:00 EST")  # stored
         self.assertContains(self.bea.get("/awaiting-merge/"), "Event: start")
 
+    def test_an_untouched_box_is_left_as_it_is_however_it_was_saved(self):
+        """Nothing is trimmed on the way through the form."""
+        values = {"place": " The mill ", "description": "\nBring a cup.\n\n"}
+        save(Update(self.made, values, versions(self.made)), by=SYSTEM)
+        form = self.open_form(self.ada, self.made)
+        self.send(self.ada, self.made, form, name="Early Spring")
+        made = stored(self.made)
+        self.assertEqual(
+            (made.name, made.place, made.description),
+            ("Early Spring", values["place"], values["description"]),
+        )
+
     def test_a_form_sent_twice_is_no_conflict(self):
         form = self.open_form(self.ada, self.made)
         for _ in range(2):

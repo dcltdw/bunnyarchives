@@ -4,7 +4,7 @@ import datetime
 
 from core.grants import give
 from core.save import SYSTEM, Create, save
-from core.status import DRAFT, WORKING
+from core.status import WORKING
 from events.models import Event
 from people.tests.helpers import RIGHT, make_person
 
