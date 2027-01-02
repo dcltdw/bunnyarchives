@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+
+{% block title %}Nothing was changed – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>Nothing was changed</h1>
+  <p class="error" role="alert">Someone else changed or deleted this document after you loaded the form, so none of your change was applied.</p>
+  <p>What you entered is kept for you. Compare it with what is stored:</p>
+  <ul>
+    {% for item, part in items %}
+      <li>
+        <a href="{% url 'awaiting_item' item.pk %}">Document: {{ part }}</a>
+        {% if item.part == "file_id" and item.submitted %}
+          <br><a href="{% url 'document_file' item.record_id %}?kept={{ item.pk }}">Download the PDF you sent</a>
+        {% endif %}
+      </li>
+    {% endfor %}
+  </ul>
+  <p>You can find these later under <a href="{% url 'awaiting_list' %}">My edits awaiting merge</a>.</p>
+  {% if document %}
+    <h2>The document as it is now</h2>
+    <p><strong><bdi>{{ document.title }}</bdi></strong></p>
+    {% include "_document_body.html" %}
+    <p><a href="{% url 'show_document' document.pk %}">Back to the document</a></p>
+  {% else %}
+    <p><a href="{% url 'document_list' %}">All documents</a></p>
+  {% endif %}
+{% endblock %}

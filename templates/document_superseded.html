@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+
+{% block title %}Superseded document – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>SUPERSEDED</h1>
+  <p class="error">“<bdi>{{ document.title }}</bdi>” has been replaced. Players can no longer read it.</p>
+  <p>The one that counts now is <a href="{% url 'show_document' current.pk %}"><bdi>{{ current.title }}</bdi></a>.</p>
+  <p><a href="{% url 'show_document' document.pk %}?old=1">Read the old one anyway</a></p>
+  <p><a href="{% url 'document_list' %}">All documents</a></p>
+{% endblock %}

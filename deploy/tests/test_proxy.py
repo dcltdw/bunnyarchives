@@ -28,7 +28,9 @@ from pathlib import Path
 from unittest import mock
 
 from django.conf import settings
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase
+from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 
 from deploy.tests.browser import RIGHT, SIGNED_IN_ONLY, WRONG, Browser, check_signing_in
 
@@ -45,13 +47,15 @@ FORGES = "forges@example.org"
 STRIPS = "strips@example.org"
 COOKIES = "cookies@example.org"
 LOGGED = "logged@example.org"
+STAFF = "staff@example.org"  # given the Staff tag, and so may send a file
 
 # A body one byte over the 2 MB the Caddyfile allows, to be sent without saying how long it is.
 # Only one byte over, so that nothing is left to send when it is refused.
 OVER_THE_LIMIT = [b"a" * 100_000] * 20 + [b"a"]
 TOO_BIG = b"That was too big to send. The most is 2 MB. Go back and choose a smaller file."
 # The one address that takes more (bunnyarchives/limits.py), and what it says over that.
-UPLOAD = "/documents/01234567-89ab-cdef-0123-456789abcdef/file/"
+DOCUMENT = "/documents/01234567-89ab-cdef-0123-456789abcdef/"
+UPLOAD = f"{DOCUMENT}file/"
 TOO_BIG_TO_UPLOAD = (
     b"That was too big to send. The most is 20 MB. Go back and choose a smaller file."
 )
@@ -59,15 +63,25 @@ TOO_BIG_TO_UPLOAD = (
 # Run on the servers' own database once it is migrated.
 PREPARE = """
 import sys
+import uuid
 import django
 django.setup()
 from django.contrib.auth.hashers import make_password
 from core.save import SYSTEM, Create, save
+from core.grants import give
+from core.status import WORKING
 from first_run.testing import set_up_site
 from people.models import Person
+from writing.models import Document
 set_up_site()
 for email in sys.argv[2:]:
-    save(Create(Person(email=email, password=make_password(sys.argv[1]))), by=SYSTEM)
+    person = Person(email=email, password=make_password(sys.argv[1]))
+    save(Create(person), by=SYSTEM)
+    if email.startswith("staff@"):
+        give(person.pk, tag="Staff", by=SYSTEM)
+        its_id = uuid.UUID("01234567-89ab-cdef-0123-456789abcdef")
+        made = Document(pk=its_id, title="Made up", status=WORKING)
+        save(Create(made), by=SYSTEM)
 """
 
 
@@ -268,7 +282,7 @@ class ProxyTests(SimpleTestCase):
         folder = tempfile.TemporaryDirectory(prefix="bunnyarchives-proxy-")
         cls.addClassCleanup(folder.cleanup)
         cls.site = Site(caddy, folder.name)
-        cls.site.prepare([SIGNS_IN, LOCKS, FORGES, STRIPS, COOKIES, LOGGED])
+        cls.site.prepare([SIGNS_IN, LOCKS, FORGES, STRIPS, COOKIES, LOGGED, STAFF])
         cls.addClassCleanup(cls.site.stop)
         cls.site.start()
 
@@ -417,7 +431,10 @@ class ProxyTests(SimpleTestCase):
         connection.endheaders()
         answer = connection.getresponse()
         self.assertEqual((answer.status, answer.read()), (413, TOO_BIG_TO_UPLOAD))
-        response = self.browser().request(
+        # From staff: from anyone else the program says no while Caddy is still taking it in.
+        staff = self.browser()
+        self.assert_signed_in(staff.sign_in(STAFF))
+        response = staff.request(
             "POST",
             f"{UPLOAD}?size=unannounced",
             iter([b"a" * 1_000_000] * 21 + [b"a"]),
@@ -425,10 +442,10 @@ class ProxyTests(SimpleTestCase):
             encode_chunked=True,
         )
         self.assertEqual((response.status, response.body), (413, TOO_BIG_TO_UPLOAD))
-        # One well over 2 MB reaches the program, which has no such page yet, or wants a
-        # CSRF token: either way it was not refused for its size.
+        # One well over 2 MB reaches the program, which reads it only from staff.
         response = self.browser().request("POST", f"{UPLOAD}?size=big", b"a" * 20_000_000, form)
-        self.assertIn(response.status, (403, 404))
+        self.assertEqual(response.status, 403)
+        self.assertIn(b"signed in as staff", response.body)
         added = self.site.uvicorn_log.read_text().removeprefix(before)
         self.assertIn("size=big", added)
         self.assertNotIn("size=too-big", added)
@@ -442,6 +459,24 @@ class ProxyTests(SimpleTestCase):
         other.endheaders()
         answer = other.getresponse()
         self.assertEqual((answer.status, answer.read()), (413, TOO_BIG))
+
+    def test_staff_send_a_file_of_20_mb_through_both_and_get_it_back(self):
+        browser = self.browser()
+        self.assert_signed_in(browser.sign_in(STAFF))
+        page = browser.request("GET", f"{DOCUMENT}edit/").body.decode()
+        pdf = (b"%PDF-1.4\n" + b" " * 20_000_000)[:20_000_000]
+        fields = {
+            name: re.search(f'name="{name}" value="([^"]*)"', page).group(1)
+            for name in ("csrfmiddlewaretoken", "file_state")
+        }
+        body = encode_multipart(BOUNDARY, fields | {"pdf": SimpleUploadedFile("x.pdf", pdf)})
+        port = self.site.https_port
+        headers = {"Content-Type": MULTIPART_CONTENT, "Origin": f"https://localhost:{port}"}
+        response = browser.request("POST", UPLOAD, body, headers)
+        self.assertEqual((response.status, response.headers["Location"]), (302, DOCUMENT))
+        got = browser.request("GET", UPLOAD)
+        self.assertEqual((got.status, got.headers["Content-Type"]), (200, "application/pdf"))
+        self.assertTrue(got.body == pdf, f"{len(got.body):,} bytes came back")
 
     def test_unfinished_forms_do_not_shut_others_out(self):
         # uvicorn takes 200 at once (serve.sh). A form still on its way must not be one of

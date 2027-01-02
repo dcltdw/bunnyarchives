@@ -326,8 +326,16 @@ class MigrateTests(BunnyTransactionTestCase):
     def test_one_lost_from_a_server_that_is_set_up_is_not_made_again(self):
         self.a_server_from_before_files()
         self.manage("migrate", "-v", "0", must_exist=True)
+        # A document that names a file, which the site says is in use as it starts.
+        self.shell(
+            "from core.save import SYSTEM, Create, save\n"
+            "from files import store\n"
+            "from writing.models import Document\n"
+            "kept = store.keep(b'%PDF- made up')\n"
+            "save(Create(Document(title='Made up', file_id=kept)), by=SYSTEM)\n",
+            must_exist=True,
+        )
         self.lose_the_files()
-        # Nothing on the site says which files are in use, so nobody can say none was.
         said = self.manage("migrate", "-v", "0", must_exist=True, ends=1)
         self.assertIn("sudo bunny restore --replace", said)
         self.assertFalse(self.files.exists())

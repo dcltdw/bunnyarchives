@@ -72,6 +72,7 @@ MENUS = {
             "NPCs",
             lambda drawn: not drawn.setting_up and _holds("Staff")(drawn),
         ),
+        ("/documents/", "Documents", lambda drawn: not drawn.setting_up),
         ("/skills/", "Skills", lambda drawn: not drawn.setting_up),
     ),
     "People": (
@@ -178,6 +179,7 @@ class HeaderTests(BunnyTestCase):
                     [
                         ("/events/", "Events"),
                         ("/characters/", "Characters"),
+                        ("/documents/", "Documents"),
                         ("/skills/", "Skills"),
                     ],
                 ),

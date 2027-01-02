@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+
+{% block title %}{% if superseded %}SUPERSEDED: {% endif %}{{ document.title }} – {{ site_name }}{% endblock %}
+
+{% block content %}
+  {% if superseded %}<div class="superseded"><p class="mark">SUPERSEDED</p>{% endif %}
+  <h1><bdi>{{ document.title }}</bdi></h1>
+  {% if saved %}<p class="saved" role="status">The change was saved.</p>{% endif %}
+  <p><a href="{% url 'document_list' %}">All documents</a></p>
+  {% if superseded %}
+    <p>This has been replaced by <a href="{% url 'show_document' current.pk %}"><bdi>{{ current.title }}</bdi></a>. Players can no longer read it.</p>
+  {% else %}
+    <p>Status: {{ status }}.</p>
+  {% endif %}
+  {% if counts_again %}<p>This one counts again: what replaced it was deleted.</p>{% endif %}
+  {% if earlier %}
+    <p>It took the place of:</p>
+    <ul>
+      {% for each in earlier %}
+        <li><a href="{% url 'show_document' each.pk %}"><bdi>{{ each.title }}</bdi></a></li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+  {% include "_document_body.html" %}
+  {% if superseded %}<p class="mark">SUPERSEDED</p></div>{% endif %}
+  {% if may_edit %}<p><a href="{% url 'edit_document' document.pk %}">Change the words or the PDF</a></p>{% endif %}
+  {% if may_share %}
+    <form method="post" action="{% url 'share_document' document.pk %}">
+      {% csrf_token %}
+      <p>Only you see it while it is a Draft. <button type="submit">Share it with staff</button></p>
+    </form>
+  {% endif %}
+  {% if may_commit %}
+    <form method="post" action="{% url 'commit_document' document.pk %}">
+      {% csrf_token %}
+      <p><button type="submit">Commit</button></p>
+    </form>
+  {% endif %}
+  {% if may_reopen %}
+    <form method="post" action="{% url 'reopen_document' document.pk %}">
+      {% csrf_token %}
+      <p><button type="submit">Move back to Working</button></p>
+    </form>
+  {% endif %}
+  {% if may_issue %}<p><a href="{% url 'issue_document' document.pk %}">Issue it to characters</a></p>{% endif %}
+  {% if may_replace %}<p><a href="{% url 'replace_document' document.pk %}">Replace it with another</a></p>{% endif %}
+  {% if recipients %}
+    <h2>Issued to</h2>
+    <details{% if recipients|length <= 20 %} open{% endif %}>
+      <summary>{{ recipients|length }} character{{ recipients|length|pluralize }}</summary>
+      <form method="post" action="{% url 'take_back_document' document.pk %}">
+        {% if may_take_back %}
+          {% csrf_token %}
+          <input type="hidden" name="seen" value="{{ seen }}">
+        {% endif %}
+        <ul class="people">
+          {% for each in recipients %}
+            <li>
+              <a href="{% url 'show_character' each.character_id %}"><bdi>{{ each.character.name }}</bdi></a>{% if each.character.npc %} (NPC){% endif %}.
+              {% if may_take_back %}
+                <button type="submit" name="issuance" value="{{ each.pk }}">Take back<span class="unseen"> from {{ each.character.name }}</span></button>
+              {% endif %}
+            </li>
+          {% endfor %}
+        </ul>
+      </form>
+    </details>
+  {% endif %}
+  {% if may_delete %}
+    <h2>Delete</h2>
+    <form method="post" action="{% url 'delete_document' document.pk %}">
+      {% csrf_token %}
+      <p>You are asked again first. <button type="submit">Delete</button></p>
+    </form>
+  {% endif %}
+{% endblock %}

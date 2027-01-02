@@ -69,6 +69,8 @@ WHOSE = {
     "character": "owner_id",
     "staff_notes": "character__owner_id",  # about their character, whoever wrote them
     "held_skill": "character__owner_id",
+    "document": None,  # the campaign's, whoever wrote it
+    "issuance": "character__owner_id",
 }
 
 # What the row of an entry says when a person has had a restore leave it undone.

@@ -93,6 +93,7 @@ INSTALLED_APPS = [
     "people",
     "events",
     "characters",
+    "writing",
     "first_run",
     "operations",
 ]

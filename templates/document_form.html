@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+
+{% block title %}{% if document %}Change {{ document.title }}{% else %}Write a document{% endif %} – {{ site_name }}{% endblock %}
+
+{% block content %}
+  <h1>{% if document %}Change “<bdi>{{ document.title }}</bdi>”{% else %}Write a document{% endif %}</h1>
+  {% if document %}
+    <p><a href="{% url 'show_document' document.pk %}">Back to the document</a></p>
+  {% else %}
+    <p><a href="{% url 'document_list' %}">All documents</a></p>
+    <p>It starts as a Draft, which only you see. You can add a PDF once it is saved.</p>
+  {% endif %}
+  {% if errors %}
+    <ul class="errorlist" role="alert">
+      {% for error in errors %}<li>{{ error }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+  {% if fixed %}<p>{{ fixed }}</p>{% endif %}
+  {% if boxes is not None %}
+    <form method="post" action="{{ request.path }}">
+      {% csrf_token %}
+      <input type="hidden" name="state" value="{{ state }}">
+      <div class="field">
+        <label for="title">Title</label>
+        <input type="text" id="title" name="title" value="{{ boxes.title }}" maxlength="200" dir="auto">
+      </div>
+      <div class="field">
+        <label for="text">Text</label>
+        <textarea id="text" name="text" rows="12" maxlength="100000" dir="auto">
+{{ boxes.text }}</textarea>
+      </div>
+      <p><button type="submit">{% if document %}Save{% else %}Save as a Draft{% endif %}</button></p>
+    </form>
+  {% endif %}
+  {% if file_state %}
+    <h2>PDF</h2>
+    {% if file.address %}
+      <p><a href="{{ file.address }}">Open the PDF that is there now</a></p>
+    {% elif file.problem %}
+      <p class="error">{{ file.problem }}</p>
+    {% else %}
+      <p>There is no PDF.</p>
+    {% endif %}
+    <p>A PDF of up to 20 MB, sent as it is: anything hidden inside it goes to the players too. A slow connection may fail, as a file has two minutes to arrive.</p>
+    <form method="post" action="{% url 'document_file' document.pk %}" enctype="multipart/form-data">
+      {% csrf_token %}
+      <input type="hidden" name="file_state" value="{{ file_state }}">
+      <div class="field">
+        <label for="pdf">{% if file %}Another PDF, to take its place{% else %}Choose a PDF{% endif %}</label>
+        <input type="file" id="pdf" name="pdf" accept="application/pdf,.pdf">
+      </div>
+      <p><button type="submit">Send the PDF</button></p>
+    </form>
+    {% if file %}
+      <form method="post" action="{% url 'document_file' document.pk %}" enctype="multipart/form-data">
+        {% csrf_token %}
+        <input type="hidden" name="file_state" value="{{ file_state }}">
+        <p><button type="submit" name="remove" value="1">Take the PDF off</button></p>
+      </form>
+    {% endif %}
+  {% endif %}
+{% endblock %}

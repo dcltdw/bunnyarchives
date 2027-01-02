@@ -59,7 +59,7 @@ TAGS: dict[str, Tag] = {
             "Entering a paper form: the account, the registration and the medical answers. "
             "Not reading anyone else's",
         ),
-        ("DocumentIssuer", "Issuing Documents to characters, and undoing a wrong issue"),
+        ("DocumentIssuer", "Issuing Documents to characters, taking them back and replacing them"),
         ("CharacterApprover", "Approving PCs; retiring a player's character"),
         ("LetterReader", "Reading post-event letters"),
         ("ItemCatalogEditor", "Editing the Items catalog"),

@@ -1,0 +1,6 @@
+{% if document.text %}<div class="message" dir="auto">{{ document.text }}</div>{% endif %}
+{% if file.address %}
+  <p><a href="{{ file.address }}">Open the PDF</a></p>
+{% elif file.problem %}
+  <p class="error">{{ file.problem }}</p>
+{% endif %}

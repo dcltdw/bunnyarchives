@@ -439,6 +439,20 @@ footer {
   background: var(--tint-current);
 }
 
+/* The word at its top and its foot says it is superseded; the frame only helps. */
+.superseded {
+  border: 6px double;
+  padding: 0 1rem;
+}
+
+.superseded .mark {
+  text-align: center;
+  font-size: 2rem;
+  font-weight: bold;
+  letter-spacing: 0.2em;
+  overflow-wrap: anywhere;
+}
+
 /* The QR code brings its own white background, so it reads in the dark theme too. */
 .qr svg {
   display: block;

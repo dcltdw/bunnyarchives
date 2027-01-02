@@ -20,6 +20,10 @@ BUSY = (
     "Other large files are being sent just now. Wait a minute, then go back and send yours "
     "again."
 )
+# What one who may not send a large file is told, before it is read.
+STAFF_ONLY = (
+    "Sending a file here takes being signed in as staff. Sign in, then go back and send it again."
+)
 
 
 def most_file_bytes(path: str) -> int:

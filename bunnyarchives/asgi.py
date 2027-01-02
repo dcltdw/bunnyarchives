@@ -5,11 +5,13 @@ python -m uvicorn --no-proxy-headers bunnyarchives.asgi:application
 A request is only ever held in memory. Django writes one over FILE_UPLOAD_MAX_MEMORY_SIZE to
 a temporary file, unencrypted, so one over the limit is turned away before Django has that
 much of it. Caddy turns it away too, but the program can run without Caddy. The server has
-little memory, so only limits.LARGE_AT_ONCE large ones are dealt with at a time.
+little memory, so only limits.LARGE_AT_ONCE large ones are dealt with at a time, and a large
+file is only read from someone who is signed in and may send one.
 """
 
 import os
 
+from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.core.asgi import get_asgi_application
 from django.urls import get_resolver
@@ -22,8 +24,10 @@ class LimitedRequests:
     large ones to a few at a time.
     """
 
-    def __init__(self, application):
+    def __init__(self, application, may_send_large=None):
+        """`may_send_large(headers)`, if given, is asked before a large file is read."""
         self.application = application
+        self.may_send_large = may_send_large
         self.large = 0  # requests over the usual size that are being dealt with now
 
     async def __call__(self, scope, receive, send):
@@ -37,6 +41,12 @@ class LimitedRequests:
         size = int(announced) if announced.isdigit() else None
         if size is not None and size > most:
             return await _refuse(send, 413, said)
+        # Nobody else's large file is read at all, where one is taken.
+        takes_files = limits.most_file_bytes(path) != limits.USUAL
+        if self.may_send_large and takes_files and scope["method"] not in ("GET", "HEAD"):
+            if size is None or size > limits.USUAL:
+                if not await self.may_send_large(scope["headers"]):
+                    return await _refuse(send, 403, limits.STAFF_ONLY)
         taken, placed, no_place = 0, False, False
 
         def take_a_place():
@@ -100,7 +110,11 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "bunnyarchives.settings")
 
 application = LimitedRequests(get_asgi_application())
 
-from core.access import check_declared  # noqa: E402  (only once Django is set up)
+# Only once Django is set up.
+from core.access import check_declared  # noqa: E402
+from writing.uploading import may_send  # noqa: E402
+
+application.may_send_large = sync_to_async(may_send)
 
 # Django would load the pages at the first request. Loaded now, a mistake in who may see one
 # (see core.access.declare and core.pages) stops the site from starting.
