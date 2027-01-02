@@ -26,7 +26,7 @@ from characters.tests.helpers import (
 )
 from core.models import AwaitingMerge
 from core.policies import change
-from core.save import SYSTEM, Delete, Update, save, versions
+from core.save import SYSTEM, Delete, Refusal, Update, save, versions
 from core.status import COMMITTED
 from mail.models import Email
 
@@ -296,6 +296,58 @@ class ApprovalPageTests(SheetPageTestCase):
             response = self.answer("changes", wanted=wanted)
             self.assertContains(response, message)
         self.assertEqual(stored(self.mine).approval, "awaiting")
+
+    def test_a_page_shown_again_says_that_the_sheet_has_changed_since_it_was_read(self):
+        # It is signed as it is now, so the next press would approve it: say so first.
+        news = "This character has changed since you were shown it, so nothing was done."
+        submitted(self.mine)
+        _, form = self.approval_form()
+        url = address(self.mine, "approval/")
+        too_long = {"answer": "changes", "wanted": "n" * 2001}
+        # Nothing has changed yet, so nothing says it has.
+        response = self.approver.post(url, form | too_long)
+        self.assertNotContains(response, news)
+        set_(self.mine, background="Born on a barge.")
+        self.pick(self.player, self.juggling)
+        response = self.approver.post(url, form | too_long)
+        self.assertContains(response, news)
+        self.assertContains(response, "2,000 characters at most.")
+        self.assertContains(response, "n" * 2001)
+        self.assertIn("Born on a barge.", words(response))
+
+    def test_a_refused_answer_to_a_changed_sheet_says_that_it_changed(self):
+        submitted(self.mine)
+        _, form = self.approval_form()
+
+        def change_then_refuse(*args, **kwargs):
+            set_(self.mine, background="Born on a barge.")
+            raise Refusal("No, not that.")
+
+        for answer, named in (("approve", "approve"), ("changes", "ask_for_changes")):
+            with self.subTest(answer), mock.patch.object(sheets, named, change_then_refuse):
+                set_(self.mine, background=f"Before {answer}.")
+                _, form = self.approval_form()
+                response = self.approver.post(
+                    address(self.mine, "approval/"),
+                    form | {"answer": answer, "wanted": "A year, please."},
+                )
+                self.assertContains(response, "No, not that.")
+                self.assertContains(
+                    response, "This character has changed since you were shown it"
+                )
+
+    def test_a_page_that_cannot_be_compared_is_not_passed_off_as_unchanged(self):
+        submitted(self.mine)
+        _, form = self.approval_form()
+        url = address(self.mine, "approval/")
+        for seen in (None, "", form["seen"] + "x"):
+            sent = {"answer": "changes", "wanted": "n" * 2001}
+            if seen is not None:
+                sent["seen"] = seen
+            with self.subTest(seen):
+                response = self.approver.post(url, sent)
+                self.assertContains(response, "This page couldn&#x27;t be read")
+                self.assertContains(response, "2,000 characters at most.")
 
     def test_nothing_goes_back_for_approval(self):
         approved(self.mine, self.approver.person)

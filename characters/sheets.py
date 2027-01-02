@@ -156,6 +156,14 @@ def fingerprint(character: Character) -> str:
     return asked_about(_as_read(character, held(character)))
 
 
+def same_as_read(character: Character, seen: str) -> bool:
+    """Whether the sheet is still what `seen`, its fingerprint, says was shown.
+
+    Brings `character` up to date. Raises core.editing.Unreadable.
+    """
+    return same_as_asked(seen, _as_read(character, held(character)))
+
+
 def _as_read(character, skills) -> list:
     """What an approver reads of a sheet, as core.editing takes it: each record and its parts."""
     return [
@@ -173,7 +181,7 @@ def _answer(character, seen, values, by, *, kind, subject, says) -> Saved:
             raise Refusal(APPROVED_ALREADY)
         if stored.approval != Character.AWAITING:
             raise Refusal(NOT_WAITING)
-        if not same_as_asked(seen, _as_read(stored, held(stored))):
+        if not same_as_read(stored, seen):
             raise Changed
         done = save(Update(character, values), by=by)
         _tell(character, kind, subject, says)

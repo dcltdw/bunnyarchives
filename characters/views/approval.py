@@ -97,6 +97,12 @@ def _page(request, character, errors=()):
     # Signed first, which brings the character up to date: what is shown after it is no older
     # than what is signed, so a change in between is refused rather than approved unread.
     signed = sheets.fingerprint(character)
+    # Shown again after an answer that wasn't taken, the page carries the sheet as it is now.
+    # So it has to say if that isn't what was read, or the next press approves it unread.
+    errors = list(errors)
+    if request.method == "POST" and (news := _since_read(request, character)):
+        if news not in errors:
+            errors.insert(0, news)
     context = {
         "character": character,
         "skills": skill_rows(request, character),
@@ -105,3 +111,12 @@ def _page(request, character, errors=()):
         "errors": errors,
     }
     return render(request, "character_approval.html", context)
+
+
+def _since_read(request, character) -> str:
+    """What to say of the sheet now against what was answered, or "" if it is the same."""
+    try:
+        same = sheets.same_as_read(character, request.POST.get("seen", ""))
+    except Unreadable:
+        return UNREADABLE
+    return "" if same else CHANGED
