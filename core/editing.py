@@ -11,7 +11,9 @@ expire, so a page asks who may edit each time it is sent, and reads what was typ
 that holds only what that viewer may edit.
 
 A question before a step, such as committing, carries what it showed in the same way
-(`asked_about`), so that a yes is to what was read (`changed_since_asked`).
+(`asked_about`), so that a yes is to what was read (`changed_since_asked`, or, where the
+question is about a whole set, `same_as_asked`). It too is signed, not hidden: as with
+`loaded`, give it only parts that whoever is asked may read.
 """
 
 import uuid
@@ -101,10 +103,10 @@ def reloaded(
 def asked_about(shown: Iterable[tuple[Record, tuple[str, ...]]]) -> str:
     """What a question is to carry: signed, these parts of each record as it shows them.
 
-    Brings the records up to date, so show them afterwards.
+    Brings the records up to date, so show them afterwards. Raises ValueError if one record
+    is given twice.
     """
-    state = {_key(record): _values(record, parts) for record, parts in shown}
-    return signing.dumps(state, salt=_ASKED, compress=True)
+    return signing.dumps(_as_shown(shown), salt=_ASKED, compress=True)
 
 
 def changed_since_asked(
@@ -113,16 +115,44 @@ def changed_since_asked(
     """Which of these records aren't as the question showed them, or weren't shown at all.
 
     Call it in the transaction that saves the step, or a change could slip in between. Brings
-    the records up to date. One that was shown and isn't given now is not noticed. Raises
-    Unreadable if `state` was altered or isn't a question's.
+    the records up to date. One that was shown and isn't given now is not noticed: for that,
+    ask `same_as_asked`. Raises Unreadable if `state` was altered or isn't a question's, and
+    ValueError if one record is given twice.
     """
+    asked = _asked(state)
+    shown = list(shown)
+    now = _as_shown(shown)
+    return [record for record, _ in shown if asked.get(_key(record)) != now[_key(record)]]
+
+
+def same_as_asked(state: str, shown: Iterable[tuple[Record, tuple[str, ...]]]) -> bool:
+    """Whether exactly the records the question showed are given now, with the same values.
+
+    For a question about a whole set, such as a character and the skills it holds: one added,
+    taken out or swapped since is a change. Call it in the transaction that saves the step.
+    Brings the records up to date. Raises Unreadable if `state` was altered or isn't a
+    question's, and ValueError if one record is given twice.
+    """
+    return _asked(state) == _as_shown(shown)
+
+
+def _asked(state) -> dict:
+    """{record: {part: value}} as the question that carried `state` showed them."""
     try:
-        asked = signing.loads(state, salt=_ASKED)
+        return signing.loads(state, salt=_ASKED)
     except signing.BadSignature:
         raise Unreadable from None
-    return [
-        record for record, parts in shown if asked.get(_key(record)) != _values(record, parts)
-    ]
+
+
+def _as_shown(shown) -> dict:
+    """The same of `shown`, as stored now."""
+    found = {}
+    for record, parts in shown:
+        key = _key(record)
+        if key in found:  # it would be kept once, with whichever parts came last
+            raise ValueError(f"The {record.kind} {record.pk} is given twice.")
+        found[key] = _values(record, parts)
+    return found
 
 
 def _key(record) -> str:

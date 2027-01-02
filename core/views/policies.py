@@ -83,7 +83,7 @@ def _shown(key, value) -> dict:
         return {"shown": "1 year" if value == 1 else f"{value} years"}
     if isinstance(value, bool):
         return {"shown": "On" if value else "Off"}
-    return {"shown": "Not set yet" if value is None else value}
+    return {"shown": "Not set yet" if value is None else str(value)}  # "0" is shown
 
 
 def _loaded_form(request, key, errors=()):
@@ -107,7 +107,14 @@ def _read_state(state, key) -> dict | None:
 
 def _form(request, key, boxes, state, errors=()):
     policy = policies.POLICIES[key]
-    context = {"key": key, "name": policy.name, "state": state, "errors": errors} | boxes
+    context = {
+        "key": key,
+        "name": policy.name,
+        "says": policy.says,
+        "limits": policy.limits,
+        "state": state,
+        "errors": errors,
+    } | boxes
     return render(request, "policy_form.html", context)
 
 
@@ -136,7 +143,7 @@ def _stored_boxes(key, loaded) -> dict:
         return {"mode": "forever" if forever else "years", "years": "" if forever else value}
     if isinstance(value, bool):
         return {"value": "on" if value else "off"}
-    return {"value": value or ""}
+    return {"value": "" if value is None else value}
 
 
 def _typed_boxes(key, posted, loaded) -> dict:
@@ -186,5 +193,7 @@ def _typed_value(key, posted, loaded):
         raise Refusal("Choose how long to keep entries: a number of years, or forever.")
     if key == "rulebook-edition":
         return posted.get("value", "")
+    if policies.POLICIES[key].limits:
+        return _whole_number(posted.get("value", ""))
     # A switch. Anything but "on" or "off" is left for the policy to refuse.
     return {"on": True, "off": False}.get(posted.get("value"))

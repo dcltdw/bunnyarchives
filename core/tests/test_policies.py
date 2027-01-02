@@ -453,3 +453,93 @@ class PolicyScreenTests(ScreenTestCase):
         other = self.client_class()
         self.sign_in("bea@example.org", other)
         self.assertNotContains(other.get("/"), f'href="{LIST}"')
+
+
+CAP = policies.whole_number(
+    "P98", "Made-up cap", 2, least=0, most=100, says="How many made-up things each may have."
+)
+SWITCH = policies.switch(
+    "P99", "Made-up switch", True, says="Whether made-up things are counted."
+)
+
+
+class AddedPolicyTests(ScreenTestCase):
+    """Policies that an app adds, as the program starts: core can't name them."""
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.dict(POLICIES))
+        policies.add("made-up-cap", CAP)
+        policies.add("made-up-switch", SWITCH)
+
+    def test_adding_one_twice_is_fine_and_another_of_its_key_is_not(self):
+        policies.add("made-up-cap", CAP)  # an app may be made ready more than once
+        with self.assertRaisesMessage(ValueError, "already another policy"):
+            policies.add("made-up-cap", SWITCH)
+        with self.assertRaisesMessage(ValueError, "already another policy"):
+            policies.add("audit-logging", SWITCH)
+        self.assertIs(POLICIES["made-up-cap"], CAP)
+
+    def test_its_value_is_checked_however_it_is_saved(self):
+        self.assertEqual((get("made-up-cap"), get("made-up-switch")), (2, True))
+        for value in (-1, 101, 2.0, "2", True, None):
+            with self.subTest(value):
+                with self.assertRaisesMessage(Refusal, "Give a whole number from 0 to 100."):
+                    change("made-up-cap", value, by=ada)
+        for value in (0, 1, "on", None):
+            with self.subTest(value), self.assertRaisesMessage(Refusal, "either on or off"):
+                change("made-up-switch", value, by=ada)
+        with self.assertRaisesMessage(Refusal, "from 0 to 100"):
+            save(Create(PolicyValue(key="made-up-cap", value=500)), by=SYSTEM)
+        for value in (0, 100):
+            change("made-up-cap", value, by=ada)
+            self.assertEqual(get("made-up-cap"), value)
+
+    def test_it_is_listed_with_the_others_and_nought_is_shown(self):
+        change("made-up-cap", 0, by=ada)
+        response = self.client.get(LIST)
+        page = response.content.decode()
+        for key, name, shown in (
+            ("made-up-cap", "Made-up cap", "0"),
+            ("made-up-switch", "Made-up switch", "On"),
+        ):
+            self.assertRegex(page, rf"<h2>{name}</h2>\s*<p>{shown}</p>")
+            self.assertIn(f'href="{address(key)}"', page)
+
+    def test_a_whole_number_is_changed_on_its_page(self):
+        shown = self.client.get(address("made-up-cap"))
+        self.assertContains(shown, "How many made-up things each may have.")
+        self.assertContains(shown, "Made-up cap (from 0 to 100)")
+        self.assertContains(shown, 'name="value" value="2" inputmode="numeric"')
+        change("made-up-cap", 0, by=ada)
+        self.assertContains(self.client.get(address("made-up-cap")), 'name="value" value="0"')
+        self.assertRedirects(self.send("made-up-cap", value=" 7 "), LIST)
+        self.assertEqual(get("made-up-cap"), 7)
+        for typed, message in (
+            ("101", "Give a whole number from 0 to 100."),
+            ("-1", "Give a whole number from 0 to 100."),
+            ("many", "Type a whole number, in digits."),
+            ("", "Type a whole number, in digits."),
+        ):
+            with self.subTest(typed):
+                response = self.send("made-up-cap", value=typed)
+                self.assertContains(response, message)
+                self.assertContains(response, f'name="value" value="{typed}"')
+                self.assertEqual(get("made-up-cap"), 7)
+
+    def test_a_switch_is_changed_on_its_page(self):
+        shown = self.client.get(address("made-up-switch"))
+        self.assertContains(shown, "Whether made-up things are counted.")
+        self.assertContains(shown, "<legend>Made-up switch</legend>", html=True)
+        self.assertContains(shown, 'value="on" checked')
+        self.assertRedirects(self.send("made-up-switch", value="off"), LIST)
+        self.assertIs(get("made-up-switch"), False)
+        self.assertContains(self.send("made-up-switch", value="perhaps"), "either on or off")
+        self.assertIs(get("made-up-switch"), False)
+
+    def test_a_change_made_meanwhile_is_kept_as_awaiting_merge(self):
+        state = self.state(address("made-up-cap"))
+        change("made-up-cap", 9, by=ada)
+        self.assertContains(self.send("made-up-cap", state=state, value="4"), "Made-up cap")
+        self.assertEqual(get("made-up-cap"), 9)
+        self.assertEqual(AwaitingMerge.objects.get().submitted, 4)

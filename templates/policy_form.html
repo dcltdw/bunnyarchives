@@ -74,6 +74,19 @@
         <label class="check"><input type="radio" name="value" value="on"{% if value == "on" %} checked{% endif %}> <span>On</span></label>
         <label class="check"><input type="radio" name="value" value="off"{% if value == "off" %} checked{% endif %}> <span>Off</span></label>
       </fieldset>
+    {% elif limits %}
+      <p>{{ says }}</p>
+      <div class="field">
+        <label for="value">{{ name }} (from {{ limits.0 }} to {{ limits.1 }})</label>
+        <input type="text" id="value" name="value" value="{{ value }}" inputmode="numeric" autocomplete="off">
+      </div>
+    {% elif says %}
+      <p>{{ says }}</p>
+      <fieldset>
+        <legend>{{ name }}</legend>
+        <label class="check"><input type="radio" name="value" value="on"{% if value == "on" %} checked{% endif %}> <span>On</span></label>
+        <label class="check"><input type="radio" name="value" value="off"{% if value == "off" %} checked{% endif %}> <span>Off</span></label>
+      </fieldset>
     {% endif %}
     <p><button type="submit">Save</button></p>
   </form>

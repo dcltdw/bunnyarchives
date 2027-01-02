@@ -1,6 +1,7 @@
 """Policies: the campaign's settings (§22).
 
-Only those that something uses are here. Each has its default in the code, and a row
+Only those that something uses are here: core's own, and those an app adds with `add` as the
+program starts, as core can't name them. Each has its default in the code, and a row
 (core.models.PolicyValue) only once it has been changed. The rules on what a value may be
 are checked after every save, so they hold however the change is made. That new root limits
 suit whoever holds root is checked in core.grants, which knows who does.
@@ -117,6 +118,27 @@ class Policy:
     name: str  # as it is there
     default: Any
     check: Callable[[Any], None]  # raises Refusal, saying why, for a value it may not have
+    # For one that an app adds, whose page core can't write for it: what it does, in words,
+    # and, for a whole number, the least and most it may be. Without limits it is a switch.
+    says: str = ""
+    limits: tuple[int, int] | None = None
+
+
+def switch(number: str, name: str, default: bool, *, says: str) -> Policy:
+    """A policy that is on or off."""
+    return Policy(number, name, default, _check_switch, says=says)
+
+
+def whole_number(
+    number: str, name: str, default: int, *, least: int, most: int, says: str
+) -> Policy:
+    """A policy that is a whole number from `least` to `most`."""
+
+    def check(value):
+        if type(value) is not int or not least <= value <= most:  # True is an int
+            raise Refusal(f"Give a whole number from {least} to {most}.")
+
+    return Policy(number, name, default, check, says=says, limits=(least, most))
 
 
 POLICIES: dict[str, Policy] = {
@@ -129,6 +151,13 @@ POLICIES: dict[str, Policy] = {
     "rulebook-edition": Policy("P19", "Current rulebook edition", None, _check_edition),
     "new-registration": Policy("P30", "New player registration enabled", False, _check_switch),
 }
+
+
+def add(key: str, policy: Policy) -> None:
+    """Add a policy that an app uses, as the program starts. It is then like any other."""
+    # The same one again is fine: an app may be made ready more than once, as in tests.
+    if POLICIES.setdefault(key, policy) != policy:
+        raise ValueError(f"There is already another policy called {key}.")
 
 
 def _same(one, other) -> bool:
