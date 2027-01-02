@@ -73,7 +73,9 @@ version older than the database, when the disk is too full ([below](#if-the-disk
 while the server is installing its own updates: try again in a few minutes.
 
 **If something goes wrong**, it says what it was doing, shows the end of its log, and puts the
-old version back with the data as it was: *The old version is running again*. Nobody could use
+old version back with the data as it was: *The old version is running again*. (Only the main
+database is copied and put back. [The database of uploaded files](#the-two-databases) is left as
+it is, which loses nothing.) Nobody could use
 the site in the meantime, so nothing anyone typed is lost. Tell whoever writes the program; the
 whole log is shown by `sudo cat /var/lib/bunnyarchives-update/last-update.log`.
 
@@ -113,7 +115,7 @@ server. If it says *A restore isn't finished*, see
 **You can't go back to an older version** this way once the database has been changed: it says
 that the older version *doesn't know a database change already made here*, and changes nothing.
 Going back after an update that worked would also lose whatever was saved since, so ask whoever
-writes the program. A copy of the database from before each of the last three updates that
+writes the program. A copy of the main database from before each of the last three updates that
 worked, still encrypted, is in `/var/lib/bunnyarchives/before-update`. **Each is deleted 30 days
 after it was made**, by the daily tidy, so that what has been purged doesn't stay on the server
 for good. What a copy that was cut off left there goes then too. The tidy deletes none of these
@@ -122,6 +124,31 @@ while the database is damaged, or while the site is closed after a restore: see
 update that works removes the oldest: if you may need it,
 [set them aside](restore.md#set-the-database-copies-aside) first.
 
+## The two databases
+
+The site keeps its data in two encrypted databases, side by side in `/var/lib/bunnyarchives`:
+
+| File | What is in it |
+|---|---|
+| `bunnyarchives.sqlite3` | The **main database**: accounts, and everything else on the site. |
+| `bunnyarchives-files.sqlite3` | **The database of uploaded files**, kept apart so that the main one stays small. |
+
+They belong together: the main one names files that are in the other. Backups hold both, and a
+restore puts both back. **Never move, copy, replace or delete either by hand.** An update of a
+server from before there were two makes the second one by itself.
+
+A file that nothing on the site uses any more is deleted from the second by the daily tidy, once
+it has been seen unused for a day.
+
+**If only one of the two is there:**
+
+| What is missing | What you see | What to do |
+|---|---|---|
+| The database of uploaded files | The site still answers, but no file can be opened or added. `sudo bunny status` says *The database of uploaded files is missing*, no backup is made (*There is no database at ...bunnyarchives-files.sqlite3*), and after 90 minutes you are emailed that [backups are too old](#backups-are-too-old). An update says that the backup before it failed; if any file is in use, it then goes back to the version from before. | **Tell whoever writes the program first.** [A restore](restore.md), with `--replace`, puts both back as they were at the last good backup, so what has been saved since then is lost. |
+| The main database | The site doesn't answer: the log (`sudo journalctl -u bunnyarchives -n 50`) says *There is no database at ...bunnyarchives.sqlite3*. | [Restore](restore.md). No `--replace` is needed. The files that are there are moved aside with everything else that a restore replaces, not deleted. |
+
+Neither is ever made again, empty, in place of one that is lost.
+
 ## Backups
 
 The server backs itself up every hour, by itself, so that at most about an hour of work can be
@@ -129,9 +156,9 @@ lost. There is nothing to switch on. Backups start once the site has been set up
 ([Run the setup wizard](#9-run-the-setup-wizard)): until then there is nothing to lose, and a
 server that has been built again must not store its empty database as the newest backup.
 
-Each backup holds the database, still encrypted, the settings file and the web server's settings,
-and goes to the backups bucket in Oregon, far from the server. **The keys are not in it**, and no
-backup can be opened without them: they are in your shared password manager
+Each backup holds [both databases](#the-two-databases), still encrypted, the settings file and the
+web server's settings, and goes to the backups bucket in Oregon, far from the server. **The keys
+are not in it**, and no backup can be opened without them: they are in your shared password manager
 ([Make the keys](#4-make-the-keys)).
 
 The first backup of each day (days go by UTC) also fetches the last one of the day before and
@@ -210,7 +237,7 @@ You should see:
 Backed up.
 ```
 
-It can take a few minutes. The site stays open, and saving pauses for a moment while the database
+It can take a few minutes. The site stays open, and saving pauses for a moment while each database
 is copied. Instead, it may say:
 
 | It says | What it means |
@@ -222,6 +249,8 @@ is copied. Instead, it may say:
 | *The site is closed while a restore is checked, so no backup is made.* | A [restore](restore.md) hasn't been opened yet. Backups begin again after `sudo bunny open`. |
 | *Backups aren't set up here* | This shouldn't happen on the site's server: tell whoever writes the program. |
 | *nothing was written to the backups storage. It already holds backups that this server neither made nor restored from* | As [above](#backups). Nothing was stored. `sudo bunny status` says the same until it is put right. |
+| *There is no database at ...bunnyarchives-files.sqlite3* | No backup is made while either of [the two databases](#the-two-databases) is missing: see there. |
+| *uploaded file is damaged*, or *uploaded files are damaged* | A file isn't as it was uploaded. The backup was stored, with the main database whole, but doesn't count as good. Tell whoever writes the program the same day, with the whole line. |
 | *CommandError:* and then why | This backup was not made, or doesn't count. The earlier ones are still there. |
 
 ### If backups are failing
@@ -244,6 +273,8 @@ the version in use, then `sudo bunny update <ID>` with that ID: it switches the 
 | *unmet condition check*, in a line that ends `keys.json` | The keys aren't on the server, so the site is stopped too. Run `sudo bunny status`, then `sudo bunny recover`. |
 | *Gave up waiting for restic*, or restic failed because it couldn't reach the storage | AWS or the network may be in trouble. Try `sudo bunny backup` later. |
 | *The newest backup of ... couldn't be fetched and opened* | Today's backups are being stored, but don't count until this works. Tell whoever writes the program the same day. |
+| *There is no database at* | See [The two databases](#the-two-databases). |
+| *uploaded file is damaged*, or *uploaded files are damaged* | Tell whoever writes the program the same day, with the line. Backups go on being stored, and none counts as good until it is put right. |
 | *No space left on device* | See [If the disk is full](#if-the-disk-is-full). |
 | Anything else | Tell whoever writes the program, with the lines from the log. |
 
@@ -557,7 +588,7 @@ starts.
 
 ## If the tidy keeps old copies
 
-Each day the tidy deletes old copies of the database that are past their 30 days: those made
+Each day the tidy deletes old copies of the databases that are past their 30 days: those made
 before updates, and those that a restore set aside. In two cases it keeps every one of them,
 however old, because they may be needed:
 
@@ -568,8 +599,8 @@ however old, because they may be needed:
   version that works does: it keeps only the one it has just made and the two newest before it,
   and removes what a copy that was cut off had left. To keep them through an update,
   [set them aside](restore.md#set-the-database-copies-aside) first.
-- **If the database in use is damaged, missing or can't be checked**: the old copies may be the
-  only good data left.
+- **If either database in use is damaged, missing or can't be checked**, or an uploaded file is
+  not as it was kept: the old copies may be the only good data left.
 
 The tidy emails nobody. A damaged database also stops the hourly backups, so the alert
 [Backups are too old](#backups-are-too-old) will most likely arrive if your alerts are on. You see
@@ -598,8 +629,10 @@ The tidy checks again each day, so there is nothing to switch back on.
 
 ## If the disk is full
 
-`df -h /` shows the space left. An update wants five times the size of the database free, and
-1 GB more.
+`df -h /` shows the space left. An update wants five times the size of the main database free,
+and 1 GB more. The database of uploaded files needs room too: a backup keeps a copy of it on the
+server, and now and then makes two more for a while, so leave about three times its size free.
+To see how big they are: `sudo ls -lh /var/lib/bunnyarchives`.
 
 **These may be deleted**, or cleared by the command given:
 
@@ -610,7 +643,7 @@ The tidy checks again each day, so there is nothing to switch back on.
   `readlink /opt/bunnyarchives/current /opt/bunnyarchives/previous` shows, when no update is
   running or cut off. An update removes these itself.
 
-**Delete nothing else**, and above all nothing in `/var/lib/bunnyarchives` (the database and its
+**Delete nothing else**, and above all nothing in `/var/lib/bunnyarchives` (the databases and their
 copies) or `/var/lib/bunnyarchives-update`. The one exception: the copies **you** put in
 `/var/lib/bunnyarchives/set-aside` are deleted when
 [Delete the copies you set aside](restore.md#delete-the-copies-you-set-aside) says, and not

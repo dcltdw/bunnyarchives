@@ -55,8 +55,10 @@ the site. A server has a web server in front (see **Behind a web server**, below
 If a page says "Server Error", the reason is printed in the terminal where you started the
 site. You don't need `BUNNY_DEBUG` to see it.
 
-The database is kept, encrypted, in the `data` folder. **Without the key file nobody can open
-it**, so keep a second copy of the key file somewhere safe, such as a password manager.
+There are two databases, both kept, encrypted, in the `data` folder: the main one, and one for
+uploaded files, so that the main one stays small. `python manage.py migrate` makes and updates
+both. **Without the key file nobody can open them**, so keep a second copy of the key file
+somewhere safe, such as a password manager.
 
 **Check `BUNNY_DATA_DIR`** if you set it (see **Settings**). If it names the wrong folder, the
 program doesn't complain: `python manage.py migrate` makes a new, empty database there, which is a
@@ -254,6 +256,9 @@ and if nothing is missing the command opens the site and says it is already set 
 **If you have a database from before a logo could be uploaded**, keep it: install the packages
 again (step 1), as there is a new one, then run `python manage.py migrate`.
 
+**If you have a database from before there was one for uploaded files**, keep it: run
+`python manage.py migrate` once, which makes the second.
+
 ### Policies and server settings
 
 Give your account the `PolicyAdmin` and `OpsAdmin` tags:
@@ -449,10 +454,11 @@ This clears what is past its time, and says how many of each:
 - on a server, the copies of the database from before updates, 30 days after each was made, and
   what a copy that was cut off had copied that long ago;
 - on a server, the databases that restores have set aside, 30 days after that was done, and what
-  a restore that was cut off had fetched that long ago.
+  a restore that was cut off had fetched that long ago;
+- uploaded files that it has seen nothing use for more than a day.
 
 It deletes no copy of the database, and none set aside, while the site is closed after a restore,
-or unless the database in use passes its health check: they may be needed then, so they are all
+or unless both databases in use pass their health check: they may be needed then, so they are all
 kept and the command says so.
 
 It never touches the root log. **What it clears can't be got back**, so it is wary of the clock:
@@ -478,8 +484,8 @@ These are environment variables, set with `export` like the one above.
 
 | Name | What it does | If you leave it out |
 |---|---|---|
-| `BUNNY_KEYS_FILE` | Where the key file is | The database can't be opened |
-| `BUNNY_DATA_DIR` | The folder for the database | `data` in this folder |
+| `BUNNY_KEYS_FILE` | Where the key file is | The databases can't be opened |
+| `BUNNY_DATA_DIR` | The folder for the two databases | `data` in this folder |
 | `BUNNY_DATABASE_MUST_EXIST` | `1` never makes a new database: a missing or empty one is an error. For a server, once its database is made | A new one is made when there is none |
 | `BUNNY_HOSTS` | Web addresses the site answers to, separated by commas | Only this computer |
 | `BUNNY_DEBUG` | `1` shows detailed error pages and allows sign-in cookies over plain `http`. **Only while developing**: with it on, the site won't start if `BUNNY_HOSTS` has a public web address | Off |
@@ -492,7 +498,8 @@ These are environment variables, set with `export` like the one above.
 
 A real server has [Caddy](https://caddyserver.com), a web server, in front of the program. Caddy
 gets the `https` certificate, sends plain `http` visitors to `https`, answers only to the site's
-own address, and refuses anything larger than 2 MB, saying why. The program refuses it too,
+own address, and refuses anything larger than 2 MB, saying why. (The one address where a
+document's file will be sent takes 21 MB, for a file of 20 MB.) The program refuses it too,
 for when there is no Caddy. Caddy takes in the whole of a form before it passes it to the program,
 and gives a visitor 2 minutes to send one, so that slow ones don't shut others out. Setting up a whole server isn't written yet. These are the two parts that run on it:
 

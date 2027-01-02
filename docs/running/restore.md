@@ -4,7 +4,8 @@ For the volunteers who look after the site. You don't need to have built it. Rea
 once before you start. How to sign in to the server and to AWS is in
 [Looking after the server](server.md).
 
-A restore puts the database back as it was at the last backup (or, if need be,
+A restore puts [both databases](server.md#the-two-databases), the main one and that of uploaded
+files, back as they were at the last backup (or, if need be,
 [at an earlier time](#going-back-to-an-earlier-time)), and then removes again whatever
 had been removed since: deleted accounts, tags and Roles taken away, changed passwords and the
 rest. The site stays closed to everyone but root until you have checked it and opened it.
@@ -412,9 +413,9 @@ On the server:
 sudo bunny restore --replace
 ```
 
-`--replace` says that the database that is there may be replaced. On a new server that is the
-empty one. It is moved into a folder of its own in `/var/lib/bunnyarchives/before-restore`, named
-for the time it was set aside.
+`--replace` says that the databases that are there may be replaced. On a new server those are
+the empty ones. They are moved into a folder of their own in
+`/var/lib/bunnyarchives/before-restore`, named for the time they were set aside.
 
 Those folders are deleted after 30 days, as backups are, by the daily tidy, so that what has been
 purged doesn't stay on the server for good. (Not while the site is still closed after the
@@ -438,6 +439,7 @@ Stopping the site.
 Looking for the newest good backup. This can take a few minutes.
 The backup to be restored was made <date> <time> UTC, 25 minutes ago. It holds 96 accounts, last changed <date> <time> UTC.
 The database here now holds 0 accounts, with nothing ever changed. It is moved aside, not deleted.
+The uploaded files here are moved aside too, not deleted.
 2 removals on the list aren't in that backup. They are carried out once it is in place, except where it says not. Some may be about things newer than the backup.
   accounts deleted: 1
   tags or Roles taken from people: 1
@@ -447,6 +449,11 @@ All of these are also in a file: sudo cat /var/lib/bunnyarchives-update/to-be-re
 If that is far more than you expect, stop, and ask the other volunteer and whoever wrote the program.
 Type "restore" to restore that backup, or anything else to stop:
 ```
+
+**If it says *That backup is from before the site kept files***, the backup is older than the
+[database of uploaded files](server.md#the-two-databases). The files on this server are moved
+aside and **none are put back**. If any had been uploaded since that backup, stop, and ask
+whoever writes the program.
 
 **Read it before you type.** Is that the time you expected, and about the right number of
 accounts? Lines that start *Passed over:* name newer backups that couldn't be used, and why, so

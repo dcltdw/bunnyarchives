@@ -117,9 +117,19 @@ Other parts use Core. Core uses none of them.
 - **Written content also has a Status** (§23). Revising a committed skill or item makes a working
   copy, which replaces the original when it is committed.
 - **Uploaded files are kept in a second encrypted database file (call)**, so they get the same
-  encryption and backups as everything else. Unencrypted copies are never written to disk, even
-  for a moment. The site's logo isn't kept in that second file: it is in the main encrypted
-  database, with the server settings (#94).
+  encryption and backups as everything else, and the main one stays small. Unencrypted copies are
+  never written to disk, even for a moment: an upload is held in memory. The site's logo isn't kept
+  in that second file: it is in the main encrypted database, with the server settings (#94).
+  - A file is its bytes, their size and their hash, and is never changed. It isn't a record: what
+    names it is one, in the main database. Reading a file checks it against its size and hash.
+  - The two databases can't be written in one transaction, so **the file is kept first, and then the
+    record that names it**. A failure between the two leaves a file that nothing uses.
+  - A daily job forgets a file once it **has been seen unused for over a day**, so that a copy of the
+    main database made just before it stopped being used still finds it in the other one.
+  - Backups copy the main database first and then the file one, and hold both. A restore puts both
+    back. An update copies the main one only: **changes to the file database may only ever add**, so
+    an older version can go on using it.
+  - A lost file database is never replaced by an empty one while any file is in use.
 - Times are stored in UTC and shown in the campaign's time zone, chosen at install **(call)**.
 - Money is stored in whole cents.
 

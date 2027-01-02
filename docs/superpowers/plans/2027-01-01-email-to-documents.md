@@ -451,10 +451,14 @@ who may give a custom skill and who may approve are checked as anything is saved
 
 **Interfaces:**
 - Produces, in `files/models.py`: `StoredFile` (not a record), in the database `files`: `id`, `size`, `sha256`,
-  `data`, `stored_at`. Its migrations may only ever add, as an update that goes back doesn't undo them.
+  `data`, `stored_at`, `unused_since`. Its migrations may only ever add, as an update that goes back doesn't
+  undo them.
 - Produces, in `files/store.py`: `keep(data: bytes) -> UUID`; `read(file_id) -> bytes`, raising `Missing`;
   `add_user(find: Callable[[], Iterable[UUID]])`, to say which are in use; `forget_unused(now) -> int`, a tidy
-  job for those more than a day old that nothing uses.
+  job for those that it has seen unused for more than a day (and never one under a day old). Not merely a day
+  old: a file can stop being used just after the main database is copied, for a backup or for an update that
+  goes back, and that copy still names it. `unused_since` is set when the tidy first finds a file unused, and
+  cleared when it is in use again. With nothing registered, or if one that is fails, nothing is forgotten.
 - Produces, in `files/uploads.py`: `InMemory`, the only upload handler, with `LIMITS`: 2 MB, and 20 MB for the
   address of Task 10's upload.
 
@@ -467,6 +471,7 @@ who may give a custom skill and who may approve are checked as anything is saved
   def test_a_lost_file_database_is_not_quietly_replaced(self): ...
       # files are in use and it is gone: migrate refuses, and says to restore
   def test_only_unused_files_are_forgotten(self): ...      # and never one under a day old
+  def test_a_file_that_stops_being_used_is_kept_for_a_day_so_a_backup_still_has_it(self): ...
   def test_a_file_over_the_limit_is_dropped_and_nothing_touches_the_disk(self): ...
   ```
 
