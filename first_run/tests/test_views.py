@@ -450,6 +450,16 @@ class StepTests(NewSiteTestCase):
         self.assertRedirects(response, HOLDERS, fetch_redirect_response=False)
         self.assertEqual(Person.objects.get().password, ada.password)
 
+    def test_a_holders_own_password_is_checked_against_their_name_while_setting_up(self):
+        temporary = self.add_holder("Quenby Zorblatt", ADA)
+        holder = Client()
+        holder.post("/sign-in/", {"email": ADA, "password": temporary})
+        chosen = "zorblatt-quenby-2027"
+        data = {"current_password": temporary, "new_password": chosen}
+        response = holder.post("/change-password/", data | {"new_password_again": chosen})
+        self.assertContains(response, "Without your name and email address in it")
+        self.assertTrue(Person.objects.get().check_password(temporary))
+
     def test_only_a_holder_without_an_app_gets_a_new_password(self):
         ada = self.root_holder(ADA)  # has set up an app
         bea = self.person(BEA)  # holds nothing

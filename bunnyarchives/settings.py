@@ -122,14 +122,21 @@ AUTHENTICATION_BACKENDS = ["people.sign_in.SignedInPeople"]
 SILENCED_SYSTEM_CHECKS = ["auth.W004"]
 # Argon2id is slow to guess, and no other kind of hash is accepted.
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.Argon2PasswordHasher"]
-# A new password must be long, and not one that many people use.
+# A new password must be long, not one that many people use, not like the person's own name or
+# email address, and hard to guess. The most it may have is in people/forms.py.
 AUTH_PASSWORD_VALIDATORS = [
     {
         "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
         "OPTIONS": {"min_length": 12},
     },
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {
+        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
+        "OPTIONS": {"user_attributes": ("name", "email")},
+    },
+    {"NAME": "people.strength.GuessingStrength"},
 ]
+PASSWORD_MINIMAL_STRENGTH = 3  # of zxcvbn's 0 to 4
 LOGIN_URL = "sign_in"
 # How long a sign-in lasts from when it was made, however much it is used.
 SIGN_IN_LASTS = datetime.timedelta(days=28)

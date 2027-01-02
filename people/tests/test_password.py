@@ -116,7 +116,7 @@ class ChangePasswordTests(PasswordTestCase):
             ("elevenchars", "It must contain at least 12 characters."),
             ("qwerty123456", "This password is too common."),
             ("e\u0301" * 11, "It must contain at least 12 characters."),
-            ("x" * 201, "A password can be 200 characters at the most."),
+            ("x" * 201, "A password can be 72 characters at the most."),
         ):
             with self.subTest(reason), counting_hashes() as worked_out:
                 response = self.change(client, new=new)

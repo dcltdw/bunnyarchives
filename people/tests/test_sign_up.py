@@ -143,16 +143,16 @@ class SignUpTests(SignUpTestCase):
         for password, reason in (
             ("e\u0301" * 11, TOO_SHORT),  # 22 characters as typed, 11 once tidied
             ("\uff51\uff57\uff45\uff52\uff54\uff59123456", TOO_COMMON),  # wide letters
-            ("x" * 201, "A password can be 200 characters at the most."),
+            ("x" * 201, "A password can be 72 characters at the most."),
         ):
             with self.subTest(reason):
                 self.assertContains(self.sign_up(NEW, password=password), reason)
         self.assert_no_account_was_made()
 
     def test_twelve_characters_are_enough(self):
-        self.assertContains(self.sign_up(NEW, password="zq7 zq7 zq7 "), ANSWER)
+        self.assertContains(self.sign_up(NEW, password="zq7 kv9 mx4 "), ANSWER)
         person = Person.objects.get(email=NEW)
-        self.assertTrue(person.check_password("zq7 zq7 zq7 "))  # spaces and all
+        self.assertTrue(person.check_password("zq7 kv9 mx4 "))  # spaces and all
 
     def assert_name_refused(self, name, reason):
         with self.subTest(ascii(name)):
