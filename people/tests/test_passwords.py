@@ -598,6 +598,13 @@ class NewPasswordPageTests(BunnyTestCase):
     def test_after_a_temporary_one(self):
         self.change_is_refused(temporary=True)
 
+    def test_words_too_short_to_take_out_still_count_when_changing_it(self):
+        # There request.user stands in for the person, and zxcvbn has to be given their words.
+        make_person(EMAIL, name="Qz Vx Jk Wq")
+        client = self.client_class()
+        client.post("/sign-in/", {"email": EMAIL, "password": RIGHT})
+        self.assertContains(self.change(client, RIGHT, "qz vx jk wq 99"), escape(TOO_EASY))
+
     def test_an_older_longer_password_still_signs_in(self):
         older = "an older, longer password " * 6
         older = older[:150]

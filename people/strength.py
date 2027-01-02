@@ -69,6 +69,10 @@ class GuessingStrength(ZxcvbnPasswordValidator):
             message = TOO_EASY if left == password else WITHOUT_YOU
             raise ValidationError(message, code="password_too_easy_to_guess")
 
+    def _get_user_inputs(self, user):
+        # The package's own reads user.__dict__, which for request.user holds none of these.
+        return [] if user is None else [user.name, user.email]
+
     def _strong(self, text, user) -> bool:
         if not text:  # zxcvbn can't be asked about nothing at all
             return False
