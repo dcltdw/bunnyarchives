@@ -265,12 +265,28 @@ def _edit_posted(request, character):
     def afresh(message):
         return gone() if character.deleted else _loaded_form(request, character, [message])
 
+    def shown_again(errors, keep):
+        """The form with the boxes named in `keep` as typed, and the rest as stored now, if any
+        of the sheet has changed since the form was opened.
+        """
+        # What is wrong may be about a box that now shows something other than is stored.
+        new_state, moved = reloaded(state, character, PARTS, keep)
+        boxes, sent = _typed(request), state
+        if moved:
+            boxes = _stored(character) | {name: boxes[name] for name in keep}
+            sent, errors = new_state, [*errors, MOVED]
+        return _form(request, character, boxes, state=sent, errors=errors)
+
     state = request.POST.get("state", "")
     form = SheetForm(request.POST)
     if not form.is_valid():
         if character.deleted:
             return gone()
-        return _form(request, character, _typed(request), state=state, errors=form.messages())
+        try:
+            update = changed(state, character, _typed(request))
+        except Unreadable:
+            return _form(request, character, _typed(request), state=state, errors=form.messages())
+        return shown_again(form.messages(), update.values if update else ())
     try:
         update = changed(state, character, form.cleaned_data)
     except Unreadable:
@@ -282,13 +298,7 @@ def _edit_posted(request, character):
     except Refusal as refusal:
         if character.deleted:
             return gone()
-        # What it says may be about a box that now shows something other than is stored.
-        new_state, moved = reloaded(state, character, PARTS, update.values)
-        boxes, errors = _typed(request), [str(refusal)]
-        if moved:
-            boxes = _stored(character) | {name: boxes[name] for name in update.values}
-            state, errors = new_state, [*errors, MOVED]
-        return _form(request, character, boxes, state=state, errors=errors)
+        return shown_again([str(refusal)], update.values)
     if isinstance(done, Refused):
         return _kept(request, character, done)
     note_saved(request)
@@ -337,8 +347,8 @@ def _stored(character) -> dict:
 
 
 def _typed(request) -> dict:
-    """What was in the boxes, to show them again."""
-    return {name: request.POST.get(name, "") for name in PARTS}
+    """What was in the boxes, to show them again, with line endings as they are stored."""
+    return {name: request.POST.get(name, "").replace("\r\n", "\n") for name in PARTS}
 
 
 def _form(request, character, boxes, *, state="", errors=(), npc=False):
