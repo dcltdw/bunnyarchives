@@ -224,6 +224,71 @@ class BothBackedUpTests(BackupTestCase):
         into = self.newest()
         self.assertEqual(self.named(into / DATABASE), {str(self.kept)})
 
+    def assert_stored_but_not_good(self, *words):
+        with self.assertRaises(BackupFailed) as failed:
+            back_up(at(2))
+        said = str(failed.exception)
+        for part in ("stored", "doesn't count as good", *words):
+            self.assertIn(part, said)
+        self.assertEqual(last_good(), at(1))
+        self.assertEqual(next(newest_copies()).day, datetime.date(2026, 3, 2))
+
+    def test_a_file_in_use_that_is_not_in_the_backup_does_not_count_as_good(self):
+        # As when the file database has been replaced by an older one.
+        back_up(at(1))
+        gone = uuid.uuid4()
+        with mock.patch.object(store, "_users", []):
+            store.add_user(lambda: [self.kept, gone])
+            self.assert_stored_but_not_good(str(gone))
+
+    def test_if_what_is_in_use_cannot_be_asked_the_backup_does_not_count(self):
+        back_up(at(1))
+
+        def broken():
+            raise RuntimeError("made up secret in the message")
+
+        with mock.patch.object(store, "_users", []):
+            store.add_user(broken)
+            with self.assertRaises(BackupFailed) as failed:
+                back_up(at(2))
+        said = str(failed.exception)
+        self.assertIn("RuntimeError", said)
+        self.assertNotIn("made up secret", said)
+        self.assertEqual(last_good(), at(1))
+        self.assertEqual(next(newest_copies()).day, datetime.date(2026, 3, 2))
+
+    def test_what_is_in_use_is_asked_before_the_main_database_is_copied(self):
+        # Asked later, a file added meanwhile would look lost.
+        order = []
+        real = backup.copy_database
+
+        def copying(target, database="default"):
+            order.append(database)
+            real(target, database)
+
+        def in_use():
+            order.append("asked")
+            return [self.kept]
+
+        with mock.patch.object(store, "_users", []):
+            store.add_user(in_use)
+            with mock.patch.object(backup, "copy_database", copying):
+                back_up(at(1))
+        self.assertEqual(order, ["asked", "default", "files"])
+        self.assertEqual(last_good(), at(1))
+
+    def test_once_a_damaged_one_is_given_up_backups_count_again(self):
+        back_up(at(1))
+        spoil(self.kept)
+        with mock.patch.object(store, "_users", []):
+            store.add_user(lambda: [self.kept])
+            with self.assertRaisesMessage(BackupFailed, "accept_lost_file"):
+                back_up(at(2))
+            store.give_up(self.kept)
+            back_up(at(3))
+        self.assertEqual(last_good(), at(3))
+        check_live(connections["files"].settings_dict["NAME"], "files")
+
     def test_a_damaged_file_database_makes_the_backup_bad(self):
         back_up(at(1))
 
@@ -378,10 +443,12 @@ class RestoreBothTests(test_restore.ASiteOfItsOwn):
     def kept(self, file_id):
         said = self.python(
             "from files import store\n"
-            f"try:\n    print('holds', store.read({file_id!r}).decode())\n"
-            "except store.Missing:\n    print('missing')\n"
+            f"try:\n    print('IS holds', store.read({file_id!r}).decode())\n"
+            "except store.Missing:\n    print('IS missing')\n"
         )
-        return said.strip().splitlines()[-1]
+        # A file that isn't there is logged too, and what is logged comes after.
+        (line,) = [line for line in said.splitlines() if line.startswith("IS ")]
+        return line.removeprefix("IS ")
 
     def a_site_with_a_file_in_a_backup(self):
         self.manage("migrate", "-v", "0")

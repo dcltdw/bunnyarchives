@@ -9,10 +9,11 @@ record that names a file there isn't.
 import datetime
 import hashlib
 import logging
+import os
 import uuid
 from collections.abc import Callable, Iterable
 
-from django.db import DatabaseError, transaction
+from django.db import DatabaseError, connections, transaction
 from django.db.models import Max
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
@@ -20,6 +21,7 @@ from django.views.decorators.debug import sensitive_variables
 from core import tidy
 from core.models import Change, PartVersion
 from files.models import FileBytes, StoredFile
+from files.router import DATABASE
 
 # How long a file has to have been seen unused before it is forgotten.
 UNUSED_FOR = datetime.timedelta(days=1)
@@ -43,6 +45,14 @@ class Damaged(Missing):
     """The file is there, and isn't what was kept."""
 
 
+class Lost(Missing):
+    """It was damaged or missing, and has been given up (give_up). A page may say so."""
+
+
+class NoDatabase(Exception):
+    """There is no file database."""
+
+
 @sensitive_variables()
 def keep(data: bytes) -> uuid.UUID:
     """Keep these bytes, and return the id to name them by. Keep first, then save the record."""
@@ -56,14 +66,19 @@ def keep(data: bytes) -> uuid.UUID:
 
 @sensitive_variables()
 def read(file_id) -> bytes:
-    """The bytes kept as `file_id`. Raises Missing, or Damaged if they aren't as kept."""
+    """The bytes kept as `file_id`. Raises Missing: Damaged if they aren't as kept, Lost if
+    they have been given up.
+    """
     row = (
         StoredFile.objects.filter(pk=file_id)
-        .values_list("content__data", "size", "sha256")
+        .values_list("content__data", "size", "sha256", "lost_at")
         .first()
     )
     if row is None:
+        logger.error("The file %s is missing.", file_id)
         raise Missing(f"There is no file {file_id}.")
+    if row[3] is not None:
+        raise Lost(f"The file {file_id} is lost.")
     data = None if row[0] is None else bytes(row[0])
     if not _as_kept(data, row[1], row[2]):
         # The id says which, and nothing of what is in it. The next backup finds it too, and
@@ -80,7 +95,7 @@ def damaged_in(opened) -> list[str]:
     """
     files, contents = StoredFile._meta.db_table, FileBytes._meta.db_table
     damaged = []
-    for (key,) in opened.execute(f"SELECT id FROM {files}").fetchall():
+    for (key,) in opened.execute(f"SELECT id FROM {files} WHERE lost_at IS NULL").fetchall():
         data, size, sha256 = opened.execute(
             f"SELECT data, size, sha256 FROM {files} LEFT JOIN {contents} ON file_id = id "
             "WHERE id = ?",
@@ -91,12 +106,67 @@ def damaged_in(opened) -> list[str]:
     return damaged
 
 
+def missing_from(opened, used) -> list[str]:
+    """The ids in `used` that a file database, opened by itself, has no file for."""
+    held = {key for (key,) in opened.execute(f"SELECT id FROM {StoredFile._meta.db_table}")}
+    return sorted(str(each) for each in used if each.hex not in held)
+
+
 def _as_kept(data, size, sha256) -> bool:
     return (
         isinstance(data, (bytes, memoryview))
         and len(data) == size
         and hashlib.sha256(data).hexdigest() == sha256
     )
+
+
+def no_database() -> bool:
+    """Whether there is no file database: no file, an empty one, or one without our tables,
+    which is what merely asking after a missing one can leave. One that can't be looked at is
+    not taken to be missing: that raises.
+    """
+    database = connections[DATABASE]
+    if database.is_in_memory_db():
+        return False
+    try:
+        if not os.stat(database.settings_dict["NAME"]).st_size:
+            return True
+    except FileNotFoundError:
+        return True
+    ours = {StoredFile._meta.db_table, FileBytes._meta.db_table}
+    return not ours.issubset(database.introspection.table_names())
+
+
+def row_of(file_id) -> StoredFile | None:
+    """What is known of the file, without its bytes. Raises NoDatabase."""
+    if no_database():
+        raise NoDatabase
+    return StoredFile.objects.filter(pk=file_id).first()
+
+
+@sensitive_variables()
+def is_sound(file_id) -> bool:
+    """Whether the file is there as it was kept."""
+    try:
+        read(file_id)
+    except Missing:
+        return False
+    return True
+
+
+def give_up(file_id) -> None:
+    """Note the file as lost, and delete what is left of it. It can't be undone. Only for
+    accept_lost_file, which asks first.
+    """
+    now = timezone.now()
+    with transaction.atomic(using=StoredFile.objects.db):
+        FileBytes.objects.filter(pk=file_id).delete()
+        StoredFile.objects.update_or_create(
+            pk=file_id,
+            defaults={"lost_at": now},
+            create_defaults={"lost_at": now, "size": 0, "sha256": ""},
+        )
+    logger.warning("The file %s was accepted as lost.", file_id)
 
 
 def add_user(find: Callable[[], Iterable[uuid.UUID]]) -> None:
@@ -178,7 +248,8 @@ def _forget(used, now, newest) -> int:
                     again.append(key)
             elif since is None or since > now + _SLACK or since < _BEGUN:
                 marked.append(key)
-            elif since < counted_from - UNUSED_FOR and stored < now - UNUSED_FOR:
+            # Stored at no known time: one noted as lost.
+            elif since < counted_from - UNUSED_FOR and (stored or _BEGUN) < now - UNUSED_FOR:
                 due.append(key)
         for keys, since in ((again, None), (marked, mark)):
             for batch in _batches(keys):

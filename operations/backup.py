@@ -189,6 +189,8 @@ def back_up(now: datetime, *, copied=None, within=TAKES_AT_MOST) -> None:
         except BlockingIOError:
             raise AlreadyRunning("A backup is already running.") from None
         _clear_leftovers(folder)
+        # Asked before anything is copied: what is in use now is in a copy made after it.
+        used, not_asked = _files_in_use()
         files = _collect(folder / "files")
         # So that nothing of ours has a database open while the files are sent.
         _close_databases()
@@ -208,7 +210,7 @@ def back_up(now: datetime, *, copied=None, within=TAKES_AT_MOST) -> None:
             _write(folder / _GOOD_AT, stored)  # backing up since before these notes were kept
         _send(repository, folder / "files", files, now, give_up)
         _check_the_day_before(stored, now.date(), folder, give_up)
-        _check_the_uploaded_files(folder / "files" / FILES)
+        _check_the_uploaded_files(folder / "files" / FILES, used, not_asked)
         # Before last-good, so that one without the other is from before these notes.
         _write(folder / _GOOD_AT, stored)
         _write(folder / "last-good", now.isoformat())
@@ -378,21 +380,40 @@ def _made_with_files(main) -> bool:
         opened.close()
 
 
-def _check_the_uploaded_files(path):
-    """See that every file in the copy just sent is as it was kept. SQLite's checks, which a
-    copy has passed, don't tell. The backup is stored either way: the main database in it, and
-    every other file, can be had from it.
+def _files_in_use():
+    """The ids of the uploaded files in use, or None if nothing can say (files.store). And
+    what kind of error asking raised, or None.
+    """
+    try:
+        return store.in_use(), None
+    except Exception as failed:
+        return None, type(failed).__name__
+
+
+def _check_the_uploaded_files(path, used, not_asked):
+    """See that the copy just sent has every file in use, and that each it has is as it was
+    kept. SQLite's checks, which a copy has passed, tell neither. The backup is stored either
+    way: the main database in it, and every other file, can be had from it.
     """
     opened = open_file(path, "database", read_only=True)
     try:
-        damaged = store.damaged_in(opened)
+        bad = store.damaged_in(opened)
+        if used is not None:
+            bad += store.missing_from(opened, used)
     finally:
         opened.close()
-    if damaged:
+    if not_asked:
         raise BackupFailed(
-            f"{len(damaged)} uploaded file{' is' if len(damaged) == 1 else 's are'} damaged "
-            f"({', '.join(damaged[:10])}), so this backup doesn't count as good, though it was "
-            "stored. Tell whoever writes the program."
+            f"Which uploaded files are in use couldn't be found out ({not_asked}), so this "
+            "backup doesn't count as good, though it was stored. Tell whoever writes the program."
+        )
+    if bad:
+        raise BackupFailed(
+            f"{len(bad)} uploaded file{' is' if len(bad) == 1 else 's are'} damaged or missing "
+            f"({', '.join(bad[:10])}), so this backup doesn't count as good, though it was "
+            "stored. Tell whoever writes the program. If a file matters, it may be had from an "
+            "older backup, restored somewhere else: try that first. Then give it up with "
+            '"sudo bunny manage accept_lost_file <id>" (docs/running/server.md).'
         )
 
 

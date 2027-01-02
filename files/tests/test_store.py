@@ -70,7 +70,7 @@ class KeepingTests(BunnyTransactionTestCase):
         kept = store.keep(SECRET)
         self.assertEqual(
             [field.column for field in StoredFile._meta.concrete_fields],
-            ["id", "size", "sha256", "stored_at", "unused_since"],
+            ["id", "size", "sha256", "stored_at", "unused_since", "lost_at"],
         )
         self.assertEqual(bytes(FileBytes.objects.get(file_id=kept).data), SECRET)
 
@@ -95,9 +95,11 @@ class KeepingTests(BunnyTransactionTestCase):
     def test_each_is_kept_apart_even_if_the_same(self):
         self.assertNotEqual(store.keep(SECRET), store.keep(SECRET))
 
-    def test_one_that_is_not_there_is_missing(self):
-        with self.assertRaises(store.Missing):
-            store.read(uuid.uuid4())
+    def test_one_that_is_not_there_is_missing_and_logged(self):
+        gone = uuid.uuid4()
+        with self.assertLogs("files", "ERROR") as logs, self.assertRaises(store.Missing):
+            store.read(gone)
+        self.assertIn(str(gone), " ".join(logs.output))
 
     def test_one_whose_bytes_are_not_what_was_kept_is_refused_and_logged(self):
         for table, column, key, value in (

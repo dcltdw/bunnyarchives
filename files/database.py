@@ -13,14 +13,11 @@ A server from before there were files runs the same command with an older bunny,
 file database from it.
 """
 
-import os
-
 from django.core.management import CommandError, call_command
 from django.db import connections
 from django.db.migrations.recorder import MigrationRecorder
 
 from files import store
-from files.models import FileBytes, StoredFile
 from files.router import APP, DATABASE
 
 _FIRST = (APP, "0001_initial")
@@ -39,7 +36,7 @@ def migrate_files(sender, using, verbosity, **kwargs):
     # A flush, as the tests do, sends this signal too, and gives no plan.
     if using != "default" or "plan" not in kwargs:
         return
-    if _missing(connections[DATABASE]):
+    if store.no_database():
         _refuse_if_it_may_be_wanted(connections[DATABASE].settings_dict["NAME"])
     _migrate(verbosity)
 
@@ -67,7 +64,7 @@ def _migrate(verbosity):
     database = connections[DATABASE]
     options = database.settings_dict["OPTIONS"]
     must_exist = options.get("must_exist", False)
-    if _missing(database):
+    if store.no_database():
         options["must_exist"] = False  # this once: it is to be made
     try:
         call_command(
@@ -76,18 +73,3 @@ def _migrate(verbosity):
     finally:
         options["must_exist"] = must_exist
 
-
-def _missing(database) -> bool:
-    """Whether there is no file database: no file, an empty one, or one without our tables,
-    which is what merely asking after a missing one can leave. One that can't be looked at is
-    not taken to be missing: that raises.
-    """
-    if database.is_in_memory_db():
-        return False
-    try:
-        if not os.stat(database.settings_dict["NAME"]).st_size:
-            return True
-    except FileNotFoundError:
-        return True
-    ours = {StoredFile._meta.db_table, FileBytes._meta.db_table}
-    return not ours.issubset(database.introspection.table_names())

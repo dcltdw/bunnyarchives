@@ -22,9 +22,12 @@ class StoredFile(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     size = models.PositiveIntegerField()
     sha256 = models.CharField(max_length=64)  # of the bytes, checked at every read
-    stored_at = models.DateTimeField()
+    stored_at = models.DateTimeField(null=True)  # None only for one noted as lost, unseen
     # When the tidy first found that nothing uses it. None while something does.
     unused_since = models.DateTimeField(null=True)
+    # When someone at the server gave it up, damaged or missing (accept_lost_file). It has no
+    # bytes then, and neither a backup nor anything else looks for them.
+    lost_at = models.DateTimeField(null=True)
 
 
 class FileBytes(models.Model):
