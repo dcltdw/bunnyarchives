@@ -615,6 +615,11 @@ class SkillPageTests(SheetPageTestCase):
             ({"action": "add", "skill": ""}, choose),
             ({"action": "add", "skill": "not-an-id"}, choose),
             ({}, choose),
+            # One that isn't there is said of as a hidden one is, so neither tells of the other.
+            (
+                {"action": "add", "skill": str(uuid.uuid4())},
+                "That skill isn&#x27;t on the list, so it wasn&#x27;t added.",
+            ),
         ):
             with self.subTest(sent):
                 response = self.player.post(address(self.mine, "skills/"), sent)
