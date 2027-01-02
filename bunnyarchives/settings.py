@@ -164,11 +164,12 @@ TEMPLATES = [
 # Nothing sent to the program is written to a file, as Django's temporary files aren't
 # encrypted. asgi.py refuses a request over the size in limits.py, and Django holds anything
 # up to that, and the files in it, in memory.
-# The page that issues a document has a box for every character there is, which over years
-# passes Django's 1,000. A form is still held to 2 MB.
-DATA_UPLOAD_MAX_NUMBER_FIELDS = 5_000
 FILE_UPLOAD_MAX_MEMORY_SIZE = LARGEST
 FILE_UPLOAD_HANDLERS = ["files.uploads.InMemory"]
+# The page that issues a document has a box for every character there is, which over years
+# passes Django's 1,000 fields. What is sent there is still held to 2 MB, as everywhere but the
+# upload address.
+DATA_UPLOAD_MAX_NUMBER_FIELDS = 5_000
 
 STATIC_URL = "/static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
