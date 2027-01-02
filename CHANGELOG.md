@@ -16,8 +16,9 @@ starts a fresh one.
 - Character sheets. **Characters** in the **Campaign** menu lists your characters, and for staff
   everyone's. A sheet holds the character's name and pronouns, skills, background, goals and open
   notes, beside the player's name from the account, and staff notes on a page that only staff
-  have. You pick its skills from the list, up to the **Skill cap**; staff with
-  `CustomSkillCreator` give custom ones. The player submits the character, and a
+  have: the root log says only that notes changed, never what or whose. You pick its skills from
+  the list, up to the **Skill cap**; staff with `CustomSkillCreator` give custom ones. The
+  player submits the character, and a
   `CharacterApprover` approves it or says what to change, with an email to the player either way.
   Once approved, its skills are locked for the player, and one picked later locks when they are
   checked in to play at an event, which is a later piece. Four new policies: **Skill cap**,

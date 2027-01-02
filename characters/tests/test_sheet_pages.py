@@ -26,9 +26,11 @@ from characters.tests.helpers import (
     skill_cap,
     submitted,
 )
-from core.models import AwaitingMerge
+from core.access import Viewer, refused_reading
+from core.merge import save_or_keep
+from core.models import AwaitingMerge, RootLogEntry
 from core.policies import change
-from core.save import SYSTEM, Delete, Refusal, Update, save, versions
+from core.save import SYSTEM, Actor, Delete, Refusal, Restore, Update, save, versions
 from core.status import COMMITTED
 from mail.models import Email
 
@@ -520,6 +522,51 @@ class StaffNotesTests(SheetPageTestCase):
         for client in (self.player, self.other):
             self.assertEqual(client.get(f"/awaiting-merge/{item.pk}/").status_code, 403)
             self.assertNotContains(client.get("/awaiting-merge/"), str(item.pk))
+
+    def test_the_root_log_names_them_without_a_word_of_them(self):
+        """Its lines are never deleted, and its reading tag may be a player's own (§15)."""
+        root = Actor(self.staff.person.pk, root_mode=True)
+        made = Character(owner=self.player.person, name="Ash")
+        sheets.create(made, by=root)
+        notes = notes_of(made)
+        for text in (NOTE, "Owes the miller money."):
+            save(Update(notes, {"text": text}, versions(notes)), by=root)
+        # An edit that lost to another, made in root mode, is kept and logged too.
+        stale = versions(notes)
+        save(Update(notes, {"text": "Ran away."}, stale), by=root)
+        save_or_keep(Update(notes, {"text": "Came back."}, stale), by=root)
+        delete_and_restore = (Delete(made), Restore(made))
+        for each in delete_and_restore:
+            save(each, by=root)
+        lines = RootLogEntry.objects.filter(record_kind="staff_notes")
+        self.assertTrue(lines.filter(part="text").exists())
+        for line in lines.filter(part__in=("text", "character")):
+            self.assertEqual((line.before, line.after), (None, None), line.part)
+        reader = self.holding("RootLogReader", email="ros@example.org")
+        shown = reader.get("/root-log/")
+        # That a record of staff notes changed may be seen, and no more: not whose.
+        text = words(shown)
+        self.assertIn(f"staff notes {notes.pk}, text", text)
+        for secret in ("Secretly", "miller", "Ran away", "Came back"):  # "heir" is in "their"
+            self.assertNotIn(secret, text)
+        entries = re.findall(r"<li>.*?</li>", page_of(shown), re.S)
+        of_notes = [each for each in entries if "staff notes" in each]
+        self.assertTrue(of_notes)
+        for each in of_notes:
+            self.assertNotIn(str(made.pk), each)
+        self.assertIn("confidential notes", text)  # which the page says it keeps no values of
+
+    def test_who_reads_the_audit_trail_without_staff_may_not_read_them(self):
+        set_(notes_of(self.mine), text=NOTE)
+        auditor = self.holding("AuditReader", email="ros@example.org")
+        viewer = Viewer(
+            auditor.person.pk, frozenset({"AuditReader"}), frozenset({"AuditReader"}), False
+        )
+        notes = notes_of(self.mine)
+        for part in ("text", "character"):
+            self.assertIsNotNone(refused_reading(viewer, "staff_notes", part, notes), part)
+        self.assertEqual(auditor.get(address(self.mine, "staff-notes/")).status_code, 404)
+        self.assertEqual(auditor.get("/root-log/").status_code, 403)
 
     def test_a_player_never_learns_of_staff_notes(self):
         """Nothing a player is shown or sent differs between a character with notes and one
