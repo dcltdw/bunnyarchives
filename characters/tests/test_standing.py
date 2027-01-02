@@ -395,25 +395,6 @@ class NpcTests(Play, BunnyTestCase):
         save(Restore(left), by=SYSTEM)
         self.assertEqual(stored(mill).owner_id, self.staff.pk)
 
-    def test_the_root_log_holds_no_value_of_an_npc(self):
-        root = Actor(self.staff.pk, root_mode=True)
-        mill = Character(owner=self.staff, name="The Miller", npc=True)
-        sheets.create(mill, by=root)
-        sheets.pick(mill, self.swimming, by=root)
-        save(update(stored(mill), name="The Mill Wife", background="Grinds."), by=root)
-        standing.set_standing(stored(mill), "active", by=root)
-        pc = Character(owner=self.staff, name="Ash")
-        sheets.create(pc, by=root)
-        ids = [mill.pk, *HeldSkill.objects.filter(character=mill).values_list("pk", flat=True)]
-        lines = RootLogEntry.objects.filter(record_id__in=ids)
-        self.assertGreater(lines.count(), 5)
-        kept = [(each.part, each.before, each.after) for each in lines.exclude(part="")]
-        self.assertEqual([found for found in kept if found[1:] != (None, None)], [])
-        said = str(list(RootLogEntry.objects.values_list("before", "after")))
-        for word in ("Miller", "Mill Wife", "Grinds", str(mill.pk)):
-            self.assertNotIn(word, said)
-        self.assertIn("Ash", said)  # a PC's values are kept as before
-
 
 class PlayTwoAtOnceTests(AtOnce, Play, BunnyTransactionTestCase):
     def test_two_made_active_at_once_leaves_one(self):
@@ -719,6 +700,95 @@ class NpcPageTests(StandingPageTestCase):
         self.assertContains(self.staff.post(url), "Delete “<bdi>The Miller</bdi>”?")
         self.assertRedirects(self.staff.post(url, {"confirm": "1"}), NPCS)
         self.assertTrue(stored(self.mill).deleted)
+
+
+class RootLogTests(StandingPageTestCase):
+    """Its reading tag may be a player's own, who mustn't tell an NPC from a PC by it."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = Actor(self.staff.person.pk, root_mode=True)
+        self.reader = self.holding("RootLogReader", email="ros@example.org")
+
+    def written(self, step):
+        """What `step` adds to the root log, as the reader sees it, times and IDs aside."""
+        before = RootLogEntry.objects.count()
+        step()
+        added = RootLogEntry.objects.count() - before
+        self.assertLessEqual(added, 50)  # one page of it
+        page = page_of(self.reader.get("/root-log/"))
+        log = page.split('<ul class="log">')[1].split("</ul>")[0]
+        found = re.findall(r"<li>(.*?)</li>", log, re.S)[:added]
+        found = [re.sub(r"<time.*?</time>", "", each) for each in found]
+        found = [re.sub(r"[0-9a-f]{8}-[0-9a-f-]{27}", "ID", each) for each in found]
+        # Sorted: lines written together are in no order that means anything.
+        return sorted(" ".join(re.sub(r"<[^>]*>", " ", each).split()) for each in found)
+
+    def story(self, npc):
+        """The same things done in root mode to a PC or to an NPC, as {what: lines}."""
+        root, owner = self.root, self.staff.person
+        made = Character(owner=owner, name="Zebedee", background="Grinds.", npc=npc)
+        seen = {"create": self.written(lambda: sheets.create(made, by=root))}
+        seen["edit"] = self.written(lambda: save(
+            update(stored(made), name="Zillah", background="Spins."), by=root
+        ))
+        if not npc:
+            approved(made, self.approver.person)  # not in root mode, so not in this log
+
+        def move(to, as_pc):
+            if npc:
+                return standing.set_standing(stored(made), to, by=root)
+            return as_pc(stored(made), by=root)
+
+        seen["activate"] = self.written(lambda: move("active", standing.activate))
+        seen["retire"] = self.written(lambda: move("retired", standing.retire))
+        seen["give a skill"] = self.written(
+            lambda: sheets.pick(stored(made), self.swimming, by=root)
+        )
+        seen["take a skill"] = self.written(
+            lambda: sheets.drop(holding(made, self.swimming), by=root)
+        )
+        other = Character(owner=owner, name="Zuri", npc=npc)
+        sheets.create(other, by=SYSTEM)
+        sheets.pick(other, self.climbing, by=SYSTEM)
+        seen["delete"] = self.written(lambda: save(Delete(stored(other)), by=root))
+        seen["restore"] = self.written(lambda: save(Restore(stored(other)), by=root))
+        return made, seen
+
+    def test_an_npc_reads_as_a_pc_does(self):
+        pc, of_pc = self.story(npc=False)
+        mill, of_npc = self.story(npc=True)
+        for what, lines in of_pc.items():
+            with self.subTest(what):
+                self.assertTrue(lines)
+                self.assertEqual(of_npc[what], lines)
+                about = [each for each in lines if "staff notes" not in each]
+                for line in about:
+                    self.assertIn("Values not kept in this log.", line)
+                    self.assertNotIn("Before", line)
+                    self.assertNotIn("After", line)
+        # A change of owner, which only an NPC has, reads as a change of any one thing.
+        changed = self.written(
+            lambda: save(update(stored(pc), pronouns="they/them"), by=self.root)
+        )
+        handed = self.written(
+            lambda: standing.hand_over(stored(mill), self.giver.person, by=self.root)
+        )
+        self.assertEqual(handed, changed)
+        shown = words(self.reader.get("/root-log/"))
+        self.assertIn("nor is anything about a character", shown)
+        for word in ("NPC", "Zebedee", "Zillah", "Zuri", "Grinds", "Spins"):
+            self.assertNotIn(word, shown)
+
+    def test_nothing_of_a_character_is_kept(self):
+        """Not only unshown: the lines are never deleted, so nothing is written on them."""
+        self.story(npc=False)
+        found = RootLogEntry.objects.filter(record_kind__in=("character", "held_skill"))
+        self.assertTrue(found)
+        for line in found:
+            self.assertEqual((line.before, line.after), (None, None), line.part)
+            if line.record_kind == "character":
+                self.assertEqual(line.part, "")
 
 
 class HiddenNpcTests(StandingPageTestCase):

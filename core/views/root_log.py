@@ -10,7 +10,7 @@ from core.access import AnyOf, NeedsTags, RootMode, declare
 from core.models import RootLogEntry
 from core.pages import page
 from core.place import here
-from core.records import Record, all_kinds
+from core.records import all_kinds
 
 declare("rootlog.read", AnyOf(NeedsTags("RootLogReader"), RootMode()), "read the root log")
 
@@ -40,33 +40,15 @@ def read_root_log(request):
     ids = {who for entry in shown for who in (entry.actor_id, entry.change_actor_id)}
     # Deleted accounts too: what they did stays theirs.
     names = dict(get_user_model().all_objects.filter(pk__in=ids).values_list("pk", "name"))
-    only_some = _only_some_may_read(shown)
     context = {
-        "rows": [_row(entry, names, only_some) for entry in shown],
+        "rows": [_row(entry, names) for entry in shown],
         "newest": before is None,
         "older": shown[-1].seq if len(found) > PAGE_SIZE else None,
     }
     return render(request, "root_log.html", context)
 
 
-def _only_some_may_read(entries) -> set:
-    """The IDs of the records these entries are about that only some may read. Nothing of
-    theirs was written here, so the page says so rather than that there was nothing.
-    """
-    wanted = {}
-    for entry in entries:
-        record_type = all_kinds().get(entry.record_kind)
-        if record_type and record_type.only_some_may_read is not Record.only_some_may_read:
-            wanted.setdefault(record_type, set()).add(entry.record_id)
-    return {
-        record.pk
-        for record_type, ids in wanted.items()
-        for record in record_type.all_objects.filter(pk__in=ids)
-        if record.only_some_may_read()
-    }
-
-
-def _row(entry, names, only_some):
+def _row(entry, names):
     """One entry, in the words the page shows."""
     row = {"entry": entry, "who": names.get(entry.actor_id) or "No name"}
     # When and where it was done, only if that isn't when and where it was written down.
@@ -84,7 +66,9 @@ def _row(entry, names, only_some):
     part = record_type.parts.get(entry.part) if record_type else None
     record = record_type._meta.verbose_name if record_type else entry.record_kind
     name = record_type._meta.get_field(entry.part).verbose_name if part else entry.part
-    hidden = bool(part) and (part.named_only_in_root_log or entry.record_id in only_some)
+    hidden = bool(record_type and not record_type.values_in_root_log) or bool(
+        part and part.named_only_in_root_log
+    )
     lines = []
     if not hidden and entry.op != "purge":
         for label, value in (("Before", entry.before), ("After", entry.after)):

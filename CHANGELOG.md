@@ -16,10 +16,10 @@ starts a fresh one.
 - Characters in play. A player makes an approved character **active**, one at a time, retires it
   and brings it back. A `CharacterApprover` can retire one too: the player is emailed, and then
   only an approver brings it back. Staff make **NPCs**, listed under **NPCs** in the **Campaign**
-  menu, move them to any standing and hand them to other staff. Players never see an NPC, or that
-  there is one. **Print this sheet** gives a sheet for paper, with the next event's date or
-  another you choose, and never the staff notes. A new policy, **Character-print extra fields**,
-  adds pronouns, background, goals or open notes to it.
+  menu, move them to any standing and hand them to other staff. Only staff see an NPC. The root
+  log keeps no value of a character or of its skills. **Print this sheet** gives a sheet for
+  paper, with the next event's date or another you choose, and never the staff notes. A new
+  policy, **Character-print extra fields**, adds pronouns, background, goals or open notes to it.
 - Character sheets. **Characters** in the **Campaign** menu lists your characters, and for staff
   everyone's. A sheet holds the character's name and pronouns, skills, background, goals and open
   notes, beside the player's name from the account, and staff notes on a page that only staff

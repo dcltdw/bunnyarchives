@@ -101,8 +101,11 @@ class Character(Record):
         "retired_by_staff": Part(PartKind.STATE),
     }
 
-    def only_some_may_read(self):
-        return self.npc  # who is a player's to know of no NPC
+    # A sheet is its player's and staff's, and an NPC is staff's alone, but the root log may
+    # be any player's to read. Naming no part keeps a change of owner, which only an NPC has,
+    # from reading unlike any other change.
+    values_in_root_log = False
+    part_names_in_root_log = False
 
 
 class StaffNotes(Record):
@@ -144,5 +147,4 @@ class HeldSkill(Record):
     parent_field = "character"
     parts = {"character": Part(PartKind.STATE), "skill": Part(PartKind.STATE)}
 
-    def only_some_may_read(self):
-        return self.character.npc
+    values_in_root_log = False  # as the character's
