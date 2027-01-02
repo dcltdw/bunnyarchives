@@ -224,6 +224,13 @@ class LogTests(BunnyTestCase):
         )  # fmt: skip
         self.assertEqual(record.getMessage(), "Internal Server Error: /confirm/[hidden]/")
 
+    def test_the_developers_server_line_for_a_request(self):
+        record = self.logged(
+            "django.server", "INFO", '"%s" %s %s', f"GET /confirm/{self.SECRET}/ HTTP/1.1",
+            "200", "512",
+        )  # fmt: skip
+        self.assertEqual(record.getMessage(), '"GET /confirm/[hidden]/ HTTP/1.1" 200 512')
+
     def test_other_addresses_are_left_alone(self):
         for path in ("/sign-up/", "/confirm/", "/people/new/", "/root-log/"):
             with self.subTest(path):
