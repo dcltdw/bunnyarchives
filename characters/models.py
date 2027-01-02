@@ -113,8 +113,8 @@ class StaffNotes(Record):
 
     kind = "staff_notes"
     parent_field = "character"
-    # Confidential, both: the root log may be a player's to read, and it is to tell them neither
-    # what was written nor whose sheet it was written about.
+    # Confidential, both: the root log may be a player's to read, so it holds neither the text
+    # nor a value naming the character. Lines written together can still pair the two.
     parts = {
         "character": Part(PartKind.STATE, confidential=True),
         "text": Part(PartKind.CONTENT, confidential=True),

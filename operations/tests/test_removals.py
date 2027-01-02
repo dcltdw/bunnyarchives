@@ -384,7 +384,11 @@ class RepeatingTests(Elsewhere, BunnyTestCase):
     def deleted_marks(self, made):
         return [
             kind.all_objects.get(**{field: made.pk}).deleted
-            for kind, field in ((Character, "pk"), (HeldSkill, "character"), (StaffNotes, "character"))
+            for kind, field in (
+                (Character, "pk"),
+                (HeldSkill, "character"),
+                (StaffNotes, "character"),
+            )
         ]
 
     def test_a_deleted_character_stays_deleted_whatever_the_backup_has_of_it(self):

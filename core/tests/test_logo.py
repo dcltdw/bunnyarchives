@@ -358,7 +358,8 @@ class LogTests(ScreenTestCase):
         response = self.client.get("/root-log/")
         self.assertContains(response, "site logo")
         self.assertContains(response, "Values not kept in this log.", count=2)
-        self.assertContains(response, "Passwords, logos, medical and contact details, and confidential notes,")
+        named = "Passwords, logos, medical and contact details, and confidential notes,"
+        self.assertContains(response, named)
         for value in (ONE, OTHER):
             self.assertNotContains(response, base64.b64encode(value).decode())
 
